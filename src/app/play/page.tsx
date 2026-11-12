@@ -140,6 +140,7 @@ import VideoCard from '@/components/VideoCard';
 
 import { useDownload } from '@/contexts/DownloadContext';
 import {
+  isIOSDevice,
   isIOSStandaloneWebApp,
   supportsProgrammaticPictureInPicture,
 } from '@/lib/ios-pwa';
@@ -1999,18 +2000,16 @@ function PlayPageClient() {
   const [videoUrl, setVideoUrl] = useState('');
   const [playbackSourceBadge, setPlaybackSourceBadge] = useState<PlaybackSourceBadge>(null);
 
-  // 鸿蒙浏览器使用原生 HLS 时，video.currentSrc 会保留真实 m3u8，便于浏览器投屏。
-  const [isHarmonyOS] = useState(
+  // 鸿蒙 / iOS 使用原生 HLS 时，video 保留真实 m3u8 地址，才能投屏 / AirPlay
+  // （hls.js 走 MediaSource 只有 blob: 地址，电视端无法拉流）。
+  const [canToggleNativeHls] = useState(
     () =>
       typeof navigator !== 'undefined' &&
-      /OpenHarmony/i.test(navigator.userAgent)
+      (/OpenHarmony/i.test(navigator.userAgent) || isIOSDevice())
   );
   const [harmonyHlsPlaybackMode, setHarmonyHlsPlaybackMode] =
     useState<HarmonyHlsPlaybackMode>(() => {
-      if (
-        typeof navigator === 'undefined' ||
-        !/OpenHarmony/i.test(navigator.userAgent)
-      ) {
+      if (!canToggleNativeHls) {
         return 'hlsjs';
       }
 
@@ -2022,7 +2021,7 @@ function PlayPageClient() {
       }
     });
   const nativeHlsAdBlockEnabled =
-    isHarmonyOS &&
+    canToggleNativeHls &&
     harmonyHlsPlaybackMode === 'native' &&
     externalPlayerAdBlock;
 
@@ -4745,7 +4744,7 @@ function PlayPageClient() {
 
   const toggleToolbarAdBlock = () => {
     if (
-      isHarmonyOS &&
+      canToggleNativeHls &&
       harmonyHlsPlaybackMode === 'native' &&
       isHlsPlaybackUrl(videoUrl)
     ) {
@@ -7373,7 +7372,7 @@ function PlayPageClient() {
     };
 
     const needsHarmonyHlsModeReinit =
-      isHarmonyOS &&
+      canToggleNativeHls &&
       (activeHarmonyHlsPlaybackModeRef.current !== harmonyHlsPlaybackMode ||
         (harmonyHlsPlaybackMode === 'native' &&
           activeNativeHlsAdBlockRef.current !== nativeHlsAdBlockEnabled));
@@ -7426,7 +7425,7 @@ function PlayPageClient() {
         const exposedVideoUrl =
           isNetdiskNativeHlsActive(currentSourceRef.current)
             ? videoUrl
-            : isHarmonyOS && harmonyHlsPlaybackMode === 'native'
+            : canToggleNativeHls && harmonyHlsPlaybackMode === 'native'
               ? buildNativeHlsPlaybackUrl(videoUrl)
               : videoUrl;
         ensureVideoSource(
@@ -7706,7 +7705,7 @@ function PlayPageClient() {
                 return;
               }
 
-              if (isHarmonyOS && harmonyHlsPlaybackMode === 'native') {
+              if (canToggleNativeHls && harmonyHlsPlaybackMode === 'native') {
                 if (video.hls) {
                   video.hls.destroy();
                   delete video.hls;
@@ -10370,7 +10369,7 @@ function PlayPageClient() {
           }
         });
 
-        activeHarmonyHlsPlaybackModeRef.current = isHarmonyOS
+        activeHarmonyHlsPlaybackModeRef.current = canToggleNativeHls
           ? harmonyHlsPlaybackMode
           : 'hlsjs';
         activeNativeHlsAdBlockRef.current = nativeHlsAdBlockEnabled;
@@ -10384,7 +10383,7 @@ function PlayPageClient() {
           const exposedVideoUrl =
             isNetdiskNativeHlsActive(currentSourceRef.current)
               ? videoUrl
-              : isHarmonyOS && harmonyHlsPlaybackMode === 'native'
+              : canToggleNativeHls && harmonyHlsPlaybackMode === 'native'
                 ? buildNativeHlsPlaybackUrl(videoUrl)
                 : videoUrl;
           ensureVideoSource(
@@ -11601,8 +11600,8 @@ function PlayPageClient() {
                         </span>
                       </button>
 
-                      {/* 鸿蒙 HLS.js 开关：关闭后使用原生 HLS，便于浏览器投屏 */}
-                      {isHarmonyOS && isHlsPlaybackUrl(videoUrl) && (
+                      {/* HLS.js 开关（鸿蒙 / iOS）：关闭后使用原生 HLS，便于投屏 / AirPlay */}
+                      {canToggleNativeHls && isHlsPlaybackUrl(videoUrl) && (
                         <button
                           type='button'
                           onClick={() =>

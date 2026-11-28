@@ -240,6 +240,11 @@ const isHlsPlaybackUrl = (url: string) =>
   url.includes('/api/proxy-m3u8') ||
   url.includes('/api/proxy/vod/m3u8');
 
+// AirPlay 代理令牌有效期 2 小时；剩余不足 1 小时就在下次初始化前换新，
+// 保证投屏地址里的 pt 至少还能撑过一集。
+const PLAYBACK_TOKEN_MIN_REMAINING_MS = 60 * 60 * 1000;
+const PLAYBACK_TOKEN_RETRY_COOLDOWN_MS = 60 * 1000;
+
 const PLAY_SHORTCUT_GROUPS = [
   {
     title: '播放控制',
@@ -2036,6 +2041,18 @@ function PlayPageClient() {
     canToggleNativeHls &&
     harmonyHlsPlaybackMode === 'native' &&
     externalPlayerAdBlock;
+
+  // 桌面 Safari 原生 HLS：AirPlay 接收端（Fire TV 等）不带 Cookie / Referer，
+  // 改用带签名令牌 pt 的全量代理地址，令牌需在播放器初始化前取得。
+  const [isDesktopSafari] = useState(() => isSafariBrowser && !isIOSDevice());
+  const airplayProxyActive =
+    isDesktopSafari && canToggleNativeHls && harmonyHlsPlaybackMode === 'native';
+  const playbackTokenRef = useRef<{ token: string; expiresAt: number } | null>(
+    null
+  );
+  const playbackTokenRequestRef = useRef<Promise<void> | null>(null);
+  const playbackTokenNextAttemptRef = useRef(0);
+  const [playbackTokenVersion, setPlaybackTokenVersion] = useState(0);
 
   // 网盘挂载（openlist / xiaoya / netdisk-*）原生 HLS：Edge/Safari 可原生播放 m3u8，
   // 直连网盘 CDN，无需代理与去广告，播放更快。仅对支持原生 HLS 的浏览器启用。
@@ -4688,6 +4705,37 @@ function PlayPageClient() {
       const isAbsoluteUrl = /^https?:\/\//i.test(url);
       const parsedUrl = new URL(url, window.location.origin);
 
+      // 桌面 Safari 原生 HLS：不论去广告开关，统一改走免 Cookie 的 AirPlay 全量代理（绝对地址，
+      // 接收端直接请求本站）。令牌缺失或非 http(s) HLS（blob:、本地下载、网盘直连等）时沿用原逻辑。
+      const playbackToken = playbackTokenRef.current;
+      if (
+        airplayProxyActive &&
+        playbackToken &&
+        playbackToken.expiresAt > Date.now() &&
+        videoMediaTypeRef.current !== 'file'
+      ) {
+        const isProxyWrapper =
+          parsedUrl.origin === window.location.origin &&
+          (parsedUrl.pathname === '/api/proxy-m3u8' ||
+            parsedUrl.pathname === '/api/proxy/m3u8' ||
+            parsedUrl.pathname === '/api/proxy/vod/m3u8');
+        const sourceUrl = isProxyWrapper
+          ? parsedUrl.searchParams.get('url') || ''
+          : url;
+        if (
+          /^https?:\/\//i.test(sourceUrl) &&
+          (isProxyWrapper || isHlsPlaybackUrl(sourceUrl))
+        ) {
+          const params = new URLSearchParams({
+            url: sourceUrl,
+            source: currentSourceRef.current,
+            pt: playbackToken.token,
+          });
+          if (!nativeHlsAdBlockEnabled) params.set('adblock', 'false');
+          return `${window.location.origin}/api/proxy-m3u8/index.m3u8?${params.toString()}`;
+        }
+      }
+
       // 已经走服务端去广告代理时，只切换过滤参数，避免重复嵌套代理。
       if (parsedUrl.pathname === '/api/proxy-m3u8') {
         if (nativeHlsAdBlockEnabled) {
@@ -4726,6 +4774,52 @@ function PlayPageClient() {
       console.warn('[Harmony HLS] 构建原生去广告地址失败:', error);
       return url;
     }
+  };
+
+  // true：可立即初始化播放器；false：令牌请求中，完成后递增 playbackTokenVersion 重跑初始化。
+  // 失败或刚请求过时在冷却期内直接返回 true（回退原地址），避免反复重建播放器。
+  const ensurePlaybackToken = () => {
+    const current = playbackTokenRef.current;
+    if (
+      (current &&
+        current.expiresAt - Date.now() > PLAYBACK_TOKEN_MIN_REMAINING_MS) ||
+      Date.now() < playbackTokenNextAttemptRef.current
+    ) {
+      return true;
+    }
+
+    if (!playbackTokenRequestRef.current) {
+      playbackTokenRequestRef.current = fetch('/api/playback-token', {
+        cache: 'no-store',
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = (await res.json()) as {
+            token?: unknown;
+            expiresAt?: unknown;
+          };
+          if (
+            typeof data.token !== 'string' ||
+            typeof data.expiresAt !== 'number'
+          ) {
+            throw new Error('响应格式无效');
+          }
+          playbackTokenRef.current = {
+            token: data.token,
+            expiresAt: data.expiresAt * 1000,
+          };
+        })
+        .catch((err) => {
+          console.warn('[AirPlay] 获取播放令牌失败，回退原播放地址:', err);
+        })
+        .finally(() => {
+          playbackTokenRequestRef.current = null;
+          playbackTokenNextAttemptRef.current =
+            Date.now() + PLAYBACK_TOKEN_RETRY_COOLDOWN_MS;
+          setPlaybackTokenVersion((version) => version + 1);
+        });
+    }
+    return false;
   };
 
   const switchHarmonyHlsPlaybackMode = (mode: HarmonyHlsPlaybackMode) => {
@@ -7318,6 +7412,16 @@ function PlayPageClient() {
 
     if (!videoUrl) {
       setError('视频地址无效');
+      return;
+    }
+
+    // 桌面 Safari 原生 HLS 需先取得 AirPlay 代理令牌；取得（或失败）后
+    // playbackTokenVersion 变化会重跑本 effect 再初始化。
+    if (
+      airplayProxyActive &&
+      !isNetdiskNativeHlsActive(currentSourceRef.current) &&
+      !ensurePlaybackToken()
+    ) {
       return;
     }
     console.log(videoUrl);
@@ -10418,6 +10522,7 @@ function PlayPageClient() {
     harmonyHlsPlaybackMode,
     nativeHlsAdBlockEnabled,
     netdiskHlsPlaybackMode,
+    playbackTokenVersion,
   ]);
 
   // 当组件卸载时清理定时器、Wake Lock 和播放器资源

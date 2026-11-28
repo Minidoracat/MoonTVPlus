@@ -2000,12 +2000,20 @@ function PlayPageClient() {
   const [videoUrl, setVideoUrl] = useState('');
   const [playbackSourceBadge, setPlaybackSourceBadge] = useState<PlaybackSourceBadge>(null);
 
-  // 鸿蒙 / iOS 使用原生 HLS 时，video 保留真实 m3u8 地址，才能投屏 / AirPlay
+  // 鸿蒙 / iOS / Safari 使用原生 HLS 时，video 保留真实 m3u8 地址，才能投屏 / AirPlay
   // （hls.js 走 MediaSource 只有 blob: 地址，电视端无法拉流）。
+  const [isSafariBrowser] = useState(
+    () =>
+      typeof navigator !== 'undefined' &&
+      /Safari/i.test(navigator.userAgent) &&
+      !/Chrome|Chromium|Edg|OPR|Android|CriOS|FxiOS/i.test(navigator.userAgent)
+  );
   const [canToggleNativeHls] = useState(
     () =>
       typeof navigator !== 'undefined' &&
-      (/OpenHarmony/i.test(navigator.userAgent) || isIOSDevice())
+      (/OpenHarmony/i.test(navigator.userAgent) ||
+        isIOSDevice() ||
+        isSafariBrowser)
   );
   const [harmonyHlsPlaybackMode, setHarmonyHlsPlaybackMode] =
     useState<HarmonyHlsPlaybackMode>(() => {
@@ -2013,11 +2021,15 @@ function PlayPageClient() {
         return 'hlsjs';
       }
 
+      // 桌面 Safari 未保存过偏好时默认原生 HLS，直接可用 AirPlay
+      const defaultMode: HarmonyHlsPlaybackMode =
+        isSafariBrowser && !isIOSDevice() ? 'native' : 'hlsjs';
       try {
         const savedMode = localStorage.getItem(HARMONY_HLS_PLAYBACK_MODE_KEY);
-        return savedMode === 'native' ? 'native' : 'hlsjs';
+        if (savedMode === 'native' || savedMode === 'hlsjs') return savedMode;
+        return defaultMode;
       } catch {
-        return 'hlsjs';
+        return defaultMode;
       }
     });
   const nativeHlsAdBlockEnabled =
@@ -11600,7 +11612,7 @@ function PlayPageClient() {
                         </span>
                       </button>
 
-                      {/* HLS.js 开关（鸿蒙 / iOS）：关闭后使用原生 HLS，便于投屏 / AirPlay */}
+                      {/* HLS.js 开关（鸿蒙 / iOS / Safari）：关闭后使用原生 HLS，便于投屏 / AirPlay */}
                       {canToggleNativeHls && isHlsPlaybackUrl(videoUrl) && (
                         <button
                           type='button'

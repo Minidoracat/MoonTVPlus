@@ -1,13 +1,25 @@
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
+  currentMangaAdultView,
   deleteMangaShelf,
   fetchMangaChapterSummaries,
   fetchMangaShelfItem,
   fetchMangaVersions,
   saveMangaShelf,
 } from '@/lib/db.client';
-import type { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
-import { mangaVersionKey } from '@/lib/manga-search-view';
+import type {
+  MangaSearchItem,
+  MangaSearchResult,
+  MangaShelfItem,
+  MangaSource,
+} from '@/lib/manga.types';
+import {
+  type MangaSearchSourceHints,
+  mangaVersionKey,
+  planMangaSearchBatches,
+} from '@/lib/manga-search-view';
+import { readMangaSourceHealth } from '@/lib/manga-source-health';
+import { mangaBareTitle, mangaTitleKey } from '@/lib/manga-title-key';
 
 /** 已失效的書可以改看的版本 */
 export interface MangaAlternative {
@@ -25,11 +37,14 @@ export const shortSourceName = (name: string) =>
 /** 每本最多向幾個版本當場確認，避免一次敲太多來源網站 */
 const MAX_CONFIRM = 3;
 
-/** 在其他來源找話數最多、而且現在讀得到章節的版本；沒有就回 null */
+/** none＝其他來源沒有；unconfirmed＝有，但這次問不到讀不讀得到 */
+export type MangaAlternativeResult = MangaAlternative | 'none' | 'unconfirmed';
+
+/** 在伺服器已知的作品裡，找其他來源話數最多、而且現在讀得到章節的版本 */
 export async function findMangaAlternative(
   item: MangaShelfItem,
   stale: Record<string, number>
-): Promise<MangaAlternative | null> {
+): Promise<MangaAlternativeResult> {
   const { versions, similar } = await fetchMangaVersions(
     item.title,
     `${item.sourceId}+${item.mangaId}`
@@ -40,12 +55,12 @@ export async function findMangaAlternative(
       !(mangaVersionKey(version) in stale)
   );
   // 伺服器只在 6 小時內讀到過章節時才帶話數；其餘照已知話數由多到少當場問
-  const unconfirmed = candidates
-    .filter((version) => version.latestChapterCount === undefined)
-    .slice(0, MAX_CONFIRM);
+  const unconfirmed = candidates.filter(
+    (version) => version.latestChapterCount === undefined
+  );
   const summaries = unconfirmed.length
     ? await fetchMangaChapterSummaries(
-        unconfirmed.map((version) => ({
+        unconfirmed.slice(0, MAX_CONFIRM).map((version) => ({
           sourceId: version.sourceId,
           mangaId: version.id,
         }))
@@ -61,7 +76,110 @@ export async function findMangaAlternative(
       0;
     if (count > (best?.count ?? 0)) best = { version, count, similar };
   }
-  return best;
+  if (best) return best;
+  // 沒有章節會明確回 0；整筆不見是逾時、來源出錯，或排在後面沒問到
+  return unconfirmed.some((version) => !(mangaVersionKey(version) in summaries))
+    ? 'unconfirmed'
+    : 'none';
+}
+
+const SEARCHED_KEY = 'moontv_manga_alternative_searched';
+const SEARCH_AGAIN_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 安全模式開著時只查得到一部分來源，和關掉時分開記 */
+const searchedKey = (item: MangaShelfItem) =>
+  `${currentMangaAdultView()}:${item.sourceId}+${item.mangaId}`;
+
+/** 7 天內去各來源找過的書 */
+function readSearched(): Record<string, number> {
+  try {
+    const saved: Record<string, number> =
+      JSON.parse(localStorage.getItem(SEARCHED_KEY) ?? '{}') ?? {};
+    return Object.fromEntries(
+      Object.entries(saved).filter(([, at]) => {
+        const age = Date.now() - at;
+        return age >= 0 && age < SEARCH_AGAIN_AFTER_MS;
+      })
+    );
+  } catch {
+    return {};
+  }
+}
+
+export const wasMangaAlternativeSearched = (item: MangaShelfItem) =>
+  searchedKey(item) in readSearched();
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`请求 ${url} 失败: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * 去各來源搜尋這本書；搜到的作品伺服器會記住，再照平常的方式挑版本。
+ * 沒查完就丟錯（斷線、來源全部失敗、stopped），不能當成其他來源沒有。
+ */
+export async function searchMangaAlternative(
+  item: MangaShelfItem,
+  stale: Record<string, number>,
+  stopped: () => boolean
+): Promise<MangaAlternativeResult> {
+  const key = searchedKey(item);
+  const title = item.title.trim();
+  const bareTitle = mangaBareTitle(title);
+  const [titleKey, bareKey] = [title, bareTitle].map((name) =>
+    mangaTitleKey(name, (text) => text)
+  );
+  if (!titleKey) throw new Error('沒有書名可以搜');
+  const keywords =
+    bareKey && bareKey !== titleKey ? [bareTitle, title] : [title];
+
+  const { sources, maxSources, probe } = await getJson<{
+    sources: MangaSource[];
+    maxSources?: number;
+    probe?: MangaSearchSourceHints['probe'];
+  }>('/api/manga/sources');
+  const batches = planMangaSearchBatches({
+    requestedSourceIds: sources
+      .map((source) => source.id)
+      .filter((id) => id !== item.sourceId),
+    defaultSourceIds: [],
+    maxSources,
+    hints: { probe, health: readMangaSourceHealth() },
+  });
+
+  let found: MangaAlternativeResult = 'none';
+  for (const keyword of keywords) {
+    let attempted = 0;
+    let failed = 0;
+    for (const { sourceIds, total } of batches) {
+      // server＝沒有來源可查或不知道上限，送出去會變成伺服器自己挑、一次全查
+      if (stopped() || total === 'server') throw new Error('沒有查完');
+      const params = new URLSearchParams({
+        q: keyword,
+        sourceIds: sourceIds.join(','),
+      });
+      const result = await getJson<MangaSearchResult>(
+        `/api/manga/search?${params}`
+      );
+      attempted += result.attemptedSources;
+      failed += result.failedSources.length;
+    }
+    if (stopped()) throw new Error('沒有查完');
+    if (!(attempted > failed)) throw new Error('所有来源都搜索失败');
+    found = await findMangaAlternative(item, stale);
+    if (typeof found === 'object') break;
+  }
+
+  try {
+    localStorage.setItem(
+      SEARCHED_KEY,
+      JSON.stringify({ ...readSearched(), [key]: Date.now() })
+    );
+  } catch {
+    // 存不了就下次再找一次
+  }
+  return found;
 }
 
 /** 把書架上失效的書換成另一個來源；換之前的樣子都留著，復原才回得去 */

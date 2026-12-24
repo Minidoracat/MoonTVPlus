@@ -15,8 +15,10 @@ import {
 import { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
 import {
   findMangaAlternative,
-  MangaAlternative,
+  MangaAlternativeResult,
+  searchMangaAlternative,
   shortSourceName,
+  wasMangaAlternativeSearched,
 } from '@/lib/manga-alternative';
 import {
   buildMangaAlternateSearchHref,
@@ -67,16 +69,19 @@ function shelfDetailHref(version: MangaSearchItem, staleKey?: string) {
   });
 }
 
+type ShelfAlternative = MangaAlternativeResult | 'searching';
+
 /** 蓋在失效書的封面上。卡片整張是連結，推薦的連結不能放進去，所以疊在外面 */
 function StaleCover({
   staleKey,
   title,
-  alternative,
+  result,
 }: {
   staleKey: string;
   title: string;
-  alternative?: MangaAlternative;
+  result?: ShelfAlternative;
 }) {
+  const alternative = typeof result === 'object' ? result : null;
   return (
     <div
       // 有推薦時上下各讓開：未讀標籤與右下角的「看各来源」
@@ -90,6 +95,11 @@ function StaleCover({
         aria-hidden='true'
       />
       <span className='text-sm font-medium'>已失效</span>
+      {(result === 'searching' || result === 'none') && (
+        <span className='text-center text-[11px] leading-4'>
+          {result === 'searching' ? '正在其他来源找…' : '其他来源也没有'}
+        </span>
+      )}
       {alternative && (
         <Link
           href={shelfDetailHref(alternative.version, staleKey)}
@@ -138,10 +148,12 @@ export default function MangaShelfPage() {
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState<Record<string, number>>({});
   const [alternatives, setAlternatives] = useState<
-    Record<string, MangaAlternative>
+    Record<string, ShelfAlternative>
   >({});
-  const searchedRef = useRef(new Set<string>());
+  const lookedUpRef = useRef(new Set<string>());
+  const lookupQueueRef = useRef(Promise.resolve());
   const searchQueueRef = useRef(Promise.resolve());
+  const shelfRef = useRef(shelf);
   const leftRef = useRef(false);
   const [selectedTab, setTab] = useState<ShelfTab>('all');
   const [openWork, setOpenWork] = useState<OpenShelfWork | null>(null);
@@ -170,16 +182,40 @@ export default function MangaShelfPage() {
   // 書架可能先給舊快取、稍後才補齊，所以書架一變就把還沒找過的排進去；找過的不重找。
   useEffect(() => {
     leftRef.current = false;
+    shelfRef.current = shelf;
     for (const key of Object.keys(stale)) {
       const item = shelf[key];
-      if (!item || searchedRef.current.has(key)) continue;
-      searchedRef.current.add(key);
-      searchQueueRef.current = searchQueueRef.current.then(async () => {
-        if (leftRef.current) return;
+      if (!item || lookedUpRef.current.has(key)) continue;
+      lookedUpRef.current.add(key);
+      const stopped = () => leftRef.current || !shelfRef.current[key];
+      const show = (result: ShelfAlternative) =>
+        setAlternatives((prev) => ({ ...prev, [key]: result }));
+
+      lookupQueueRef.current = lookupQueueRef.current
+        .then(async () => {
+          if (stopped()) return;
+          const found = await findMangaAlternative(item, stale);
+          if (typeof found === 'object' || wasMangaAlternativeSearched(item)) {
+            show(found);
+            return;
+          }
+          // 去各來源搜尋要十幾秒，另外排，不擋其他書的推薦
+          searchQueueRef.current = searchQueueRef.current
+            .then(async () => {
+              if (stopped()) return;
+              // 排隊時可能已經搜到了：同一部有兩個版本失效，或在別的分頁搜過
+              const known = await findMangaAlternative(item, stale);
+              if (typeof known === 'object') {
+                show(known);
+                return;
+              }
+              show('searching');
+              show(await searchMangaAlternative(item, stale, stopped));
+            })
+            .catch(() => show('unconfirmed'));
+        })
         // 查不到就不推薦，換源照常可用
-        const found = await findMangaAlternative(item, stale).catch(() => null);
-        if (found) setAlternatives((prev) => ({ ...prev, [key]: found }));
-      });
+        .catch(() => undefined);
     }
     return () => {
       leftRef.current = true;
@@ -344,7 +380,7 @@ export default function MangaShelfPage() {
                 <StaleCover
                   staleKey={key}
                   title={item.title}
-                  alternative={alternatives[key]}
+                  result={alternatives[key]}
                 />
               )}
               <MangaVersionButton

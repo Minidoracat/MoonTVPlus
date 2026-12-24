@@ -406,6 +406,19 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 新的早就在書架上時，它的進度不動，只在失效那本是最愛時補上最愛
 - 已知限制：失效那本若還有未讀提示，換過去後歸零，會離開置頂區；和別本更新時間完全相同時，兩本前後可能互換。閱讀歷史的舊紀錄不動。每小時的書架檢查用開始時的書架整筆寫回，剛好同時移出的書可能又出現（「移出书架」本來就有同樣情況）；讀不到章節的書會跳過，但伺服器還留著舊章節快取時例外
 
+## 24. 沒有推薦的失效漫畫自動去各來源找（2026-12-25）
+
+- 修改：`src/lib/manga-alternative.ts`（`searchMangaAlternative`、`wasMangaAlternativeSearched`；`findMangaAlternative` 改回 `none`／`unconfirmed`）、`src/lib/manga-title-key.ts`（`mangaBareTitle`）、`src/app/manga/shelf/page.tsx`
+- 第 22 節的推薦只看以前搜到過的作品。失效又沒有推薦的書，打開書架時在背景用現有的 `/api/manga/search` 去各來源搜尋；Suwayomi 會記住搜到的作品，所以搜完再照第 22 節查一次就有推薦，沒有另一套比對
+- 封面「已失效」下面會寫「正在其他来源找…」，找完沒有就寫「其他来源也没有」。只推薦，不自動換書；已有推薦的（含「可能是同一部」）不搜
+- 一次只找一本、一批 5 個來源，和推薦的查詢分開排，不擋其他書的推薦。離開書架或那本被移出書架，就不再查下一批（已送出的那批會跑完）
+- 查的範圍和搜尋頁預設一樣：預設語言、看得到的啟用來源，最多到管理員設的上限；不含失效的那個來源
+- 先搜拿掉括號註記的書名，沒有才搜完整書名：有的來源只認完整寫法（實例：前者找到 1 個來源，後者 2 個）。書名沒有註記就只搜一輪
+- 每個關鍵字的整輪至少要有一個來源成功才算查完；搜尋途中斷線、來源全部失敗、拿不到來源清單或上限時，不寫「也没有」、也不記成找過。部分來源失敗是常態（實測 50 個來源固定有 10～12 個失敗或逾時），所以寫「也没有」時仍可能剛好漏掉
+- 有同名作品但當下問不到讀不讀得到時，封面只寫「已失效」；搜尋已經做完，仍記成找過，否則永久讀不到的候選會讓每次打開書架都重搜
+- 查完的書 7 天內不重搜，記在瀏覽器的 `moontv_manga_alternative_searched`，安全模式開、關分開記（開著時只查得到一部分來源）。每次打開書架仍會先查已知作品，所以自己搜到的隨時會變成推薦
+- 已知限制：換一台裝置、或同時開兩個書架分頁會各找一次；沿用第 22 節「只當場確認前 3 個」的規則，新找到的排在第 4 個以後就可能沒推薦
+
 ## 設定鍵一覽（localStorage）
 
 | Key | 功能 | 預設 |
@@ -416,6 +429,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 | `moontv_manga_chapter_order` | 漫畫章節排序（詳情頁與閱讀器共用） | 無值＝最早在前；`newest` 時最新在前 |
 | `mangaSearchView` | 漫畫搜尋結果排法：`all`／`merge`／`source` | 無值＝`merge`（同名合併） |
 | `moontv_music_sidebar_pinned` | 音樂頁桌面常駐側欄（≥1024px） | 無值＝收起；`'1'` 固定顯示 |
+| `moontv_manga_alternative_searched` | 失效漫畫最近去各來源找過的時間 | 無值＝沒找過；7 天後重找 |
 
 ## 上游同步流程
 
@@ -427,6 +441,9 @@ pnpm typecheck && pnpm test -- src/lib/title-alias.test.ts src/lib/search-title-
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，
 `book-tts.ts`、`magnet-health.ts` 出現 `Buffer` 相關誤報。刪掉 `.open-next/` 或在乾淨 worktree 跑 `pnpm typecheck`；Docker build 不受影響（`.dockerignore` 已排除）。
+
+用捷徑共用本 repo `node_modules` 的副本，重複跑 `next build` 前必須先 `rm -rf .next`：Next 清舊輸出時會跟著 `.next/standalone/node_modules` 的捷徑走，
+把本 repo 的套件刪光（2026-12-25 實際發生）。復原：用 Node 24 跑 `pnpm install --frozen-lockfile`（Node 26 編不過 `better-sqlite3`）。
 
 
 ## 本機開發：用 host Node 取代每次 docker rebuild

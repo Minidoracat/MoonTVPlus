@@ -70,6 +70,16 @@ export function mangaTitleKeyCharacters(
 const PART_NOTE =
   /番外|[外前][传傳伝]|[续續]|短篇|season|[季篇编編][上中下]?$|[\d一二三四五六七八九十]\s*[季部卷巻集话話回章]|^(?:vol|ch|chapter|part|no|#)?[.\s]*\d{1,3}$|^[上中下前后後][卷巻部集]?$/i;
 
+/** 拿掉括號註記（作者、漢化組、版本），其餘照原文：來源網站的搜尋可能會認全形標點 */
+export function mangaBareTitle(title: string): string {
+  return title
+    .replace(/[[［【(（〔]([^\]］】)）〕]*)[\]］】)）〕]/g, (note, text: string) =>
+      PART_NOTE.test(text.normalize('NFKC').trim()) ? note : ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * 書架找其他來源用的書名寫法：原書名，加上拿掉括號註記（作者、漢化組、版本）、
  * 再以 | 或 / 分開的每個名字。比 `mangaTitleKey` 寬，搜尋頁的合併不用它。
@@ -80,12 +90,8 @@ export function mangaTitleNames(
 ): string[] {
   const key = mangaTitleKey(title, toSimplified);
   if (!key) return [];
-  // NFKC 先把全形的括號與分隔號變成半形
-  const bare = title
-    .normalize('NFKC')
-    .replace(/[[【(〔]([^\]】)〕]*)[\]】)〕]/g, (note, text: string) =>
-      PART_NOTE.test(text.trim()) ? note : ' '
-    );
+  // NFKC 先把全形、小型、直排的括號與分隔號變成半形
+  const bare = mangaBareTitle(title.normalize('NFKC'));
   const names = [bare, ...bare.split(/[|/]/)]
     .map((name) => mangaTitleKey(name, toSimplified))
     // 太短的名字（LOVE、姐姐、Fate/Zero 的 Fate）很多書都有，不能當成同一部

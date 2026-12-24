@@ -2,6 +2,7 @@
 import { loadTraditionalToSimplifiedConverter } from './danmaku/traditional-to-simplified';
 import {
   isSimilarMangaTitle,
+  mangaBareTitle,
   mangaTitleFragments,
   mangaTitleNames,
 } from './manga-title-key';
@@ -24,6 +25,7 @@ describe('mangaTitleNames 找同一部', () => {
     ['短書名加版本', '迷宫饭', '迷宮飯（全彩版）'],
     ['作者名有「部」、版本有「集」', '[服部] 甜点骑士', '甜點騎士（合集版）'],
     ['全形分隔號', '黑帮千金', '黑幫千金／刺龍的女友'],
+    ['小型與直排括號', '︻作者︼甜点骑士', '甜點騎士﹙全彩版﹚'],
     ['書架書名本身有兩個名字', '[汉化组] 半龙骑士长/異世界團長', '异世界团长'],
   ])('%s', (_name, a, b) => {
     expect(sameWork(a, b)).toBe(true);
@@ -45,6 +47,15 @@ describe('mangaTitleNames 找同一部', () => {
     expect(names('？！')).toEqual([]);
     expect(names('未命名漫画')).toEqual([]);
   });
+});
+
+it.each([
+  ['[作者] LOVE騎士 [DL版][漢化]', 'LOVE騎士'],
+  ['Re：甜點騎士（全彩版）', 'Re：甜點騎士'],
+  ['甜點騎士（第２季）', '甜點騎士（第２季）'],
+  ['【甜點騎士】', ''],
+])('mangaBareTitle 拿掉註記、留下分冊與原本的標點：%s', (title, bare) => {
+  expect(mangaBareTitle(title)).toBe(bare);
 });
 
 describe('isSimilarMangaTitle 可能是同一部', () => {

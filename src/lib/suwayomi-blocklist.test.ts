@@ -357,3 +357,58 @@ describe('matchesSourceLang（來源語言可見性的唯一謂詞）', () => {
     expect(matchesSourceLang('zh-Hant', 'zh-hant')).toBe(false);
   });
 });
+
+describe('findSameTitleManga 只露出檢視者能看的來源', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('濾掉已停用來源、未開放的成人源與書名只是相近的作品', async () => {
+    (isDegradedConfigObject as jest.Mock).mockReturnValue(false);
+    setPolicy([], ['off']);
+    const manga = (id: string, sourceId: string, title: string) => ({
+      id,
+      sourceId,
+      title,
+      chapters: { totalCount: Number(id) },
+    });
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          data: String(init?.body).includes('mangas(')
+            ? {
+                mangas: {
+                  nodes: [
+                    manga('1', 'a', '戀愛中的魔法師'),
+                    manga('2', 'off', '恋爱中的魔法师'),
+                    manga('3', 'nsfw', '恋爱中的魔法师'),
+                    manga('4', 'a', '恋爱中的魔法师 第2部'),
+                    manga('5', 'b', '恋爱中的魔法师！'),
+                  ],
+                },
+              }
+            : {
+                sources: {
+                  nodes: [
+                    { id: 'a', name: 'A', lang: 'zh' },
+                    { id: 'b', name: 'B', lang: 'zh' },
+                    { id: 'off', name: 'Off', lang: 'zh' },
+                    { id: 'nsfw', name: 'N', lang: 'zh', contentWarning: 'NSFW' },
+                  ],
+                },
+              },
+        }),
+    })) as unknown as typeof global.fetch;
+
+    const idsFor = async (adult: 'shown' | 'hidden') =>
+      (
+        await new SuwayomiClient().findSameTitleManga('恋爱中的魔法师', adult)
+      ).map((item) => item.id);
+    expect(await idsFor('hidden')).toEqual(['5', '1']);
+    expect(await idsFor('shown')).toEqual(['5', '3', '1']);
+  });
+});

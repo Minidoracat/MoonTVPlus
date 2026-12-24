@@ -257,6 +257,25 @@ export function fetchSourceManga(input = {}) {
   };
 }
 
+/** 只支持本站用到的條件：每組字至少出現一個（title.includesInsensitiveAny） */
+export function findMangas(filter = {}) {
+  const groups = (filter.and || []).map((item) =>
+    item.title.includesInsensitiveAny.map((text) => text.toLowerCase())
+  );
+  return {
+    nodes: sources.flatMap((_source, index) =>
+      works
+        .filter((work) => available(work, index))
+        .map((work) => edition(work, index).manga)
+        .filter((manga) =>
+          groups.every((group) =>
+            group.some((text) => manga.title.toLowerCase().includes(text))
+          )
+        )
+    ),
+  };
+}
+
 export function getChapters(mangaId) {
   const { manga, source, count } = getEdition(mangaId);
   return Array.from({ length: count }, (_, index) => {
@@ -322,6 +341,7 @@ export function executeGraphql({ query, variables = {} } = {}) {
   if (/\bfetchChapters\s*\(/.test(query))
     data.fetchChapters = { chapters: getChapters(variables.input?.mangaId) };
   if (/\bmanga\s*\(/.test(query)) data.manga = getManga(variables.id);
+  if (/\bmangas\s*\(/.test(query)) data.mangas = findMangas(variables.filter);
   if (/\bfetchChapterPages\s*\(/.test(query))
     data.fetchChapterPages = {
       pages: getChapterPages(variables.input?.chapterId),

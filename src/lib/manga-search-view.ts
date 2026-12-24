@@ -4,6 +4,7 @@ import type {
 } from '@/lib/manga.types';
 import { MAX_KEYWORD_LENGTH } from '@/lib/manga-search-params';
 import type { MangaSourceHealth } from '@/lib/manga-source-health';
+import { mangaTitleKey } from '@/lib/manga-title-key';
 
 /**
  * 搜尋結果的顯示邏輯：分桶、篩選＋排序、分組。
@@ -22,6 +23,9 @@ export type MangaResultSort =
   | 'chapters'
   | 'source'
   | 'title';
+
+/** 結果的排法：每筆一張卡、同名併成一張卡、依來源分區塊 */
+export type MangaResultView = 'all' | 'merge' | 'source';
 
 /** 比對用：小寫、去掉空白與標點。不做簡繁轉換 —— 靠字元交集吃掉零星差異 */
 function normalizeMatchText(text: string): string {
@@ -360,6 +364,93 @@ export function groupResultsBySource(
     ...bucket,
     items: bySource.get(bucket.sourceId) as MangaSearchItem[],
   }));
+}
+
+/** 書架、章節摘要與畫面共用的版本識別 */
+export function mangaVersionKey(
+  item: Pick<MangaSearchItem, 'id' | 'sourceId'>
+): string {
+  return `${item.sourceId}+${item.id}`;
+}
+
+/** 同名合併後的一部作品 */
+export interface MangaWork {
+  key: string;
+  /** 卡片顯示的版本 */
+  lead: MangaSearchItem;
+  /** 到達順序；串流中後到的版本只會加在尾端，開著的清單不會跳動 */
+  versions: MangaSearchItem[];
+  sourceCount: number;
+}
+
+/**
+ * 把同名結果併成一部。`results` 要是到達順序，回傳順序是各部最早到的那筆。
+ *
+ * 卡片版本優先用書架裡的，否則用最先回應的。`leadKeys` 是已經顯示過的卡片用的
+ * 版本，由呼叫端在畫面更新後記下；有記就沿用，免得封面和連結在使用者要點下去時
+ * 變掉。被篩選排除時才暫時改用剩下的第一個。
+ */
+export function groupResultsByTitle(
+  results: MangaSearchItem[],
+  options: {
+    toSimplified: (text: string) => string;
+    shelf: Record<string, unknown>;
+    leadKeys: ReadonlyMap<string, string>;
+  }
+): MangaWork[] {
+  const byTitle = new Map<string, MangaSearchItem[]>();
+  for (const item of results) {
+    // 沒有可比對的書名就各自成一部
+    const key =
+      mangaTitleKey(item.title, options.toSimplified) || mangaVersionKey(item);
+    const versions = byTitle.get(key);
+    if (versions) versions.push(item);
+    else byTitle.set(key, [item]);
+  }
+  return Array.from(byTitle, ([key, versions]) => {
+    const leadKey = options.leadKeys.get(key);
+    const lead =
+      versions.find((item) => mangaVersionKey(item) === leadKey) ??
+      versions.find((item) => options.shelf[mangaVersionKey(item)]) ??
+      versions[0];
+    return {
+      key,
+      lead,
+      versions,
+      sourceCount: new Set(versions.map((item) => item.sourceId)).size,
+    };
+  });
+}
+
+/**
+ * 合併後的排序。相關度取各版本最高分，同分維持到達順序 —— 不像單筆排序那樣
+ * 再比話數：話數是捲到才補查的，拿來決勝會讓卡片在使用者眼前換位置。
+ */
+export function sortMangaWorks(
+  works: MangaWork[],
+  options: { sortMode: MangaResultSort; query: string }
+): MangaWork[] {
+  if (options.sortMode === 'arrival') return works;
+  if (options.sortMode === 'relevance') {
+    const score = new Map(
+      works.map((work) => [
+        work,
+        Math.max(
+          ...work.versions.map((item) =>
+            scoreMangaRelevance(item.title, options.query)
+          )
+        ),
+      ])
+    );
+    return [...works].sort(
+      (a, b) => (score.get(b) ?? 0) - (score.get(a) ?? 0)
+    );
+  }
+  const byLead = new Map(works.map((work) => [work.lead, work]));
+  return selectVisibleResults(Array.from(byLead.keys()), {
+    sourceFilter: [],
+    sortMode: options.sortMode,
+  }).map((lead) => byLead.get(lead) as MangaWork);
 }
 
 /**

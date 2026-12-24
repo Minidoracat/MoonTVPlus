@@ -8,6 +8,7 @@
  *   - 排序不得就地改動傳入的 results（否則改到 state 而 React 比對不出來）
  */
 
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import type { MangaSearchItem } from '@/lib/manga.types';
 import { MAX_KEYWORD_LENGTH } from '@/lib/manga-search-params';
 import {
@@ -16,12 +17,16 @@ import {
   getMangaCreatorGroups,
   getMangaCreators,
   groupResultsBySource,
+  groupResultsByTitle,
   MANGA_SEARCH_BATCH_SIZE,
+  mangaVersionKey,
   matchesMangaCreator,
   orderMangaSearchSources,
   planMangaSearchBatches,
   selectVisibleResults,
+  sortMangaWorks,
 } from '@/lib/manga-search-view';
+import { mangaTitleKey, mangaTitleKeyCharacters } from '@/lib/manga-title-key';
 
 function item(
   sourceId: string,
@@ -43,6 +48,124 @@ const SLOW_FIRST: MangaSearchItem[] = [
   item('s2', '包子漫画', 'b3', '海贼王'),
   item('s3', '禁漫天堂', 'c1', 'Zebra'),
 ];
+
+describe('同名合併', () => {
+  let toSimplified: (text: string) => string;
+
+  beforeAll(async () => {
+    const converter = await loadTraditionalToSimplifiedConverter();
+    if (!converter) throw new Error('opencc 載入失敗');
+    toSimplified = converter;
+  });
+
+  const group = (
+    results: MangaSearchItem[],
+    shelf: Record<string, unknown> = {},
+    leadKeys = new Map<string, string>()
+  ) => groupResultsByTitle(results, { toSimplified, shelf, leadKeys });
+
+  it.each([
+    ['簡繁', '恋爱中的魔法师', '戀愛中的魔法師'],
+    ['全形與標點', '恋人，不行不行！（第2部）', '恋人,不行不行!(第２部)'],
+    ['大小寫與空白', 'One Piece', 'ONEPIECE'],
+  ])('%s寫法不同仍是同一部', (_name, a, b) => {
+    expect(mangaTitleKey(a, toSimplified)).toBe(mangaTitleKey(b, toSimplified));
+  });
+
+  it.each([
+    ['卷數', '星港来信', '星港来信 第2部'],
+    ['小數點', '外传 1.5', '外传 15'],
+    ['卷數範圍', '外传 第1～2卷', '外传 第12卷'],
+    ['譯名', '海贼王', '航海王'],
+  ])('%s不同就不合併', (_name, a, b) => {
+    expect(mangaTitleKey(a, toSimplified)).not.toBe(
+      mangaTitleKey(b, toSimplified)
+    );
+  });
+
+  it('沒有書名或只有符號的結果各自一張卡', () => {
+    const works = group([
+      item('s1', '甲', '1', '未命名漫画'),
+      item('s2', '乙', '2', '未命名漫画'),
+      item('s3', '丙', '3', '？！'),
+      item('s4', '丁', '4', '？！'),
+    ]);
+    expect(works).toHaveLength(4);
+  });
+
+  it.each([
+    ['恋爱（第2部）', '戀愛（第２部）'],
+    ['恋爱 II', '戀愛 Ⅱ'],
+    ['One Piece 2', 'Ｏｎｅ Ｐｉｅｃｅ ２'],
+  ])('資料庫粗篩不會漏掉同名的「%s」與「%s」', (title, stored) => {
+    const key = mangaTitleKey(title, toSimplified);
+    expect(mangaTitleKey(stored, toSimplified)).toBe(key);
+    const groups = mangaTitleKeyCharacters(key, toSimplified);
+    expect(groups.length).toBeGreaterThan(0);
+    for (const characters of groups) {
+      expect(
+        characters.some((char) => stored.toLowerCase().includes(char))
+      ).toBe(true);
+    }
+  });
+
+  const magic = [
+    item('s1', '包子', 'a', '恋爱中的魔法师'),
+    item('s2', '读漫屋', 'b', '戀愛中的魔法師'),
+    item('s2', '读漫屋', 'c', '恋爱中的魔法师！'),
+  ];
+
+  it('來源數與版本數分開算，清單維持到達順序', () => {
+    const [work] = group(magic);
+    expect(work.sourceCount).toBe(2);
+    expect(work.versions.map(mangaVersionKey)).toEqual(['s1+a', 's2+b', 's2+c']);
+  });
+
+  it('卡片優先用書架裡的版本，否則用最先到的', () => {
+    expect(group(magic)[0].lead.id).toBe('a');
+    expect(group(magic, { 's2+b': {} })[0].lead.id).toBe('b');
+  });
+
+  it('顯示過的卡片版本不因收藏而換；被篩掉時暫用剩下的，篩選解除就換回來', () => {
+    const leadKeys = new Map([
+      [mangaTitleKey(magic[0].title, toSimplified), 's1+a'],
+    ]);
+    expect(group(magic, { 's2+b': {} }, leadKeys)[0].lead.id).toBe('a');
+    expect(group(magic.slice(1), {}, leadKeys)[0].lead.id).toBe('b');
+    expect(group(magic, {}, leadKeys)[0].lead.id).toBe('a');
+  });
+
+  it('相關度取各版本最高分；同分照到達順序，補到話數也不換位置', () => {
+    const results = [
+      item('s1', '包子', 'x', '魔法师的远洋航线'),
+      item('s1', '包子', 'y', '魔法师的黄昏'),
+      item('s1', '包子', 'a', '恋爱中的魔法师'),
+      item('s2', '读漫屋', 'b', '戀愛中的魔法師'),
+    ];
+    const order = (list: MangaSearchItem[], query: string) =>
+      sortMangaWorks(group(list), { sortMode: 'relevance', query }).map(
+        (work) => work.lead.id
+      );
+    expect(order(results, '戀愛中的魔法師')[0]).toBe('a');
+    expect(order(results, '魔法师')).toEqual(['x', 'y', 'a']);
+    const counted = results.map((entry) =>
+      entry.id === 'y' ? { ...entry, latestChapterCount: 900 } : entry
+    );
+    expect(order(counted, '魔法师')).toEqual(['x', 'y', 'a']);
+  });
+
+  it('依話數排序時看卡片用的版本', () => {
+    const works = sortMangaWorks(
+      group([
+        { ...item('s1', '包子', 'a', '甲'), latestChapterCount: 5 },
+        { ...item('s2', '读漫屋', 'b', '甲'), latestChapterCount: 900 },
+        { ...item('s1', '包子', 'c', '乙'), latestChapterCount: 10 },
+      ]),
+      { sortMode: 'chapters', query: '' }
+    );
+    expect(works.map((work) => work.lead.id)).toEqual(['c', 'a']);
+  });
+});
 
 describe('相關度排序', () => {
   it('完全同名 > 續篇（前綴）> 同人（包含）> 簡繁一字之差 > 熱門榜雜訊，話數不能翻盤', () => {

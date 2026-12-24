@@ -46,10 +46,20 @@ jest.mock('next/navigation', () => ({
   useSearchParams: () => mockSearchParams,
 }));
 
+const mockGetShelf = jest.fn();
+const mockFetchSummaries = jest.fn();
+const mockSaveShelf = jest.fn((..._args: unknown[]) => Promise.resolve());
+let mockShelfUpdated: (shelf: object) => void = () => undefined;
+
 jest.mock('@/lib/db.client', () => ({
-  getAllMangaShelf: jest.fn(() => Promise.resolve({})),
-  saveMangaShelf: jest.fn(() => Promise.resolve()),
+  getAllMangaShelf: () => mockGetShelf(),
+  subscribeToDataUpdates: (_event: string, callback: typeof mockShelfUpdated) => {
+    mockShelfUpdated = callback;
+    return () => undefined;
+  },
+  saveMangaShelf: (...args: unknown[]) => mockSaveShelf(...args),
   deleteMangaShelf: jest.fn(() => Promise.resolve()),
+  fetchMangaChapterSummaries: (items: unknown) => mockFetchSummaries(items),
 }));
 
 /**
@@ -238,6 +248,11 @@ beforeEach(() => {
   window.sessionStorage.clear();
   // 流式（SSE）是預設路徑，明寫以免受環境影響
   window.localStorage.setItem('fluidSearch', 'true');
+  // 批次流程數的是「每筆結果一張卡」；同名合併另有一組測試
+  window.localStorage.setItem('mangaSearchView', 'all');
+  mockGetShelf.mockReset().mockResolvedValue({});
+  mockFetchSummaries.mockReset().mockResolvedValue({});
+  window.matchMedia = jest.fn(() => ({ matches: false })) as never;
   mutableGlobal.EventSource = FakeEventSource;
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
@@ -609,5 +624,124 @@ describe('MangaSearchPage 非流式與初始化退路', () => {
     await settle();
     expect(input).toHaveValue('已保存关键字');
     expect(streams()).toHaveLength(0);
+  });
+});
+
+describe('MangaSearchPage 同名合并', () => {
+  const version = (
+    sourceId: string,
+    sourceName: string,
+    title: string
+  ): MangaSearchItem => ({
+    id: `${sourceId}-m`,
+    sourceId,
+    sourceName,
+    title,
+    cover: '',
+  });
+  const result = (item: MangaSearchItem): SsePayload => ({
+    type: 'source_result',
+    sourceId: item.sourceId,
+    elapsedMs: 120,
+    results: [item],
+  });
+
+  async function renderMerged(params: Record<string, string> = {}) {
+    window.localStorage.removeItem('mangaSearchView');
+    mockSourcesResponse({ sources: sourceList(3), probe: {}, maxSources: 12 });
+    mockSearchParams = new URLSearchParams({ q: '魔法师', ...params });
+    render(<MangaSearchPage />);
+    const es = await waitForStream(0);
+    await deliver(
+      es,
+      result(version('s01', '包子', '恋爱中的魔法师')),
+      result(version('s02', '读漫屋', '戀愛中的魔法師')),
+      result(version('s03', '如漫画', '魔法师的远洋航线')),
+      batchComplete(3)
+    );
+  }
+
+  it('没选过排法时把简繁同名并成一张卡，清单列出各来源并补查话数', async () => {
+    mockFetchSummaries.mockImplementation(
+      (items: Array<{ sourceId: string; mangaId: string }>) => {
+        const { sourceId, mangaId } = items[0];
+        return sourceId === 's02'
+          ? Promise.reject(new Error('timeout'))
+          : Promise.resolve({
+              [`${sourceId}+${mangaId}`]: { count: 215, latestName: '第 210 话' },
+            });
+      }
+    );
+    await renderMerged();
+
+    await screen.findByText('（2 部）', { exact: false });
+    expect(cardCount()).toBe(2);
+    expect(mockFetchSummaries).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '查看《恋爱中的魔法师》的 2 个来源' })
+    );
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent('最新：第 210 话 · 共 215 话');
+      expect(dialog).toHaveTextContent('话数暂时读不到');
+    });
+    const rows = Array.from(dialog.querySelectorAll('li a'));
+    expect(rows).toHaveLength(2);
+    expect(rows[1].getAttribute('href')).toContain('sourceId=s02');
+    expect(rows[1]).toHaveTextContent('戀愛中的魔法師');
+  });
+
+  it('收藏的是另一个来源时，书架按钮改成打开清单', async () => {
+    let resolveShelf: (shelf: object) => void = () => undefined;
+    mockGetShelf.mockReturnValue(
+      new Promise((resolve) => {
+        resolveShelf = resolve;
+      })
+    );
+    await renderMerged();
+    await screen.findByText('（2 部）', { exact: false });
+    // 书架比结果晚到：卡片不换版本，只改按钮
+    await act(async () => {
+      resolveShelf({ 's02+s02-m': { title: 'x' } });
+      await Promise.resolve();
+    });
+    expect(screen.getByText('恋爱中的魔法师')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '已收藏读漫屋版' }));
+    expect(
+      screen.getByRole('button', { name: '移出书架：读漫屋' })
+    ).toBeInTheDocument();
+  });
+
+  it('书架在背景更新后要跟上；移出再收藏回来保留最爱与进度', async () => {
+    await renderMerged();
+    await screen.findByText('（2 部）', { exact: false });
+    const record = { title: 'x', favorite: true, lastChapterId: '9' };
+    act(() => mockShelfUpdated({ 's01+s01-m': record }));
+
+    fireEvent.click(screen.getByRole('button', { name: '移出书架' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '移出书架' })).toBeNull()
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: '加入书架' })[1]);
+    await waitFor(() =>
+      expect(mockSaveShelf).toHaveBeenCalledWith('s01', 's01-m', record)
+    );
+  });
+
+  it('换源进来这一次全部列出，不改写记住的排法；手动选过才记住', async () => {
+    await renderMerged({ view: 'all' });
+    await waitFor(() => expect(cardCount()).toBe(3));
+    expect(window.localStorage.getItem('mangaSearchView')).toBeNull();
+    expect(
+      screen.getAllByTestId('manga-card')[0].getAttribute('href')
+    ).toContain(encodeURIComponent('view=all'));
+
+    fireEvent.click(screen.getByRole('button', { name: '同名合并' }));
+    await waitFor(() => expect(cardCount()).toBe(2));
+    expect(window.localStorage.getItem('mangaSearchView')).toBe('merge');
+    expect(
+      screen.getAllByTestId('manga-card')[0].getAttribute('href')
+    ).not.toContain(encodeURIComponent('view=all'));
   });
 });

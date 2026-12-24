@@ -1,4 +1,4 @@
-import type { MangaShelfItem } from '@/lib/manga.types';
+import type { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
 
 export type ShelfTab = 'all' | 'favorite' | 'ongoing' | 'completed';
 
@@ -8,6 +8,21 @@ export const SHELF_TABS: { key: ShelfTab; label: string }[] = [
   { key: 'ongoing', label: '连载中' },
   { key: 'completed', label: '已完结' },
 ];
+
+/** 從搜尋結果或來源清單直接收藏；章節進度等欄位由詳情頁與更新排程補上 */
+export function toMangaShelfItem(item: MangaSearchItem): MangaShelfItem {
+  return {
+    title: item.title,
+    cover: item.cover,
+    sourceId: item.sourceId,
+    sourceName: item.sourceName,
+    mangaId: item.id,
+    saveTime: Date.now(),
+    description: item.description,
+    author: item.author,
+    status: item.status,
+  };
+}
 
 const isCompleted = (item: MangaShelfItem) => {
   const status = (item.status ?? '').trim().toUpperCase();

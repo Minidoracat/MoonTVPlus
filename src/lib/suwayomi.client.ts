@@ -3,6 +3,7 @@
 import { createHash } from 'crypto';
 
 import { getConfig, isDegradedConfigObject } from './config';
+import { loadTraditionalToSimplifiedConverter } from './danmaku/traditional-to-simplified';
 import {
   buildFilterChangeInputs,
   isAdultMangaSource,
@@ -33,6 +34,7 @@ import {
   SourceExternalUrl,
 } from './manga.types';
 import { orderMangaChapters } from './manga-reader';
+import { mangaTitleKey, mangaTitleKeyCharacters } from './manga-title-key';
 import {
   isSuwayomiUnknownFieldError,
   MangaSafeModeError,
@@ -164,6 +166,73 @@ function toSingleChapter(
       typeof chapter.pageCount === 'number' && chapter.pageCount > 0
         ? chapter.pageCount
         : undefined,
+  };
+}
+
+/** 列表卡片要的作品欄位；`toMangaSearchItem` 負責轉成 MangaSearchItem */
+const SEARCH_MANGA_FIELDS = `
+            id
+            title
+            thumbnailUrl
+            sourceId
+            description
+            author
+            artist
+            genre
+            status
+            chaptersLastFetchedAt
+            chapters { totalCount }
+            latestUploadedChapter { id name chapterNumber pageCount }`;
+
+interface SuwayomiSearchMangaNode {
+  id: string | number;
+  title?: string;
+  thumbnailUrl?: string;
+  sourceId?: string | number;
+  description?: string;
+  author?: string;
+  artist?: string;
+  genre?: string;
+  status?: string;
+  chaptersLastFetchedAt?: number;
+  chapters?: { totalCount?: number };
+  latestUploadedChapter?: {
+    id?: string | number;
+    name?: string;
+    chapterNumber?: number;
+    pageCount?: number;
+  } | null;
+}
+
+function toMangaSearchItem(
+  manga: SuwayomiSearchMangaNode,
+  sourceId: string,
+  sourceName: string
+): MangaSearchItem {
+  const latestChapterCount =
+    typeof manga.chapters?.totalCount === 'number' &&
+    manga.chapters.totalCount > 0 &&
+    Date.now() - (manga.chaptersLastFetchedAt || 0) * 1000 <
+      CHAPTER_SUMMARY_FRESH_MS
+      ? manga.chapters.totalCount
+      : undefined;
+  return {
+    id: String(manga.id),
+    sourceId: String(manga.sourceId || sourceId),
+    sourceName,
+    title: manga.title || '未命名漫画',
+    cover: buildSuwayomiImageProxyUrl(manga.thumbnailUrl || ''),
+    description: manga.description,
+    author: manga.author,
+    artist: manga.artist,
+    genre: manga.genre,
+    status: normalizeMangaStatus(manga.status),
+    latestChapterCount,
+    latestChapterName: manga.latestUploadedChapter?.name || undefined,
+    singleChapter: toSingleChapter(
+      latestChapterCount,
+      manga.latestUploadedChapter
+    ),
   };
 }
 
@@ -1125,46 +1194,14 @@ ${fields}
     const query = `
       mutation GET_SOURCE_MANGAS_FETCH($input: FetchSourceMangaInput!) {
         fetchSourceManga(input: $input) {
-          mangas {
-            id
-            title
-            thumbnailUrl
-            sourceId
-            description
-            author
-            artist
-            genre
-            status
-            chaptersLastFetchedAt
-            chapters { totalCount }
-            latestUploadedChapter { id name chapterNumber pageCount }
+          mangas {${SEARCH_MANGA_FIELDS}
           }
         }
       }
     `;
 
     const data = await this.graphqlRequest<{
-      fetchSourceManga?: {
-        mangas?: Array<{
-          id: string | number;
-          title?: string;
-          thumbnailUrl?: string;
-          sourceId?: string | number;
-          description?: string;
-          author?: string;
-          artist?: string;
-          genre?: string;
-          status?: string;
-          chaptersLastFetchedAt?: number;
-          chapters?: { totalCount?: number };
-          latestUploadedChapter?: {
-            id?: string | number;
-            name?: string;
-            chapterNumber?: number;
-            pageCount?: number;
-          } | null;
-        }>;
-      };
+      fetchSourceManga?: { mangas?: SuwayomiSearchMangaNode[] };
     }>(
       query,
       {
@@ -1189,32 +1226,71 @@ ${fields}
         seen.add(key);
         return true;
       })
-      .map((manga) => {
-        const latestChapterCount =
-          typeof manga.chapters?.totalCount === 'number' &&
-          manga.chapters.totalCount > 0 &&
-          Date.now() - (manga.chaptersLastFetchedAt || 0) * 1000 <
-            CHAPTER_SUMMARY_FRESH_MS
-            ? manga.chapters.totalCount
-            : undefined;
-        return {
-          id: String(manga.id),
-          sourceId: String(manga.sourceId || source.id),
-          sourceName,
-          title: manga.title || '未命名漫画',
-          cover: buildSuwayomiImageProxyUrl(manga.thumbnailUrl || ''),
-          description: manga.description,
-          author: manga.author,
-          artist: manga.artist,
-          genre: manga.genre,
-          status: normalizeMangaStatus(manga.status),
-          latestChapterCount,
-          latestChapterName: manga.latestUploadedChapter?.name || undefined,
-          singleChapter: toSingleChapter(latestChapterCount, manga.latestUploadedChapter),
-        };
-      });
+      .map((manga) => toMangaSearchItem(manga, String(source.id), sourceName));
 
     return { source, results };
+  }
+
+  /**
+   * 書架「看各来源」用：找各來源的同名作品，話數多的在前。
+   *
+   * 只查 Suwayomi 自己存下的作品，不對任何來源發請求，所以找得到的是以前
+   * 搜尋或瀏覽時出現過的版本；要找全新的來源仍得走搜尋。
+   */
+  async findSameTitleManga(
+    title: string,
+    adult: MangaAdultView
+  ): Promise<MangaSearchItem[]> {
+    // 與 assertSourceAllowed 同一套政策：getSources() 套允許清單、政策不可信時
+    // 直接丟錯；成人源只給 shown。資料庫裡有已停用來源的作品，漏濾就會露出。
+    const sourceNames = new Map(
+      (await this.getSources())
+        .filter((source) => adult === 'shown' || !isAdultMangaSource(source))
+        .map((source) => [source.id, source.displayName || source.name])
+    );
+    const toSimplified =
+      (await loadTraditionalToSimplifiedConverter()) ?? ((text: string) => text);
+    const key = mangaTitleKey(title, toSimplified);
+    if (!key || sourceNames.size === 0) return [];
+
+    const data = await this.graphqlRequest<{
+      mangas?: { nodes?: SuwayomiSearchMangaNode[] };
+    }>(
+      `
+      query FIND_SAME_TITLE_MANGAS($filter: MangaFilterInput!) {
+        mangas(first: 5000, filter: $filter) {
+          nodes {${SEARCH_MANGA_FIELDS}
+          }
+        }
+      }
+    `,
+      {
+        filter: {
+          and: mangaTitleKeyCharacters(key, toSimplified).map((characters) => ({
+            title: { includesInsensitiveAny: characters },
+          })),
+        },
+      },
+      'FIND_SAME_TITLE_MANGAS'
+    );
+
+    return (data.mangas?.nodes || [])
+      .filter(
+        (manga) =>
+          sourceNames.has(String(manga.sourceId)) &&
+          mangaTitleKey(manga.title || '', toSimplified) === key
+      )
+      .sort(
+        (a, b) => (b.chapters?.totalCount || 0) - (a.chapters?.totalCount || 0)
+      )
+      .map((manga) => {
+        const sourceId = String(manga.sourceId);
+        return toMangaSearchItem(
+          manga,
+          sourceId,
+          sourceNames.get(sourceId) || sourceId
+        );
+      });
   }
 
   /**
@@ -1680,26 +1756,10 @@ ${fields}
     }
 
     const query = `
-      fragment MANGA_BASE_FIELDS on MangaType {
-        id
-        title
-        thumbnailUrl
-        sourceId
-        description
-        author
-        artist
-        genre
-        status
-        chaptersLastFetchedAt
-        chapters { totalCount }
-        latestUploadedChapter { id name chapterNumber pageCount }
-      }
-
       mutation GET_SOURCE_MANGAS_FETCH($input: FetchSourceMangaInput!) {
         fetchSourceManga(input: $input) {
           hasNextPage
-          mangas {
-            ...MANGA_BASE_FIELDS
+          mangas {${SEARCH_MANGA_FIELDS}
           }
         }
       }
@@ -1746,25 +1806,7 @@ ${fields}
       const data = await this.graphqlRequest<{
         fetchSourceManga?: {
           hasNextPage?: boolean;
-          mangas?: Array<{
-            id: string | number;
-            title?: string;
-            thumbnailUrl?: string;
-            sourceId?: string | number;
-            description?: string;
-            author?: string;
-            artist?: string;
-            genre?: string;
-            status?: string;
-            chaptersLastFetchedAt?: number;
-            chapters?: { totalCount?: number };
-            latestUploadedChapter?: {
-              id?: string | number;
-              name?: string;
-              chapterNumber?: number;
-              pageCount?: number;
-            } | null;
-          }>;
+          mangas?: SuwayomiSearchMangaNode[];
         };
       }>(
         query,
@@ -1789,31 +1831,13 @@ ${fields}
         'GET_SOURCE_MANGAS_FETCH'
       );
 
-      const mangas = (data.fetchSourceManga?.mangas || []).map((manga) => {
-        const latestChapterCount =
-          typeof manga.chapters?.totalCount === 'number' &&
-          manga.chapters.totalCount > 0 &&
-          Date.now() - (manga.chaptersLastFetchedAt || 0) * 1000 <
-            CHAPTER_SUMMARY_FRESH_MS
-            ? manga.chapters.totalCount
-            : undefined;
-        return {
-          id: String(manga.id),
-          sourceId: String(manga.sourceId || sourceId),
-          sourceName:
-            matchedSource?.displayName || matchedSource?.name || sourceId,
-          title: manga.title || '未命名漫画',
-          cover: buildSuwayomiImageProxyUrl(manga.thumbnailUrl || ''),
-          description: manga.description,
-          author: manga.author,
-          artist: manga.artist,
-          genre: manga.genre,
-          status: normalizeMangaStatus(manga.status),
-          latestChapterCount,
-          latestChapterName: manga.latestUploadedChapter?.name || undefined,
-          singleChapter: toSingleChapter(latestChapterCount, manga.latestUploadedChapter),
-        };
-      });
+      const mangas = (data.fetchSourceManga?.mangas || []).map((manga) =>
+        toMangaSearchItem(
+          manga,
+          sourceId,
+          matchedSource?.displayName || matchedSource?.name || sourceId
+        )
+      );
 
       // 順手把 mangaId→sourceId 填進快取：這裡已經知道每本的來源，
       // 不填的話圖片代理對每張封面都要再打一次 manga(id:) 反查。

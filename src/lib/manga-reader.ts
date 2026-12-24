@@ -248,8 +248,9 @@ export function buildMangaDetailHref(input: {
   return `/manga/detail?${params.toString()}`;
 }
 
+/** 「换源」要比較各來源的版本，所以這一次固定全部列出，不受記住的排法影響 */
 export function buildMangaAlternateSearchHref(title: string): string {
-  const params = new URLSearchParams({ q: title.trim() });
+  const params = new URLSearchParams({ q: title.trim(), view: 'all' });
   return `/manga/search?${params.toString()}`;
 }
 

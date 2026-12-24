@@ -133,12 +133,14 @@ export default function MangaSourcePicker({
         onClose={closePicker}
         title='选择漫画源'
         subtitle={`${sources.length} 个可用源，可搜索或按分类筛选`}
-        query={query}
-        onQueryChange={setQuery}
-        searchInputId='manga-source-search'
-        categories={categories}
-        activeCategory={category}
-        onCategoryChange={setCategory}
+        filter={{
+          query,
+          onQueryChange: setQuery,
+          searchInputId: 'manga-source-search',
+          categories,
+          activeCategory: category,
+          onCategoryChange: setCategory,
+        }}
         triggerRef={triggerRef}
       >
         <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>

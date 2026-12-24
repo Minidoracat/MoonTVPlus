@@ -189,13 +189,15 @@ export default function MangaSourceMultiPicker({
         onClose={closePicker}
         title='选择搜索来源'
         subtitle='可多选；鼠标按住拖过多个项目可连续勾选或取消'
-        query={query}
-        onQueryChange={setQuery}
-        searchInputId='manga-source-multi-search'
-        categories={categories}
-        activeCategory={category}
-        onCategoryChange={setCategory}
-        toolbar={toolbar}
+        filter={{
+          query,
+          onQueryChange: setQuery,
+          searchInputId: 'manga-source-multi-search',
+          categories,
+          activeCategory: category,
+          onCategoryChange: setCategory,
+          toolbar,
+        }}
         disableListSelection
         onListPointerLeave={() => {
           dragModeRef.current = null;

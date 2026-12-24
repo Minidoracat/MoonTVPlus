@@ -11,12 +11,15 @@ import {
   useState,
 } from 'react';
 
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import {
   deleteMangaShelf,
   getAllMangaShelf,
   saveMangaShelf,
+  subscribeToDataUpdates,
 } from '@/lib/db.client';
 import {
+  type MangaChapterSummary,
   type MangaSearchFailure,
   type MangaSourceProbeSummary,
   isAllMangaSourcesFailed,
@@ -30,15 +33,21 @@ import {
   type MangaCreatorFilter,
   type MangaCreatorRole,
   type MangaResultSort,
+  type MangaResultView,
   type MangaSearchBatch,
+  type MangaWork,
   buildSourceBuckets,
   formatMangaChapterLine,
   getMangaCreatorGroups,
   groupResultsBySource,
+  groupResultsByTitle,
   MANGA_RESULT_RENDER_PAGE_SIZE,
+  mangaVersionKey,
   planMangaSearchBatches,
   selectVisibleResults,
+  sortMangaWorks,
 } from '@/lib/manga-search-view';
+import { toMangaShelfItem } from '@/lib/manga-shelf';
 import {
   type MangaSourceHealth,
   type MangaSourceHealthEntry,
@@ -49,9 +58,29 @@ import {
 import { useMangaChapterSummaryQueue } from '@/hooks/useMangaChapterSummaryQueue';
 
 import MangaSourceMultiPicker from '@/components/manga/MangaSourceMultiPicker';
+import MangaVersionSheet, {
+  MangaVersionButton,
+} from '@/components/manga/MangaVersionSheet';
 import MangaCard from '@/components/MangaCard';
 
 const MANGA_SOURCE_PLAN_TIMEOUT_MS = 3000;
+
+const RESULT_VIEW_KEY = 'mangaSearchView';
+const RESULT_VIEWS: Array<{ key: MangaResultView; label: string }> = [
+  { key: 'all', label: '全部列出' },
+  { key: 'merge', label: '同名合并' },
+  { key: 'source', label: '依来源' },
+];
+
+/** 這台裝置上次選的排法；沒選過就同名合併 */
+function readResultView(): MangaResultView {
+  try {
+    const saved = localStorage.getItem(RESULT_VIEW_KEY);
+    return RESULT_VIEWS.find((view) => view.key === saved)?.key ?? 'merge';
+  } catch {
+    return 'merge';
+  }
+}
 
 /*
  * 失敗來源的形狀直接沿用後端的 MangaSearchFailure，不在這裡另立一份。
@@ -140,6 +169,8 @@ export default function MangaSearchPage() {
   const urlSourceId =
     searchParams.get('sourceIds') || searchParams.get('sourceId') || '';
   const urlCreator = searchParams.get('creator')?.trim() || '';
+  /** 「换源」帶進來的，這一次固定全部列出 */
+  const urlListAll = searchParams.get('view') === 'all';
   const rawCreatorRole = searchParams.get('creatorRole');
   const urlCreatorRole: MangaCreatorRole | undefined =
     rawCreatorRole === 'author' || rawCreatorRole === 'artist'
@@ -151,6 +182,8 @@ export default function MangaSearchPage() {
   const [sourceId, setSourceId] = useState('');
   const [results, setResults] = useState<MangaSearchItem[]>([]);
   const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
+  /** 這一頁移出過的收藏：誤按後再收藏回來時，最愛與閱讀進度不能不見 */
+  const removedShelfRef = useRef<Record<string, MangaShelfItem>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
@@ -209,29 +242,47 @@ export default function MangaSearchPage() {
   const [sortMode, setSortMode] = useState<MangaResultSort>('relevance');
   /** 目前這批結果對應的關鍵字；relevance 排序拿它比對，不用輸入框的即時值 */
   const [searchedQuery, setSearchedQuery] = useState('');
-  const [groupBySource, setGroupBySource] = useState(false);
+  const [resultView, setResultView] = useState<MangaResultView>('merge');
+  /** 書名轉簡體用的轉換器；還沒載好之前是 null */
+  const [toSimplified, setToSimplified] = useState<
+    ((text: string) => string) | null
+  >(null);
+  /** 這次搜尋裡每部作品的卡片用哪個版本（規則見 groupResultsByTitle） */
+  const leadKeysRef = useRef(new Map<string, string>());
+  /** 來源清單開著的那部作品 */
+  const [openWorkKey, setOpenWorkKey] = useState<string | null>(null);
+  const versionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [showFailedDetail, setShowFailedDetail] = useState(false);
   /** 實際 render 的卡片數上限；資料 state 仍保留全部結果 */
   const [renderLimit, setRenderLimit] = useState(MANGA_RESULT_RENDER_PAGE_SIZE);
+  const applySummaries = (summaries: Record<string, MangaChapterSummary>) => {
+    setResults((prev) =>
+      prev.map((item) => {
+        const summary = summaries[mangaVersionKey(item)];
+        return summary
+          ? {
+              ...item,
+              latestChapterCount: summary.count,
+              latestChapterName: summary.latestName,
+              // 來源清單與卡片佇列可能先後回同一本；晚到的沒帶頁數時別蓋掉已補到的
+              singleChapter: summary.single && {
+                ...summary.single,
+                pageCount:
+                  summary.single.pageCount ??
+                  (item.singleChapter?.id === summary.single.id
+                    ? item.singleChapter.pageCount
+                    : undefined),
+              },
+            }
+          : item;
+      })
+    );
+  };
   const {
     observe: observeChapterSummary,
     reset: resetChapterSummaryQueue,
   } = useMangaChapterSummaryQueue({
-    onSummaries: (summaries) => {
-      setResults((prev) =>
-        prev.map((item) => {
-          const summary = summaries[`${item.sourceId}+${item.id}`];
-          return summary
-            ? {
-                ...item,
-                latestChapterCount: summary.count,
-                latestChapterName: summary.latestName,
-                singleChapter: summary.single,
-              }
-            : item;
-        })
-      );
-    },
+    onSummaries: applySummaries,
     onPageCount: (key, pageCount) => {
       setResults((prev) =>
         prev.map((item) =>
@@ -246,6 +297,28 @@ export default function MangaSearchPage() {
   useEffect(() => {
     setSourceHealth(readMangaSourceHealth());
   }, []);
+
+  useEffect(() => {
+    setResultView(urlListAll ? 'all' : readResultView());
+  }, [urlListAll, urlQuery]);
+
+  useEffect(() => {
+    if (resultView !== 'merge') return;
+    // 載不到就照原文比對，簡繁分成兩張卡，不擋住結果
+    void loadTraditionalToSimplifiedConverter().then((converter) =>
+      setToSimplified(() => converter ?? ((text: string) => text))
+    );
+  }, [resultView]);
+
+  const changeResultView = (view: MangaResultView) => {
+    setResultView(view);
+    try {
+      localStorage.setItem(RESULT_VIEW_KEY, view);
+    } catch {
+      // 記不住就下次再選
+    }
+  };
+
   /**
    * 搜尋結果**不做客戶端持久化快取**。
    *
@@ -441,12 +514,17 @@ export default function MangaSearchPage() {
         if (!disposed) setSourcesReady(true);
       });
 
+    // 先回來的可能是舊快取；伺服器的新內容到了要跟上，否則會把已收藏的當成沒收藏
+    const unsubscribeShelf = subscribeToDataUpdates<
+      Record<string, MangaShelfItem>
+    >('mangaShelfUpdated', setShelf);
     getAllMangaShelf()
       .then(setShelf)
       .catch(() => undefined);
 
     return () => {
       disposed = true;
+      unsubscribeShelf();
       window.clearTimeout(timeout);
       controller.abort();
       persistPendingHealth();
@@ -675,6 +753,8 @@ export default function MangaSearchPage() {
        * 偏好，跨搜尋保留。
        */
       setSourceFilter([]);
+      leadKeysRef.current.clear();
+      setOpenWorkKey(null);
 
       // 結果一律重新向伺服器取得。不從本地快取先畫 ——
       // 那會讓剛被停用的來源內容短暫顯示出來，等同繞過授權。
@@ -858,9 +938,18 @@ export default function MangaSearchPage() {
     if (urlSourceId) params.set('sourceId', urlSourceId);
     if (urlCreator) params.set('creator', urlCreator);
     if (urlCreatorRole) params.set('creatorRole', urlCreatorRole);
+    // 使用者在這一頁改選別的排法後，返回時就照他選的
+    if (urlListAll && resultView === 'all') params.set('view', 'all');
     const queryString = params.toString();
     return queryString ? `/manga/search?${queryString}` : '/manga/search';
-  }, [urlQuery, urlSourceId, urlCreator, urlCreatorRole]);
+  }, [
+    urlQuery,
+    urlSourceId,
+    urlCreator,
+    urlCreatorRole,
+    urlListAll,
+    resultView,
+  ]);
 
   /**
    * creator filter 完全由 URL 推導，不再維護第二份 state。
@@ -902,17 +991,47 @@ export default function MangaSearchPage() {
     () =>
       selectVisibleResults(results, {
         sourceFilter,
-        sortMode,
+        // 合併要吃到達順序，排序在合併之後才做
+        sortMode: resultView === 'merge' ? 'arrival' : sortMode,
         creatorFilter,
         query: searchedQuery,
       }),
-    [results, sourceFilter, sortMode, creatorFilter, searchedQuery]
+    [results, sourceFilter, resultView, sortMode, creatorFilter, searchedQuery]
   );
 
-  const groupedSourceBuckets = useMemo(
-    () => buildSourceBuckets(visibleResults, { streaming: loading }),
-    [visibleResults, loading]
-  );
+  /** 同名合併後的作品；其他排法是 null，轉換器還沒好時是空陣列 */
+  const works = useMemo(() => {
+    if (resultView !== 'merge') return null;
+    if (!toSimplified) return [];
+    return sortMangaWorks(
+      groupResultsByTitle(visibleResults, {
+        toSimplified,
+        shelf,
+        leadKeys: leadKeysRef.current,
+      }),
+      { sortMode, query: searchedQuery }
+    );
+  }, [
+    resultView,
+    toSimplified,
+    visibleResults,
+    shelf,
+    sortMode,
+    searchedQuery,
+  ]);
+
+  const openWork = openWorkKey
+    ? works?.find((work) => work.key === openWorkKey)
+    : undefined;
+
+  // 畫到畫面上的卡片才鎖定版本；「显示更多」後面的還沒人看過，可以再換成書架版
+  useEffect(() => {
+    for (const work of works?.slice(0, renderLimit) ?? []) {
+      if (!leadKeysRef.current.has(work.key)) {
+        leadKeysRef.current.set(work.key, mangaVersionKey(work.lead));
+      }
+    }
+  }, [works, renderLimit]);
 
   /*
    * 只 render 前 renderLimit 筆（理由見 MANGA_RESULT_RENDER_PAGE_SIZE）；
@@ -923,25 +1042,30 @@ export default function MangaSearchPage() {
     [visibleResults, renderLimit]
   );
 
-  const hiddenResultCount = visibleResults.length - renderedResults.length;
+  const hiddenResultCount = Math.max(
+    0,
+    (works ?? visibleResults).length - renderLimit
+  );
 
   /**
    * 換來源／作者篩選後要從新篩選的前 96 筆重新看，否則使用者在 A 來源展開
    * 到 288 筆、切到只有 12 筆的 B 來源，limit 仍留在 288 —— 下一次切回
-   * 全部又直接畫 288 張卡。排序與分組是純顯示切換，不重設。
+   * 全部又直接畫 288 張卡。換排法同理：合併後的 96 部可能是好幾百筆。
    */
   useEffect(() => {
     setRenderLimit(MANGA_RESULT_RENDER_PAGE_SIZE);
-  }, [sourceFilter, creatorFilter]);
+  }, [sourceFilter, creatorFilter, resultView]);
 
   const groupedResults = useMemo(
     () =>
-      groupBySource
-        ? groupResultsBySource(renderedResults, groupedSourceBuckets, {
-            sortMode,
-          })
+      resultView === 'source'
+        ? groupResultsBySource(
+            renderedResults,
+            buildSourceBuckets(visibleResults, { streaming: loading }),
+            { sortMode }
+          )
         : [],
-    [groupBySource, groupedSourceBuckets, renderedResults, sortMode]
+    [resultView, visibleResults, loading, renderedResults, sortMode]
   );
 
   /** 點作者／绘师：限定同一來源重新搜尋，再由 creatorFilter exact 收斂 */
@@ -971,8 +1095,9 @@ export default function MangaSearchPage() {
   };
 
   const toggleShelf = async (item: MangaSearchItem) => {
-    const key = `${item.sourceId}+${item.id}`;
+    const key = mangaVersionKey(item);
     if (shelf[key]) {
+      removedShelfRef.current[key] = shelf[key];
       await deleteMangaShelf(item.sourceId, item.id);
       setShelf((prev) => {
         const next = { ...prev };
@@ -982,56 +1107,73 @@ export default function MangaSearchPage() {
       return;
     }
 
-    const shelfItem: MangaShelfItem = {
-      title: item.title,
-      cover: item.cover,
-      sourceId: item.sourceId,
-      sourceName: item.sourceName,
-      mangaId: item.id,
-      saveTime: Date.now(),
-      description: item.description,
-      author: item.author,
-      status: item.status,
-    };
+    const shelfItem = removedShelfRef.current[key] ?? toMangaShelfItem(item);
     await saveMangaShelf(item.sourceId, item.id, shelfItem);
     setShelf((prev) => ({ ...prev, [key]: shelfItem }));
   };
 
-  /** 分組模式與平鋪模式共用同一份卡片渲染，避免兩邊各改一次而長歪 */
-  const renderResultCard = (item: MangaSearchItem) => {
-    const key = `${item.sourceId}+${item.id}`;
-    const creatorGroups = getMangaCreatorGroups(item);
-    const sourceStatus = formatMangaSearchStatus(
+  const detailHref = (item: MangaSearchItem) =>
+    buildMangaDetailHref({
+      mangaId: item.id,
+      sourceId: item.sourceId,
+      title: item.title,
+      cover: item.cover,
+      sourceName: item.sourceName,
+      description: item.description,
+      author: item.author,
+      status: item.status,
+      returnTo,
+    });
+
+  const sourceStatusOf = (item: MangaSearchItem) =>
+    formatMangaSearchStatus(
       sourceProbe[item.sourceId],
       sourceHealth[item.sourceId]
     );
+
+  /** 三種排法共用同一份卡片渲染，避免各改一次而長歪；合併時才有 `work` */
+  const renderResultCard = (item: MangaSearchItem, work?: MangaWork) => {
+    const key = mangaVersionKey(item);
+    const creatorGroups = getMangaCreatorGroups(item);
+    const openVersions = (trigger: HTMLButtonElement) => {
+      versionTriggerRef.current = trigger;
+      setOpenWorkKey(work?.key ?? null);
+    };
+    const versionLabel =
+      work && work.versions.length > 1
+        ? work.sourceCount > 1
+          ? `${work.sourceCount} 个来源`
+          : `${work.versions.length} 个版本`
+        : '';
+    /** 收藏的是同一部的別的版本：不直接再收一份，開清單讓使用者自己挑 */
+    const shelvedElsewhere = shelf[key]
+      ? undefined
+      : work?.versions.find((version) => shelf[mangaVersionKey(version)]);
     return (
       <div
-        key={key}
+        key={work?.key ?? key}
         ref={(element) => observeChapterSummary(element, item)}
-        className='flex h-full flex-col gap-2'
+        className='relative flex h-full flex-col gap-2'
       >
         <MangaCard
           item={item}
-          href={buildMangaDetailHref({
-            mangaId: item.id,
-            sourceId: item.sourceId,
-            title: item.title,
-            cover: item.cover,
-            sourceName: item.sourceName,
-            description: item.description,
-            author: item.author,
-            status: item.status,
-            returnTo,
-          })}
+          href={detailHref(item)}
           subtitle={[
             formatMangaChapterLine(item),
-            sourceStatus?.label,
+            sourceStatusOf(item)?.label,
             item.author || item.status || item.description,
           ]
             .filter(Boolean)
             .join(' · ')}
         />
+        {versionLabel && (
+          <MangaVersionButton
+            label={versionLabel}
+            ariaLabel={`查看《${item.title}》的 ${versionLabel}`}
+            expanded={openWorkKey === work?.key}
+            onOpen={openVersions}
+          />
+        )}
         {creatorGroups.map((group) => (
           <div key={group.role} className='flex flex-wrap items-center gap-1.5'>
             <span className='text-[11px] text-gray-500 dark:text-gray-400'>
@@ -1052,10 +1194,18 @@ export default function MangaSearchPage() {
         ))}
         <button
           type='button'
-          onClick={() => toggleShelf(item)}
-          className='mt-auto w-full rounded-2xl border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-sky-500 hover:text-sky-600 dark:border-gray-700 dark:text-gray-200'
+          onClick={(event) =>
+            shelvedElsewhere
+              ? openVersions(event.currentTarget)
+              : toggleShelf(item)
+          }
+          className='mt-auto w-full truncate rounded-2xl border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-sky-500 hover:text-sky-600 dark:border-gray-700 dark:text-gray-200'
         >
-          {shelf[key] ? '移出书架' : '加入书架'}
+          {shelf[key]
+            ? '移出书架'
+            : shelvedElsewhere
+            ? `已收藏${shelvedElsewhere.sourceName}版`
+            : '加入书架'}
         </button>
       </div>
     );
@@ -1092,11 +1242,22 @@ export default function MangaSearchPage() {
         <div className='mb-3 flex flex-wrap items-center justify-between gap-3'>
           <h2 className='text-lg font-semibold'>
             搜索结果
-            {results.length > 0
-              ? visibleResults.length === results.length
-                ? `（${results.length}）`
-                : `（${visibleResults.length} / ${results.length}）`
-              : ''}
+            {results.length === 0
+              ? ''
+              : works
+              ? `（${works.length} 部）`
+              : visibleResults.length === results.length
+              ? `（${results.length}）`
+              : `（${visibleResults.length} / ${results.length}）`}
+            {works && works.length > 0 && (
+              <span className='ml-1 text-xs font-normal text-gray-500 dark:text-gray-400'>
+                由{' '}
+                {visibleResults.length === results.length
+                  ? results.length
+                  : `${visibleResults.length} / ${results.length}`}{' '}
+                笔合并
+              </span>
+            )}
           </h2>
           <div className='flex flex-wrap items-center gap-2 text-xs'>
             {loading && totalSources > 0 && (
@@ -1140,17 +1301,27 @@ export default function MangaSearchPage() {
                     <option value='title'>標題</option>
                   </select>
                 </label>
-                <button
-                  type='button'
-                  onClick={() => setGroupBySource((prev) => !prev)}
-                  className={`min-h-9 rounded-xl border px-3 transition-colors ${
-                    groupBySource
-                      ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
-                      : 'border-gray-200 text-gray-600 hover:border-sky-500 dark:border-gray-700 dark:text-gray-300'
-                  }`}
+                <div
+                  role='group'
+                  aria-label='结果排法'
+                  className='inline-flex min-h-9 items-center rounded-xl border border-gray-200 p-0.5 dark:border-gray-700'
                 >
-                  {groupBySource ? '依來源分組：開' : '依來源分組：關'}
-                </button>
+                  {RESULT_VIEWS.map(({ key, label }) => (
+                    <button
+                      key={key}
+                      type='button'
+                      aria-pressed={resultView === key}
+                      onClick={() => changeResultView(key)}
+                      className={`min-h-8 rounded-[10px] px-2.5 transition-colors ${
+                        resultView === key
+                          ? 'bg-sky-50 font-medium text-sky-700 ring-1 ring-sky-500 dark:bg-sky-950/40 dark:text-sky-300'
+                          : 'text-gray-600 hover:text-sky-600 dark:text-gray-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </>
             )}
           </div>
@@ -1251,7 +1422,9 @@ export default function MangaSearchPage() {
           </div>
         )}
 
-        {loading && results.length === 0 ? (
+        {(loading && results.length === 0) ||
+        // 轉換器就緒前不先畫未合併的卡，免得畫面先散開再收攏
+        (works && !toSimplified && results.length > 0) ? (
           <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
             {Array.from({ length: 12 }).map((_, index) => (
               <MangaCardSkeleton key={index} withButton />
@@ -1272,7 +1445,13 @@ export default function MangaSearchPage() {
               ? `没有找到「${creatorFilter.name}」的作品，可清除${creatorRoleLabel}筛选查看来源的模糊匹配结果`
               : '目前的来源筛选没有结果，换一个来源或点「全部」'}
           </div>
-        ) : groupBySource ? (
+        ) : works ? (
+          <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
+            {works
+              .slice(0, renderLimit)
+              .map((work) => renderResultCard(work.lead, work))}
+          </div>
+        ) : resultView === 'source' ? (
           <div className='space-y-6'>
             {groupedResults.map((group) => (
               <div key={group.sourceId} className='space-y-3'>
@@ -1285,14 +1464,14 @@ export default function MangaSearchPage() {
                   </span>
                 </div>
                 <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-                  {group.items.map(renderResultCard)}
+                  {group.items.map((item) => renderResultCard(item))}
                 </div>
               </div>
             ))}
           </div>
         ) : (
           <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-            {renderedResults.map(renderResultCard)}
+            {renderedResults.map((item) => renderResultCard(item))}
           </div>
         )}
 
@@ -1311,6 +1490,21 @@ export default function MangaSearchPage() {
           </div>
         )}
       </section>
+
+      {openWork && (
+        <MangaVersionSheet
+          title={openWork.lead.title}
+          versions={openWork.versions}
+          currentKey={mangaVersionKey(openWork.lead)}
+          detailHref={detailHref}
+          shelf={shelf}
+          onToggleShelf={toggleShelf}
+          onSummary={(key, summary) => applySummaries({ [key]: summary })}
+          statusOf={sourceStatusOf}
+          onClose={() => setOpenWorkKey(null)}
+          triggerRef={versionTriggerRef}
+        />
+      )}
     </div>
   );
 }

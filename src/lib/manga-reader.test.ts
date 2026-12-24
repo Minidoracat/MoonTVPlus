@@ -277,6 +277,7 @@ describe('reader navigation href', () => {
     const url = new URL(href, 'http://reader.test');
     expect(url.pathname).toBe('/manga/search');
     expect(url.searchParams.get('q')).toBe('作品 & 名');
+    expect(url.searchParams.get('view')).toBe('all');
   });
 });
 

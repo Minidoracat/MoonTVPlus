@@ -25,6 +25,7 @@ const customJestConfig = {
     '^.+\\.(svg)$': '<rootDir>/src/__mocks__/svg.tsx',
     // jest 27 的 resolver 不认 package exports 子路径
     '^cheerio/slim$': '<rootDir>/node_modules/cheerio/dist/commonjs/slim.js',
+    '^opencc-js/t2cn$': '<rootDir>/node_modules/opencc-js/dist/umd/t2cn.js',
   },
 };
 

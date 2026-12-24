@@ -2,28 +2,44 @@
 
 import { BookOpen, Search, Star } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   deleteMangaShelf,
+  fetchMangaVersions,
   getAllMangaShelf,
   saveMangaShelf,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
-import { MangaShelfItem } from '@/lib/manga.types';
+import { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
 import {
   buildMangaAlternateSearchHref,
   buildMangaDetailHref,
 } from '@/lib/manga-reader';
+import { mangaVersionKey } from '@/lib/manga-search-view';
 import {
   selectShelfEntries,
   SHELF_TABS,
   shelfSubtitle,
   ShelfTab,
+  toMangaShelfItem,
 } from '@/lib/manga-shelf';
 
 import { MangaSafeModeNotice } from '@/components/manga/MangaSafeMode';
+import MangaVersionSheet, {
+  MangaVersionButton,
+} from '@/components/manga/MangaVersionSheet';
 import MangaCard from '@/components/MangaCard';
+
+/** 開著來源清單的那本書 */
+interface OpenShelfWork {
+  key: string;
+  title: string;
+  versions: MangaSearchItem[];
+  status: 'loading' | 'ready' | 'failed';
+  /** 打開當下的書架：在清單裡取消又收藏回來時，最愛與閱讀進度不能不見 */
+  shelfAtOpen: Record<string, MangaShelfItem>;
+}
 
 function MangaShelfSkeleton() {
   return (
@@ -48,6 +64,8 @@ export default function MangaShelfPage() {
   const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<ShelfTab>('all');
+  const [openWork, setOpenWork] = useState<OpenShelfWork | null>(null);
+  const versionTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeToDataUpdates<Record<string, MangaShelfItem>>(
@@ -76,6 +94,65 @@ export default function MangaShelfPage() {
       delete next[key];
       return next;
     });
+  };
+
+  /** 先列出書架這一版，其他來源查到再接在後面 */
+  const openVersions = (
+    key: string,
+    item: MangaShelfItem,
+    trigger: HTMLButtonElement
+  ) => {
+    versionTriggerRef.current = trigger;
+    const current: MangaSearchItem = {
+      id: item.mangaId,
+      sourceId: item.sourceId,
+      sourceName: item.sourceName,
+      title: item.title,
+      cover: item.cover,
+      author: item.author,
+      status: item.status,
+      // 不帶書架存的話數：那是上次檢查時的，和其他來源的最新話數擺在一起會比錯
+    };
+    const opened: OpenShelfWork = {
+      key,
+      title: item.title,
+      versions: [current],
+      status: 'loading',
+      shelfAtOpen: shelf,
+    };
+    setOpenWork(opened);
+    // 比對是不是同一次打開：關掉再開同一本時，前一次晚到的結果不能蓋掉這次的
+    fetchMangaVersions(item.title).then(
+      (found) =>
+        setOpenWork((prev) =>
+          prev === opened
+            ? {
+                ...prev,
+                versions: [
+                  current,
+                  ...found.filter((version) => mangaVersionKey(version) !== key),
+                ],
+                status: 'ready',
+              }
+            : prev
+        ),
+      () =>
+        setOpenWork((prev) =>
+          prev === opened ? { ...prev, status: 'failed' } : prev
+        )
+    );
+  };
+
+  const toggleVersion = (version: MangaSearchItem) => {
+    const key = mangaVersionKey(version);
+    if (shelf[key]) {
+      void removeItem(version.sourceId, version.id);
+      return;
+    }
+    const item = openWork?.shelfAtOpen[key] ?? toMangaShelfItem(version);
+    setShelf((prev) => ({ ...prev, [key]: item }));
+    // db.client 已顯示錯誤並用伺服器狀態回復 optimistic cache。
+    saveMangaShelf(version.sourceId, version.id, item).catch(() => undefined);
   };
 
   // ponytail: 整包 upsert，與 cron 同時寫入時 last-write-wins；若實際出現丟標記再改 field-level PATCH
@@ -141,9 +218,16 @@ export default function MangaShelfPage() {
                   title: item.title,
                   cover: item.cover,
                   sourceName: item.sourceName,
+                  returnTo: '/manga/shelf',
                 })}
                 subtitle={shelfSubtitle(item)}
                 updateCount={item.unreadChapterCount}
+              />
+              <MangaVersionButton
+                label='看各来源'
+                ariaLabel={`查看《${item.title}》各来源的话数`}
+                expanded={openWork?.key === key}
+                onOpen={(trigger) => openVersions(key, item, trigger)}
               />
               <div className='mt-auto grid grid-cols-2 gap-2'>
                 <Link
@@ -163,6 +247,42 @@ export default function MangaShelfPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {openWork && (
+        <MangaVersionSheet
+          title={openWork.title}
+          versions={openWork.versions}
+          loading={openWork.status === 'loading'}
+          currentKey={openWork.key}
+          detailHref={(version) =>
+            buildMangaDetailHref({
+              mangaId: version.id,
+              sourceId: version.sourceId,
+              title: version.title,
+              cover: version.cover,
+              sourceName: version.sourceName,
+              returnTo: '/manga/shelf',
+            })
+          }
+          shelf={shelf}
+          onToggleShelf={toggleVersion}
+          onClose={() => setOpenWork(null)}
+          triggerRef={versionTriggerRef}
+          footer={
+            <p className='pt-3 text-xs text-gray-500 dark:text-gray-400'>
+              {openWork.status === 'failed'
+                ? '暂时查不到其他来源。'
+                : '这里只列出以前搜到过的来源。'}
+              <Link
+                href={buildMangaAlternateSearchHref(openWork.title)}
+                className='ml-1 inline-flex min-h-11 items-center font-medium text-sky-700 underline-offset-2 hover:underline dark:text-sky-300'
+              >
+                重新搜索全部来源
+              </Link>
+            </p>
+          }
+        />
       )}
     </section>
   );

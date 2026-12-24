@@ -36,11 +36,11 @@
 | `src/lib/redis-base.db.ts`、`src/lib/types.ts` | `dc:*` 短評落地方法與 `IStorage` 可選方法／`DoubanComment*` 型別 |
 | `src/app/api/cron/[password]/route.ts` | `refreshRecordAndFavorites` 末尾的 `prewarmDoubanComments` |
 | `src/app/api/douban-recommendations/route.ts` | `!response.ok` 時轉發 `Retry-After` |
-| `jest.config.js` | `moduleNameMapper` 的 `^cheerio/slim$`（jest 27 不認 exports 子路徑） |
-| `src/app/manga/**`、`src/components/manga/**`、`src/components/MangaCard.tsx` | **整組保留本 fork 實作**。上游 v226 的「美化漫画展馆」改版（`components/media/*`、刪 `MangaCard`）與本 fork 漫畫客製大面積重疊，合併時漫畫檔一律取 ours；上游的頁碼跳轉／末頁指示由本 fork 閱讀器的 range 滑桿與 `isLastPageVisible` 涵蓋。上游 media 元件只用在電子書庫。上游 v227.1 的漫畫聚合搜索（同名合併、多源切換）沒有採用，合併時刪掉 `src/components/manga/MangaSearchCard.tsx`、`MangaSearchScope.tsx`、`src/lib/manga-search.ts`、`src/app/api/manga/chapters/route.ts`；下次出現 modify/delete 衝突時照樣刪。那支 `chapters` 路由沒有 `getMangaViewer`／`adult`，留著會繞過第 19 節的成人源權限 |
+| `jest.config.js` | `moduleNameMapper` 的 `^cheerio/slim$`、`^opencc-js/t2cn$`（jest 27 不認 exports 子路徑） |
+| `src/app/manga/**`、`src/components/manga/**`、`src/components/MangaCard.tsx` | **整組保留本 fork 實作**。上游 v226 的「美化漫画展馆」改版（`components/media/*`、刪 `MangaCard`）與本 fork 漫畫客製大面積重疊，合併時漫畫檔一律取 ours；上游的頁碼跳轉／末頁指示由本 fork 閱讀器的 range 滑桿與 `isLastPageVisible` 涵蓋。上游 media 元件只用在電子書庫。上游 v227.1 的漫畫聚合搜索（同名合併、多源切換）沒有採用，本 fork 另有自己的同名合併（第 20 節），合併時刪掉 `src/components/manga/MangaSearchCard.tsx`、`MangaSearchScope.tsx`、`src/lib/manga-search.ts`、`src/app/api/manga/chapters/route.ts`；下次出現 modify/delete 衝突時照樣刪。那支 `chapters` 路由沒有 `getMangaViewer`／`adult`，留著會繞過第 19 節的成人源權限 |
 | `src/app/manga/page.tsx` | 捲動只讀寫 `document.body.scrollTop`；瀏覽狀態在 layout effect cleanup 存；`appendUniqueMangas`；`pickDefaultMangaSourceId`；卡片 href 用 `buildMangaDetailHref`；picker 的 `egress`；推荐類型的本日／本周／本月（`findMangaHotWindows`／`matchMangaHotWindow`） |
 | `src/app/manga/detail/page.tsx`、`src/app/manga/read/page.tsx` | `orderMangaChapters`、章節分批與 `prefetch={false}`、`MangaChapterOrderToggle`、`useOverlayFocus`；同目錄 `loading.tsx` 不可刪；閱讀器雙擊放大、第一頁問上一話、`startPage=last`、下一話遇到單行本先問（`getMangaVolumeSkipTarget`）；詳情頁讀到一半的那一話續讀、「继续阅读」為主按鈕 |
-| `src/app/manga/search/page.tsx`、`src/app/manga/shelf/page.tsx`、`src/components/manga/MangaHistoryCard.tsx`、`src/components/manga/MangaLayout.tsx` | 詳情連結一律 `buildMangaDetailHref`；MangaLayout 的 skip link 與源管理 `useOverlayFocus` |
+| `src/app/manga/search/page.tsx`、`src/app/manga/shelf/page.tsx`、`src/components/manga/MangaHistoryCard.tsx`、`src/components/manga/MangaLayout.tsx` | 詳情連結一律 `buildMangaDetailHref`；搜尋頁同名合併與書架「看各来源」（第 20 節）；MangaLayout 的 skip link 與源管理 `useOverlayFocus` |
 | `src/components/RouteScrollReset.tsx` | 上游 v226 把重設擴到 `/books`；本 fork 的 `/manga` 有 `MANGA_BROWSE_STATE_KEY` 時不重設（交給瀏覽狀態還原） |
 | `src/lib/suwayomi.client.ts` | `chapterPagesCache`；`uploadDate` 轉數字；詳情 `sourceName` 退回伺服器來源名；列表與摘要查 `latestUploadedChapter { id pageCount }` 產生 `singleChapter`；`getSourceEgressForAdmin` |
 | `src/components/MangaCard.tsx` | 上游 v226 已刪，本 fork 保留：`block`、`showSource`／`meta`／`progress`；hover 只給 `(hover:hover)`、動畫 `motion-safe:` |
@@ -355,6 +355,19 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   開安全模式後 34 個，成人源的篩選、詳情、章節、圖片、章節摘要回 `safe_mode`，書架／歷史／通知只剩一般源，未讀數跟著減；排程只替站長產生成人漫畫更新通知，安全模式帳號的書架項目沒被處理；
   頁面上盾牌首屏 HTML 就帶 `aria-pressed`，320px 寬只剩圖示、不溢出
 
+## 20. 漫畫搜尋同名合併、書架看各來源話數（2026-12-25）
+
+- 新增：`src/lib/manga-title-key.ts`、`src/components/manga/MangaVersionSheet.tsx`、`src/app/api/manga/versions/route.ts`；
+  修改：`src/app/manga/{search,shelf}/page.tsx`、`src/lib/manga-search-view.ts`（`groupResultsByTitle`、`sortMangaWorks`）、`src/lib/suwayomi.client.ts`（`findSameTitleManga`、`toMangaSearchItem`）、
+  `src/components/manga/MangaSourceSheet.tsx`（來源搜尋與分類改成選用的 `filter`）、`src/lib/manga-reader.ts`（換源連結帶 `view=all`）、`src/lib/danmaku/traditional-to-simplified.ts`（改載 `opencc-js/t2cn`，字典相同、小很多）、`mocks/suwayomi/catalog.mjs`
+- 搜尋頁三選一：「全部列出／同名合并／依来源」，預設同名合併，記在 `mangaSearchView`。從「换源」連結（`view=all`）進來時這一次固定全部列出，不改寫記住的排法
+- 同名的定義只有一份 `mangaTitleKey`：不分簡繁、全半形、大小寫、空白與標點；卷數、季數、副標題、譯名不同不併；作者不同仍併，清單列出作者供分辨
+- 卡片用書架裡的版本，沒有就用最先回應的；畫到畫面上之後整次搜尋不換（`leadKeysRef`），被來源篩選排除時才暫用剩下的第一個。相關度同分照到達順序，不用話數決勝，否則話數補到時卡片會換位置
+- 封面右下角的按鈕開來源清單；打開才逐筆補查還沒有話數的版本（同時 4 筆，對齊伺服器 `FETCH_CHAPTERS_CONCURRENCY`），列的順序不動。書籤只收藏那一列，移出後再收藏回來保留最愛與進度；收藏的是別的版本時，卡片按鈕顯示「已收藏X版」並改成打開清單
+- 書架「看各来源」查 `/api/manga/versions`：只讀 Suwayomi 自己存過的作品，不向來源網站搜尋，所以只列得出以前搜尋或瀏覽時出現過的版本；清單底部可改走完整搜尋。
+  權限跟著 `getSources()` 的允許清單與成人源規則，資料庫裡有已停用來源的作品，不可省略這層過濾
+- 實測（2026-12-25，正式 Suwayomi 約 3 萬筆作品、48 本書架書名）：每次查詢 70–250 ms，27 本找得到兩個以上來源，最多 22 個
+
 ## 設定鍵一覽（localStorage）
 
 | Key | 功能 | 預設 |
@@ -363,6 +376,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 | `crossRegionTitleSearch` | 三地片名搜尋 | `true`（未設或非 `'false'` 即開） |
 | `searchTraditionalToSimplified` | 搜尋繁轉簡（上游既有，繁體介面啟用時連動開啟） | `false` |
 | `moontv_manga_chapter_order` | 漫畫章節排序（詳情頁與閱讀器共用） | 無值＝最早在前；`newest` 時最新在前 |
+| `mangaSearchView` | 漫畫搜尋結果排法：`all`／`merge`／`source` | 無值＝`merge`（同名合併） |
 | `moontv_music_sidebar_pinned` | 音樂頁桌面常駐側欄（≥1024px） | 無值＝收起；`'1'` 固定顯示 |
 
 ## 上游同步流程

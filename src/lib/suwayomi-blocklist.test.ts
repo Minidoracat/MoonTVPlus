@@ -412,3 +412,48 @@ describe('findSameTitleManga 只露出檢視者能看的來源', () => {
     expect(await idsFor('shown')).toEqual(['5', '3', '1']);
   });
 });
+
+describe('getChapterFetchTimes', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('秒數字串轉毫秒，key 用伺服器回的真實來源；只查一次、不抓章節', async () => {
+    setPolicy([], []);
+    const fetchMock = jest.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          data: {
+            mangas: {
+              nodes: [
+                { id: 7, sourceId: 'real', chaptersLastFetchedAt: '1793714426' },
+                { id: 8, sourceId: 'a', chaptersLastFetchedAt: '0' },
+                { id: 9, sourceId: 'a', chaptersLastFetchedAt: null },
+              ],
+            },
+          },
+        }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    expect(
+      await new SuwayomiClient().getChapterFetchTimes(['7', '8', '9', 'bad'])
+    ).toEqual({ 'real+7': 1793714426000, 'a+8': 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.variables).toEqual({ filter: { id: { in: [7, 8, 9] } } });
+    expect(body.query).not.toContain('fetchChapters');
+  });
+
+  it('沒有可查的 ID 就不送：空條件會讓 Suwayomi 回傳整個資料庫', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+    expect(await new SuwayomiClient().getChapterFetchTimes([])).toEqual({});
+    expect(await new SuwayomiClient().getChapterFetchTimes(['x'])).toEqual({});
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

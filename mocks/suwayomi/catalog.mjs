@@ -164,6 +164,8 @@ const works = [
 
 const PAGE_SIZE = 8;
 const SOURCE_OFFSETS = [0, 4, -2, 2, -4];
+/** 模擬被來源關掉的一本：讀不到章節，最後一次成功停在 60 天前 */
+const DEAD_MANGA_ID = '20002';
 
 function sourceIndex(sourceId) {
   const index = sources.findIndex((source) => source.id === String(sourceId));
@@ -203,6 +205,10 @@ function edition(work, index) {
       artist: work.author,
       genre: work.genre,
       status: work.completed ? 'COMPLETED' : 'ONGOING',
+      chaptersLastFetchedAt: String(
+        Math.floor(Date.now() / 1000) -
+          (id === DEAD_MANGA_ID ? 60 * 86400 : 600)
+      ),
     },
   };
 }
@@ -257,8 +263,9 @@ export function fetchSourceManga(input = {}) {
   };
 }
 
-/** 只支持本站用到的條件：每組字至少出現一個（title.includesInsensitiveAny） */
+/** 只支持本站用到的條件：id.in，以及每組字至少出現一個（title.includesInsensitiveAny） */
 export function findMangas(filter = {}) {
+  const ids = filter.id?.in.map(String);
   const groups = (filter.and || []).map((item) =>
     item.title.includesInsensitiveAny.map((text) => text.toLowerCase())
   );
@@ -267,6 +274,7 @@ export function findMangas(filter = {}) {
       works
         .filter((work) => available(work, index))
         .map((work) => edition(work, index).manga)
+        .filter((manga) => !ids || ids.includes(manga.id))
         .filter((manga) =>
           groups.every((group) =>
             group.some((text) => manga.title.toLowerCase().includes(text))
@@ -278,6 +286,7 @@ export function findMangas(filter = {}) {
 
 export function getChapters(mangaId) {
   const { manga, source, count } = getEdition(mangaId);
+  if (manga.id === DEAD_MANGA_ID) throw new MockError('没有可阅读的章节');
   return Array.from({ length: count }, (_, index) => {
     const number = count - index;
     return {

@@ -21,13 +21,13 @@ SUWAYOMI_DEFAULT_LANG=zh
 
 启动项目后打开 `/manga`，或者在漫画搜索中输入“恋人”“星港”“漫画”。已有管理端配置会优先于环境变量，切换地址时应更新当前生效的配置。
 
-服务包含 5 个中文来源、20 部样本漫画，以及不同来源的独立版本。首部漫画在漫画之家有 108 话，在如漫画有 112 话。推荐每页 8 部，支持热门、最新和关键词搜索；目录、封面和每话 6–8 页漫画图片都有本地数据。样本中还包含完结、少量章节、空目录和不同部数的作品。
+服务包含 5 个中文来源、20 部样本漫画，以及不同来源的独立版本。首部漫画在漫画之家有 108 话，在如漫画有 112 话。推荐每页 8 部，支持热门、最新和关键词搜索；目录、封面和每话 6–8 页漫画图片都有本地数据。样本中还包含完结、少量章节、空目录和不同部数的作品。如漫画的「我怎么可能成为你的恋人，办不到办不到！」（ID `20002`）模拟已被来源关闭的作品，读取章节会报错，可用来查看书架的“已失效”标示。
 
 来源的搜索和推荐请求按到达顺序依次返回，每个请求等待前一个返回后再延迟 2 秒。一次五源搜索会在约 2、4、6、8、10 秒收到各来源结果。`GET /health` 中的 `sourceResponseIntervalMs` 为 `2000`。
 
 项目继续使用现有的书架和阅读历史存储，mock 提供来源、作品、章节和图片。封面与漫画页为本地生成的演示图。
 
-`POST /api/graphql` 支持项目使用的 `sources`、`fetchSourceManga`、`manga`、`fetchChapters` 和 `fetchChapterPages` 操作，参数使用 `variables`。`GET /api/graphql` 可用 `query` 和 `variables` 查询参数请求；`GET /health` 查看状态和示例 ID。无效 ID、页码和未知操作返回 GraphQL 错误，图片不存在时返回 404。
+`POST /api/graphql` 支持项目使用的 `sources`、`fetchSourceManga`、`manga`、`mangas`、`fetchChapters` 和 `fetchChapterPages` 操作，参数使用 `variables`。`GET /api/graphql` 可用 `query` 和 `variables` 查询参数请求；`GET /health` 查看状态和示例 ID。无效 ID、页码和未知操作返回 GraphQL 错误，图片不存在时返回 404。
 
 修改监听地址或端口：
 

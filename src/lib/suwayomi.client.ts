@@ -1294,6 +1294,50 @@ ${fields}
   }
 
   /**
+   * 書架判斷失效用：各作品最後一次成功讀到章節的時間（毫秒，從沒讀到過是 0）。
+   *
+   * key 用伺服器回的真實來源組成，和書架項目自稱的來源不符就對不上。
+   * 只讀 Suwayomi 記下的時間，不對任何來源發請求。沒回時間的不列，和從沒讀到過（0）不同。
+   */
+  async getChapterFetchTimes(
+    mangaIds: string[]
+  ): Promise<Record<string, number>> {
+    const ids = mangaIds.filter((id) => /^\d+$/.test(id)).map(Number);
+    // 空的 in 條件會被當成沒有條件，回傳整個資料庫
+    if (ids.length === 0) return {};
+
+    const data = await this.graphqlRequest<{
+      mangas?: {
+        nodes?: Array<{
+          id: string | number;
+          sourceId: string | number;
+          chaptersLastFetchedAt?: string | number | null;
+        }>;
+      };
+    }>(
+      `
+      query GET_CHAPTER_FETCH_TIMES($filter: MangaFilterInput!) {
+        mangas(filter: $filter) {
+          nodes { id sourceId chaptersLastFetchedAt }
+        }
+      }
+    `,
+      { filter: { id: { in: ids } } },
+      'GET_CHAPTER_FETCH_TIMES'
+    );
+
+    return Object.fromEntries(
+      (data.mangas?.nodes || [])
+        .filter((manga) => manga.chaptersLastFetchedAt != null)
+        .map((manga) => [
+          `${manga.sourceId}+${manga.id}`,
+          // Suwayomi 把 Long 序列化成字串，單位是秒
+          Number(manga.chaptersLastFetchedAt) * 1000,
+        ])
+    );
+  }
+
+  /**
    * 在 per-source 上限內搜尋單一來源，永不 reject。
    *
    * REST（searchManga）與 SSE（/api/manga/search/ws）都必須走這裡：兩條路徑

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteMangaShelf,
   fetchMangaVersions,
+  fetchStaleMangaShelf,
   getAllMangaShelf,
   saveMangaShelf,
   subscribeToDataUpdates,
@@ -22,6 +23,7 @@ import {
   SHELF_TABS,
   shelfSubtitle,
   ShelfTab,
+  staleSubtitle,
   toMangaShelfItem,
 } from '@/lib/manga-shelf';
 
@@ -63,7 +65,8 @@ function MangaShelfSkeleton() {
 export default function MangaShelfPage() {
   const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<ShelfTab>('all');
+  const [stale, setStale] = useState<Record<string, number>>({});
+  const [selectedTab, setTab] = useState<ShelfTab>('all');
   const [openWork, setOpenWork] = useState<OpenShelfWork | null>(null);
   const versionTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -78,12 +81,27 @@ export default function MangaShelfPage() {
       .catch(() => undefined)
       .finally(() => setLoading(false));
 
+    // 查不到就不標，書架照常顯示
+    fetchStaleMangaShelf()
+      .then(setStale)
+      .catch(() => undefined);
+
     return unsubscribe;
   }, []);
 
+  const staleCount = useMemo(
+    () => selectShelfEntries(shelf, 'stale', stale).length,
+    [shelf, stale]
+  );
+  // 最後一本失效的書移走後，分頁跟著消失，回到全部
+  const tab = selectedTab === 'stale' && !staleCount ? 'all' : selectedTab;
+  const tabs: { key: ShelfTab; label: string }[] = staleCount
+    ? [...SHELF_TABS, { key: 'stale', label: `已失效（${staleCount}）` }]
+    : SHELF_TABS;
+
   const shelfList = useMemo(
-    () => selectShelfEntries(shelf, tab),
-    [shelf, tab]
+    () => selectShelfEntries(shelf, tab, stale),
+    [shelf, tab, stale]
   );
 
   const removeItem = async (sourceId: string, mangaId: string) => {
@@ -172,12 +190,13 @@ export default function MangaShelfPage() {
           <BookOpen className='h-4 w-4 text-emerald-500' /> 共{' '}
           {shelfList.length} 本漫画
         </span>
-        <div className='flex flex-wrap gap-1.5'>
-          {SHELF_TABS.map(({ key, label }) => (
+        {/* 手機自成一列、放不下就橫捲：「已失效」晚一步出現時，下面的書不會被推動 */}
+        <div className='scrollbar-hide -mx-3 flex w-[calc(100%+1.5rem)] gap-1.5 overflow-x-auto px-3 sm:mx-0 sm:w-auto sm:px-0'>
+          {tabs.map(({ key, label }) => (
             <button
               key={key}
               onClick={() => setTab(key)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition ${
                 tab === key
                   ? 'bg-emerald-600 text-white'
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'
@@ -220,7 +239,10 @@ export default function MangaShelfPage() {
                   sourceName: item.sourceName,
                   returnTo: '/manga/shelf',
                 })}
-                subtitle={shelfSubtitle(item)}
+                subtitle={
+                  key in stale ? staleSubtitle(stale[key]) : shelfSubtitle(item)
+                }
+                invalid={key in stale}
                 updateCount={item.unreadChapterCount}
               />
               <MangaVersionButton

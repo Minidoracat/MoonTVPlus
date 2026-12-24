@@ -368,6 +368,19 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   權限跟著 `getSources()` 的允許清單與成人源規則，資料庫裡有已停用來源的作品，不可省略這層過濾
 - 實測（2026-12-25，正式 Suwayomi 約 3 萬筆作品、48 本書架書名）：每次查詢 70–250 ms，27 本找得到兩個以上來源，最多 22 個
 
+## 21. 漫畫書架標示已失效的來源（2026-12-25）
+
+- 新增：`src/app/api/manga/shelf/stale/route.ts`；
+  修改：`src/lib/manga-shelf.ts`（`findStaleShelf`、`staleSubtitle`、`stale` 分頁）、`src/lib/suwayomi.client.ts`（`getChapterFetchTimes`）、`src/lib/db.client.ts`（`fetchStaleMangaShelf`）、
+  `src/app/manga/shelf/page.tsx`、`src/components/MangaCard.tsx`（`invalid`）、`mocks/suwayomi/catalog.mjs`（ID `20002` 模擬被關閉的作品）
+- 連續 3 天（`STALE_AFTER_MS`）讀不到章節的書：封面變暗寫「已失效」、話數那行改紅字「MM-DD 后读不到」，分頁列最後多「已失效（N）」；沒有失效的書就沒有這個分頁。卡片與其他按鈕照常可用，不自動移除也不換來源
+- 依據是 Suwayomi 的 `chaptersLastFetchedAt`（只有成功才更新，每小時的書架檢查會推進它）。不寫進書架項目：項目會被瀏覽器整包存回，算出來的狀態會變成舊資料
+- 和「書架上最近一次成功」比，不和現在比；最近一次成功也超過 3 天就整架不標，避免 Suwayomi 掛掉或排程停擺時全部誤標。剛收藏的書從收藏時間起算
+- 查詢 ID 為空時不可送出：Suwayomi 把空的 `in` 當成沒有條件，會回傳整個資料庫
+- 來源被管理員停用滿 3 天也會標：使用者確實讀不到，而查詢只回自己書架上的項目，沒有比書架 GET 多露出內容
+- 已知限制：Suwayomi 只記成功、不記失敗。成人源的書在安全模式期間不檢查，關閉超過 3 天的安全模式後會先被標成失效，下一次每小時檢查成功就消失；排程停擺超過 3 天時，手動讀了其中一本也會讓其他本暫時被標
+- 實測（2026-12-25，正式書架 48 本）：一次查詢約 0.06 秒，剛好標出來源已關閉的 3 本
+
 ## 設定鍵一覽（localStorage）
 
 | Key | 功能 | 預設 |

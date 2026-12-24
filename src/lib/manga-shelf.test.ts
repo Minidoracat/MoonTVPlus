@@ -1,8 +1,10 @@
 import type { MangaShelfItem } from '@/lib/manga.types';
 import {
   type ShelfTab,
+  findStaleShelf,
   selectShelfEntries,
   shelfSubtitle,
+  staleSubtitle,
 } from '@/lib/manga-shelf';
 
 function item(
@@ -85,6 +87,80 @@ describe('selectShelfEntries 筛选', () => {
       'completed-en',
       'completed-zh-cn',
     ]);
+  });
+});
+
+describe('findStaleShelf', () => {
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+  const now = Date.UTC(2026, 11, 25);
+  const ago = (ms: number) => now - ms;
+  const stale = (
+    books: Record<string, { read?: number; saved?: number }>
+  ) =>
+    findStaleShelf(
+      shelf(
+        ...Object.entries(books).map(
+          ([key, { saved = ago(400 * DAY) }]) =>
+            [key, { saveTime: saved }] as [string, Partial<MangaShelfItem>]
+        )
+      ),
+      Object.fromEntries(
+        Object.entries(books).flatMap(([key, { read }]) =>
+          read === undefined ? [] : [[key, read]]
+        )
+      ),
+      now
+    );
+
+  it('比書架上最近一次成功落後滿 3 天才標，差一毫秒不標', () => {
+    const newest = ago(HOUR);
+    expect(
+      stale({
+        ok: { read: newest },
+        edge: { read: newest - 3 * DAY },
+        almost: { read: newest - 3 * DAY + 1 },
+      })
+    ).toEqual({ edge: newest - 3 * DAY });
+  });
+
+  it('剛收藏的書從收藏起算，滿 3 天都讀不到才標；從沒讀到過回 0', () => {
+    expect(
+      stale({
+        ok: { read: ago(HOUR) },
+        fresh: { read: ago(82 * DAY), saved: ago(HOUR) },
+        never: { read: 0, saved: ago(4 * DAY) },
+        neverFresh: { read: 0, saved: ago(2 * DAY) },
+      })
+    ).toEqual({ never: 0 });
+  });
+
+  it('整個書架都很久沒讀到時一本都不標', () => {
+    expect(
+      stale({ a: { read: ago(5 * DAY) }, b: { read: ago(50 * DAY) } })
+    ).toEqual({});
+    expect(stale({ only: { read: ago(82 * DAY) } })).toEqual({});
+    expect(stale({})).toEqual({});
+  });
+
+  it('漫畫伺服器沒有記錄的書不判斷', () => {
+    expect(stale({ ok: { read: ago(HOUR) }, unknown: {} })).toEqual({});
+  });
+
+  it('失效分頁只列還在書架上的書', () => {
+    const books = shelf(['ok', {}], ['dead', {}]);
+    expect(
+      selectShelfEntries(books, 'stale', { dead: 1, removed: 1 }).map(
+        ([key]) => key
+      )
+    ).toEqual(['dead']);
+  });
+
+  it('副標題寫出最後讀得到的本地日期', () => {
+    expect(staleSubtitle(new Date(2026, 10, 3, 0, 30).getTime())).toBe(
+      '11-03 后读不到'
+    );
+    expect(staleSubtitle(0)).toBe('一直读不到章节');
   });
 });
 

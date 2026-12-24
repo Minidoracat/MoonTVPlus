@@ -829,6 +829,16 @@ export async function fetchMangaVersions(
   return data.versions || [];
 }
 
+/** 書架上已失效的書：key → 最後一次讀到章節的時間（毫秒，從沒讀到過是 0） */
+export async function fetchStaleMangaShelf(): Promise<Record<string, number>> {
+  // 書架只存在瀏覽器時，伺服器的更新排程不會檢查它，無從判斷
+  if (STORAGE_TYPE === 'localstorage') return {};
+  const data = await fetchFromApi<{ stale?: Record<string, number> }>(
+    '/api/manga/shelf/stale'
+  );
+  return data.stale || {};
+}
+
 /**
  * 生成存储key
  */

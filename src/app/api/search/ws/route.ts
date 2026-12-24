@@ -17,6 +17,10 @@ import {
   searchFromApiWithQueries,
 } from '@/lib/title-alias';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
+import {
+  resolveTVBoxBridgeSites,
+  runTVBoxBridgeSearch,
+} from '@/lib/tvbox-bridge.server';
 import { yellowWords } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
@@ -138,7 +142,23 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      const totalSourceCount = sortedApiSites.length + (hasOpenList ? 1 : 0) + embySourcesCount + enabledScripts.length;
+      // TVBox 桥接源：一个桥接 site 展开成一个本地源条目（tvbox:<siteKey>）。
+      // 桥接不可达时返回空数组，静默降级，不影响其它源。
+      const bridgeSites = privateOnly
+        ? []
+        : await resolveTVBoxBridgeSites(authInfo.username, specialOnly).catch(
+            (error) => {
+              console.warn('[Search WS] 获取 TVBox 桥接站点失败:', error);
+              return [];
+            }
+          );
+
+      const totalSourceCount =
+        sortedApiSites.length +
+        (hasOpenList ? 1 : 0) +
+        embySourcesCount +
+        enabledScripts.length +
+        bridgeSites.length;
 
       // 发送开始事件
       const startEvent = `data: ${JSON.stringify({
@@ -602,8 +622,68 @@ export async function GET(request: NextRequest) {
         maybeEmitComplete();
       });
 
+      const bridgePromises =
+        bridgeSites.length > 0
+          ? [
+              runTVBoxBridgeSearch({
+                sites: bridgeSites,
+                keyword: query,
+                onSource: ({ site, results, error }) => {
+                  let filteredResults = results;
+                  if (!config.SiteConfig.DisableYellowFilter) {
+                    filteredResults = filteredResults.filter((result) => {
+                      const typeName = result.type_name || '';
+                      return !yellowWords.some((word: string) =>
+                        typeName.includes(word)
+                      );
+                    });
+                  }
+                  filteredResults = filteredResults.map((result) => ({
+                    ...result,
+                    weight: result.weight ?? weightMap.get(result.source) ?? 0,
+                  }));
+
+                  completedSources++;
+
+                  if (!streamClosed) {
+                    const payload = error
+                      ? {
+                          type: 'source_error' as const,
+                          source: site.key,
+                          sourceName: site.name,
+                          error,
+                          timestamp: Date.now(),
+                        }
+                      : {
+                          type: 'source_result' as const,
+                          source: site.key,
+                          sourceName: site.name,
+                          results: filteredResults,
+                          timestamp: Date.now(),
+                        };
+                    if (
+                      !safeEnqueue(
+                        encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
+                      )
+                    ) {
+                      streamClosed = true;
+                      return;
+                    }
+                  }
+
+                  totalResultsCount += filteredResults.length;
+                  maybeEmitComplete();
+                },
+              }),
+            ]
+          : [];
+
       // 等待所有搜索完成
-      await Promise.allSettled([...searchPromises, ...scriptPromises]);
+      await Promise.allSettled([
+        ...searchPromises,
+        ...scriptPromises,
+        ...bridgePromises,
+      ]);
     },
 
     cancel() {

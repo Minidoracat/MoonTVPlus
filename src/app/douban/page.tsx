@@ -120,6 +120,10 @@ function DoubanPageClient() {
 
   // 每日放送视图模式：grid(卡片) / schedule(时刻表)
   const [viewMode, setViewMode] = useState<'grid' | 'schedule'>('grid');
+  const isScheduleView =
+    type === 'anime' &&
+    primarySelection === '每日放送' &&
+    viewMode === 'schedule';
 
   // 获取自定义分类数据
   useEffect(() => {
@@ -514,7 +518,7 @@ function DoubanPageClient() {
   // 只在选择器准备好后才加载数据
   useEffect(() => {
     // 只有在选择器准备好时才开始加载
-    if (!selectorsReady) {
+    if (!selectorsReady || isScheduleView) {
       return;
     }
 
@@ -536,6 +540,7 @@ function DoubanPageClient() {
     };
   }, [
     selectorsReady,
+    isScheduleView,
     type,
     primarySelection,
     secondarySelection,
@@ -902,6 +907,9 @@ function DoubanPageClient() {
   };
 
   const getPageDescription = () => {
+    if (isScheduleView) {
+      return '查看番剧放送时间';
+    }
     if (type === 'anime' && primarySelection === '每日放送') {
       return '来自 Bangumi 番组计划的精选内容';
     }
@@ -924,12 +932,6 @@ function DoubanPageClient() {
     const activePath = `/douban${queryString ? `?${queryString}` : ''}`;
     return activePath;
   };
-
-  // 是否为时刻表视图（每日放送 + 已切换）
-  const isScheduleView =
-    type === 'anime' &&
-    primarySelection === '每日放送' &&
-    viewMode === 'schedule';
 
   return (
     <PageLayout activePath={getActivePath()}>

@@ -86,7 +86,9 @@ export default function MangaVersionSheet({
   onToggleShelf: (item: MangaSearchItem) => void;
   /** 補查到的話數，讓外面的卡片一起更新 */
   onSummary?: (key: string, summary: MangaChapterSummary) => void;
-  statusOf?: (item: MangaSearchItem) => MangaSourceStatusLabel | null;
+  statusOf?: (
+    item: MangaSearchItem
+  ) => Pick<MangaSourceStatusLabel, 'label' | 'tone'> | null;
   footer?: React.ReactNode;
   onClose: () => void;
   triggerRef: React.RefObject<HTMLButtonElement>;

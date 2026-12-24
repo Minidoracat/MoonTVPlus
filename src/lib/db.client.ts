@@ -818,15 +818,16 @@ export async function fetchMangaChapterSummaries(
   return data.summaries || {};
 }
 
-/** 同名作品在各來源的版本（伺服器已知的作品，不會重新搜尋來源） */
+/**
+ * 同名作品在其他來源的版本（伺服器已知的作品，不會重新搜尋來源）。
+ * similar＝沒有同名的，列出的只是書名相近，可能是別部書。
+ */
 export async function fetchMangaVersions(
-  title: string
-): Promise<MangaSearchItem[]> {
-  const params = new URLSearchParams({ title });
-  const data = await fetchFromApi<{ versions?: MangaSearchItem[] }>(
-    `/api/manga/versions?${params.toString()}`
-  );
-  return data.versions || [];
+  title: string,
+  excludeKey: string
+): Promise<{ versions: MangaSearchItem[]; similar: boolean }> {
+  const params = new URLSearchParams({ title, exclude: excludeKey });
+  return fetchFromApi(`/api/manga/versions?${params.toString()}`);
 }
 
 /** 書架上已失效的書：key → 最後一次讀到章節的時間（毫秒，從沒讀到過是 0） */

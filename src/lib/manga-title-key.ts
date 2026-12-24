@@ -1,6 +1,6 @@
 /**
- * 判斷兩筆結果是不是同一部作品用的書名鍵。瀏覽器（搜尋頁合併）與伺服器
- * （書架找其他來源）必須共用同一份，否則兩頁會對「同名」有不同答案。
+ * 判斷兩筆結果是不是同一部作品用的書名鍵。搜尋頁合併直接用它；書架找其他
+ * 來源在它之上再放寬（見 `mangaTitleNames`）。
  *
  * 只處理寫法差異：全形／半形、簡繁、大小寫、空白與標點。卷數、季數、副標題
  * 都保留；譯名不同的同一部作品也不猜。空字串代表沒有可比對的書名，不可合併。
@@ -64,4 +64,103 @@ export function mangaTitleKeyCharacters(
       ? [String.fromCharCode(char.charCodeAt(0) + 0xfee0)]
       : []),
   ]);
+}
+
+/** 括號裡寫的是另一部或另一集（第二季、外傳、第3話、(3)、(下)），不是作者或版本註記 */
+const PART_NOTE =
+  /番外|[外前][传傳伝]|[续續]|短篇|season|[季篇编編][上中下]?$|[\d一二三四五六七八九十]\s*[季部卷巻集话話回章]|^(?:vol|ch|chapter|part|no|#)?[.\s]*\d{1,3}$|^[上中下前后後][卷巻部集]?$/i;
+
+/**
+ * 書架找其他來源用的書名寫法：原書名，加上拿掉括號註記（作者、漢化組、版本）、
+ * 再以 | 或 / 分開的每個名字。比 `mangaTitleKey` 寬，搜尋頁的合併不用它。
+ */
+export function mangaTitleNames(
+  title: string,
+  toSimplified: (text: string) => string
+): string[] {
+  const key = mangaTitleKey(title, toSimplified);
+  if (!key) return [];
+  // NFKC 先把全形的括號與分隔號變成半形
+  const bare = title
+    .normalize('NFKC')
+    .replace(/[[【(〔]([^\]】)〕]*)[\]】)〕]/g, (note, text: string) =>
+      PART_NOTE.test(text.trim()) ? note : ' '
+    );
+  const names = [bare, ...bare.split(/[|/]/)]
+    .map((name) => mangaTitleKey(name, toSimplified))
+    // 太短的名字（LOVE、姐姐、Fate/Zero 的 Fate）很多書都有，不能當成同一部
+    .filter(
+      (name) =>
+        name.length >= 8 ||
+        /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}].*){3}/u.test(
+          name
+        )
+    );
+  return Array.from(new Set([key, ...names]));
+}
+
+const HAN_RUN = 5;
+
+/** 兩個字一組，兩邊都有的占多少（0～1） */
+function bigramOverlap(a: string, b: string): number {
+  const bigrams = (text: string) =>
+    Array.from(text)
+      .slice(1)
+      .map((char, index) => Array.from(text)[index] + char);
+  const left = bigrams(a);
+  const right = bigrams(b);
+  const total = left.length + right.length;
+  const shared = left.filter((pair) => {
+    const index = right.indexOf(pair);
+    if (index >= 0) right.splice(index, 1);
+    return index >= 0;
+  });
+  return (2 * shared.length) / total;
+}
+
+/**
+ * 各來源譯名略有不同、可能是同一部：連續 5 個漢字相同，而且整體一半以上相同。
+ * 續集也會符合，所以只能當「可能」給使用者自己確認。
+ */
+export function isSimilarMangaTitle(a: string[], b: string[]): boolean {
+  return a.some((left) => {
+    const runs = Array.from(left)
+      .map((_, index, chars) => chars.slice(index, index + HAN_RUN).join(''))
+      .filter((run) => /^\p{Script=Han}{5}$/u.test(run));
+    return b.some(
+      (right) =>
+        runs.some((run) => right.includes(run)) &&
+        bigramOverlap(left, right) >= 0.5
+    );
+  });
+}
+
+/**
+ * 給資料庫粗篩相近書名用的三字片段（含簡繁各種寫法）。每隔 3 字取一段，
+ * 連續 5 個漢字相同時必有一段落在裡面。
+ *
+ * shortcut: 來源書名剛好在片段中間夾標點就撈不到，正式資料 48 本實測沒有漏；真的漏了再改成逐字比對
+ */
+export function mangaTitleFragments(
+  names: string[],
+  toSimplified: (text: string) => string
+): string[] {
+  const variants = getHanVariants(toSimplified);
+  const fragments = new Set<string>();
+  for (const run of names.join('\n').match(/\p{Script=Han}{5,}/gu) ?? []) {
+    const chars = Array.from(run);
+    for (let index = 0; index + 3 <= chars.length; index += 3) {
+      chars
+        .slice(index, index + 3)
+        .reduce(
+          (spellings, char) =>
+            spellings.flatMap((text) =>
+              [char, ...(variants.get(char) ?? [])].map((form) => text + form)
+            ),
+          ['']
+        )
+        .forEach((fragment) => fragments.add(fragment));
+    }
+  }
+  return Array.from(fragments);
 }

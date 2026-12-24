@@ -34,7 +34,12 @@ import {
   SourceExternalUrl,
 } from './manga.types';
 import { orderMangaChapters } from './manga-reader';
-import { mangaTitleKey, mangaTitleKeyCharacters } from './manga-title-key';
+import {
+  isSimilarMangaTitle,
+  mangaTitleFragments,
+  mangaTitleKeyCharacters,
+  mangaTitleNames,
+} from './manga-title-key';
 import {
   isSuwayomiUnknownFieldError,
   MangaSafeModeError,
@@ -1232,15 +1237,19 @@ ${fields}
   }
 
   /**
-   * 書架「看各来源」用：找各來源的同名作品，話數多的在前。
+   * 書架「看各来源」與失效推薦用：找其他來源的同名作品，話數多的在前。
+   * 一本同名的都沒有，才改列書名相近的（similar），由畫面標明「可能是同一部」。
    *
    * 只查 Suwayomi 自己存下的作品，不對任何來源發請求，所以找得到的是以前
    * 搜尋或瀏覽時出現過的版本；要找全新的來源仍得走搜尋。
+   *
+   * @param excludeKey 書架上的那一本（`來源+ID`），不列入結果
    */
   async findSameTitleManga(
     title: string,
-    adult: MangaAdultView
-  ): Promise<MangaSearchItem[]> {
+    adult: MangaAdultView,
+    excludeKey = ''
+  ): Promise<{ versions: MangaSearchItem[]; similar: boolean }> {
     // 與 assertSourceAllowed 同一套政策：getSources() 套允許清單、政策不可信時
     // 直接丟錯；成人源只給 shown。資料庫裡有已停用來源的作品，漏濾就會露出。
     const sourceNames = new Map(
@@ -1250,8 +1259,11 @@ ${fields}
     );
     const toSimplified =
       (await loadTraditionalToSimplifiedConverter()) ?? ((text: string) => text);
-    const key = mangaTitleKey(title, toSimplified);
-    if (!key || sourceNames.size === 0) return [];
+    const names = mangaTitleNames(title, toSimplified);
+    if (names.length === 0 || sourceNames.size === 0) {
+      return { versions: [], similar: false };
+    }
+    const fragments = mangaTitleFragments(names, toSimplified);
 
     const data = await this.graphqlRequest<{
       mangas?: { nodes?: SuwayomiSearchMangaNode[] };
@@ -1266,20 +1278,43 @@ ${fields}
     `,
       {
         filter: {
-          and: mangaTitleKeyCharacters(key, toSimplified).map((characters) => ({
-            title: { includesInsensitiveAny: characters },
-          })),
+          or: [
+            ...names.map((name) => ({
+              and: mangaTitleKeyCharacters(name, toSimplified).map(
+                (characters) => ({
+                  title: { includesInsensitiveAny: characters },
+                })
+              ),
+            })),
+            ...(fragments.length
+              ? [{ title: { includesInsensitiveAny: fragments } }]
+              : []),
+          ],
         },
       },
       'FIND_SAME_TITLE_MANGAS'
     );
 
-    return (data.mangas?.nodes || [])
+    const others = (data.mangas?.nodes || [])
       .filter(
         (manga) =>
           sourceNames.has(String(manga.sourceId)) &&
-          mangaTitleKey(manga.title || '', toSimplified) === key
+          `${manga.sourceId}+${manga.id}` !== excludeKey
       )
+      .map((manga) => ({
+        manga,
+        names: mangaTitleNames(manga.title || '', toSimplified),
+      }));
+    const sameTitle = others.filter((other) =>
+      other.names.some((name) => names.includes(name))
+    );
+    const similar = sameTitle.length === 0;
+    const versions = (
+      similar
+        ? others.filter((other) => isSimilarMangaTitle(names, other.names))
+        : sameTitle
+    )
+      .map((other) => other.manga)
       .sort(
         (a, b) => (b.chapters?.totalCount || 0) - (a.chapters?.totalCount || 0)
       )
@@ -1291,6 +1326,7 @@ ${fields}
           sourceNames.get(sourceId) || sourceId
         );
       });
+    return { versions, similar: similar && versions.length > 0 };
   }
 
   /**

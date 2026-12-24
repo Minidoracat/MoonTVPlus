@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpen, Search, Star } from 'lucide-react';
+import { Ban, BookOpen, Search, Star } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -13,6 +13,10 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
+import {
+  findMangaAlternative,
+  MangaAlternative,
+} from '@/lib/manga-alternative';
 import {
   buildMangaAlternateSearchHref,
   buildMangaDetailHref,
@@ -38,9 +42,67 @@ interface OpenShelfWork {
   key: string;
   title: string;
   versions: MangaSearchItem[];
+  /** 列出的其他版本只是書名相近 */
+  similar?: boolean;
   status: 'loading' | 'ready' | 'failed';
   /** 打開當下的書架：在清單裡取消又收藏回來時，最愛與閱讀進度不能不見 */
   shelfAtOpen: Record<string, MangaShelfItem>;
+}
+
+function shelfDetailHref(version: MangaSearchItem) {
+  return buildMangaDetailHref({
+    mangaId: version.id,
+    sourceId: version.sourceId,
+    title: version.title,
+    cover: version.cover,
+    sourceName: version.sourceName,
+    returnTo: '/manga/shelf',
+  });
+}
+
+/** 蓋在失效書的封面上。卡片整張是連結，推薦的連結不能放進去，所以疊在外面 */
+function StaleCover({
+  title,
+  alternative,
+}: {
+  title: string;
+  alternative?: MangaAlternative;
+}) {
+  return (
+    <div
+      // 有推薦時上下各讓開：未讀標籤與右下角的「看各来源」
+      className={`pointer-events-none absolute inset-x-0 top-0 flex aspect-[3/4] flex-col items-center justify-center gap-2 px-2 text-white ${
+        alternative ? 'pb-12 pt-8' : ''
+      }`}
+    >
+      <Ban
+        className={alternative ? 'h-8 w-8 [@media(max-width:359px)]:hidden' : 'h-10 w-10'}
+        strokeWidth={1.5}
+        aria-hidden='true'
+      />
+      <span className='text-sm font-medium'>已失效</span>
+      {alternative && (
+        <Link
+          href={shelfDetailHref(alternative.version)}
+          aria-label={`${alternative.similar ? '可能是同一部，' : ''}改看 ${
+            alternative.version.sourceName
+          } · ${alternative.count} 话：《${title}》`}
+          className='group/alt pointer-events-auto flex max-w-full flex-col items-center gap-1 outline-none'
+        >
+          {alternative.similar && (
+            <span className='text-[11px] leading-4'>可能是同一部</span>
+          )}
+          <span className='flex min-h-9 max-w-full items-center rounded-full bg-sky-700 px-3 text-xs font-medium transition-colors group-focus-visible/alt:ring-2 group-focus-visible/alt:ring-white [@media(hover:hover)]:group-hover/alt:bg-sky-800'>
+            <span className='shrink-0'>改看&nbsp;</span>
+            <span className='truncate'>
+              {alternative.version.sourceName.replace(/ \([A-Z-]+\)$/, '')}
+            </span>
+            <span className='shrink-0'>&nbsp;· {alternative.count} 话</span>
+          </span>
+        </Link>
+      )}
+    </div>
+  );
 }
 
 function MangaShelfSkeleton() {
@@ -66,6 +128,12 @@ export default function MangaShelfPage() {
   const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState<Record<string, number>>({});
+  const [alternatives, setAlternatives] = useState<
+    Record<string, MangaAlternative>
+  >({});
+  const searchedRef = useRef(new Set<string>());
+  const searchQueueRef = useRef(Promise.resolve());
+  const leftRef = useRef(false);
   const [selectedTab, setTab] = useState<ShelfTab>('all');
   const [openWork, setOpenWork] = useState<OpenShelfWork | null>(null);
   const versionTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -88,6 +156,26 @@ export default function MangaShelfPage() {
 
     return unsubscribe;
   }, []);
+
+  // 失效的書一次只找一本：整個來源倒掉時可能有幾十本。
+  // 書架可能先給舊快取、稍後才補齊，所以書架一變就把還沒找過的排進去；找過的不重找。
+  useEffect(() => {
+    leftRef.current = false;
+    for (const key of Object.keys(stale)) {
+      const item = shelf[key];
+      if (!item || searchedRef.current.has(key)) continue;
+      searchedRef.current.add(key);
+      searchQueueRef.current = searchQueueRef.current.then(async () => {
+        if (leftRef.current) return;
+        // 查不到就不推薦，換源照常可用
+        const found = await findMangaAlternative(item, stale).catch(() => null);
+        if (found) setAlternatives((prev) => ({ ...prev, [key]: found }));
+      });
+    }
+    return () => {
+      leftRef.current = true;
+    };
+  }, [shelf, stale]);
 
   const staleCount = useMemo(
     () => selectShelfEntries(shelf, 'stale', stale).length,
@@ -140,16 +228,14 @@ export default function MangaShelfPage() {
     };
     setOpenWork(opened);
     // 比對是不是同一次打開：關掉再開同一本時，前一次晚到的結果不能蓋掉這次的
-    fetchMangaVersions(item.title).then(
+    fetchMangaVersions(item.title, key).then(
       (found) =>
         setOpenWork((prev) =>
           prev === opened
             ? {
                 ...prev,
-                versions: [
-                  current,
-                  ...found.filter((version) => mangaVersionKey(version) !== key),
-                ],
+                versions: [current, ...found.versions],
+                similar: found.similar,
                 status: 'ready',
               }
             : prev
@@ -245,6 +331,12 @@ export default function MangaShelfPage() {
                 invalid={key in stale}
                 updateCount={item.unreadChapterCount}
               />
+              {key in stale && (
+                <StaleCover
+                  title={item.title}
+                  alternative={alternatives[key]}
+                />
+              )}
               <MangaVersionButton
                 label='看各来源'
                 ariaLabel={`查看《${item.title}》各来源的话数`}
@@ -277,15 +369,11 @@ export default function MangaShelfPage() {
           versions={openWork.versions}
           loading={openWork.status === 'loading'}
           currentKey={openWork.key}
-          detailHref={(version) =>
-            buildMangaDetailHref({
-              mangaId: version.id,
-              sourceId: version.sourceId,
-              title: version.title,
-              cover: version.cover,
-              sourceName: version.sourceName,
-              returnTo: '/manga/shelf',
-            })
+          detailHref={shelfDetailHref}
+          statusOf={(version) =>
+            openWork.similar && mangaVersionKey(version) !== openWork.key
+              ? { label: '可能是同一部', tone: 'slow' }
+              : null
           }
           shelf={shelf}
           onToggleShelf={toggleVersion}

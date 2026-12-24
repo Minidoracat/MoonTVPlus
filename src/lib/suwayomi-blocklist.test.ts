@@ -365,32 +365,26 @@ describe('findSameTitleManga 只露出檢視者能看的來源', () => {
     global.fetch = originalFetch;
   });
 
-  it('濾掉已停用來源、未開放的成人源與書名只是相近的作品', async () => {
+  const manga = (id: string, sourceId: string, title: string) => ({
+    id,
+    sourceId,
+    title,
+    chapters: { totalCount: Number(id) },
+  });
+
+  const find = async (
+    nodes: ReturnType<typeof manga>[],
+    ...args: Parameters<SuwayomiClient['findSameTitleManga']>
+  ) => {
     (isDegradedConfigObject as jest.Mock).mockReturnValue(false);
     setPolicy([], ['off']);
-    const manga = (id: string, sourceId: string, title: string) => ({
-      id,
-      sourceId,
-      title,
-      chapters: { totalCount: Number(id) },
-    });
     global.fetch = jest.fn(async (_url: string, init?: RequestInit) => ({
       ok: true,
       status: 200,
       text: async () =>
         JSON.stringify({
           data: String(init?.body).includes('mangas(')
-            ? {
-                mangas: {
-                  nodes: [
-                    manga('1', 'a', '戀愛中的魔法師'),
-                    manga('2', 'off', '恋爱中的魔法师'),
-                    manga('3', 'nsfw', '恋爱中的魔法师'),
-                    manga('4', 'a', '恋爱中的魔法师 第2部'),
-                    manga('5', 'b', '恋爱中的魔法师！'),
-                  ],
-                },
-              }
+            ? { mangas: { nodes } }
             : {
                 sources: {
                   nodes: [
@@ -403,13 +397,43 @@ describe('findSameTitleManga 只露出檢視者能看的來源', () => {
               },
         }),
     })) as unknown as typeof global.fetch;
+    const { versions, similar } =
+      await new SuwayomiClient().findSameTitleManga(...args);
+    return { ids: versions.map((item) => item.id), similar };
+  };
 
-    const idsFor = async (adult: 'shown' | 'hidden') =>
-      (
-        await new SuwayomiClient().findSameTitleManga('恋爱中的魔法师', adult)
-      ).map((item) => item.id);
-    expect(await idsFor('hidden')).toEqual(['5', '1']);
-    expect(await idsFor('shown')).toEqual(['5', '3', '1']);
+  it('濾掉已停用來源、未開放的成人源；有同名的就不列書名相近的', async () => {
+    const nodes = [
+      manga('1', 'a', '戀愛中的魔法師'),
+      manga('2', 'off', '恋爱中的魔法师'),
+      manga('3', 'nsfw', '恋爱中的魔法师'),
+      manga('4', 'a', '恋爱中的魔法师 第2部'),
+      manga('5', 'b', '[作者] 恋爱中的魔法师！（全彩版）'),
+    ];
+    expect(await find(nodes, '恋爱中的魔法师', 'hidden')).toEqual({
+      ids: ['5', '1'],
+      similar: false,
+    });
+    expect(await find(nodes, '恋爱中的魔法师', 'shown')).toEqual({
+      ids: ['5', '3', '1'],
+      similar: false,
+    });
+  });
+
+  it('除了書架這一本沒有別的同名，才列相近的，同樣濾掉不能看的來源', async () => {
+    const nodes = [
+      manga('1', 'a', '在寂静森林的深处中'),
+      manga('2', 'a', '幽静森林的深处'),
+      manga('3', 'off', '幽静森林的深处'),
+      manga('4', 'nsfw', '幽静森林的深处'),
+      manga('5', 'b', '森林的朋友'),
+    ];
+    expect(
+      await find(nodes, '在寂靜森林的深處中', 'hidden', 'a+1')
+    ).toEqual({ ids: ['2'], similar: true });
+    expect(
+      await find([nodes[0], nodes[4]], '在寂靜森林的深處中', 'hidden', 'a+1')
+    ).toEqual({ ids: [], similar: false });
   });
 });
 

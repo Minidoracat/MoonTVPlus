@@ -263,23 +263,27 @@ export function fetchSourceManga(input = {}) {
   };
 }
 
-/** 只支持本站用到的條件：id.in，以及每組字至少出現一個（title.includesInsensitiveAny） */
-export function findMangas(filter = {}) {
-  const ids = filter.id?.in.map(String);
-  const groups = (filter.and || []).map((item) =>
-    item.title.includesInsensitiveAny.map((text) => text.toLowerCase())
+/** 只支持本站用到的條件：id.in、and、or、title.includesInsensitiveAny（至少出現一個） */
+function matchesFilter(manga, filter) {
+  const texts = filter.title?.includesInsensitiveAny;
+  return (
+    (!filter.id || filter.id.in.map(String).includes(manga.id)) &&
+    (!filter.and || filter.and.every((item) => matchesFilter(manga, item))) &&
+    (!filter.or || filter.or.some((item) => matchesFilter(manga, item))) &&
+    (!texts ||
+      texts.some((text) =>
+        manga.title.toLowerCase().includes(text.toLowerCase())
+      ))
   );
+}
+
+export function findMangas(filter = {}) {
   return {
     nodes: sources.flatMap((_source, index) =>
       works
         .filter((work) => available(work, index))
         .map((work) => edition(work, index).manga)
-        .filter((manga) => !ids || ids.includes(manga.id))
-        .filter((manga) =>
-          groups.every((group) =>
-            group.some((text) => manga.title.toLowerCase().includes(text))
-          )
-        )
+        .filter((manga) => matchesFilter(manga, filter))
     ),
   };
 }

@@ -361,7 +361,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   修改：`src/app/manga/{search,shelf}/page.tsx`、`src/lib/manga-search-view.ts`（`groupResultsByTitle`、`sortMangaWorks`）、`src/lib/suwayomi.client.ts`（`findSameTitleManga`、`toMangaSearchItem`）、
   `src/components/manga/MangaSourceSheet.tsx`（來源搜尋與分類改成選用的 `filter`）、`src/lib/manga-reader.ts`（換源連結帶 `view=all`）、`src/lib/danmaku/traditional-to-simplified.ts`（改載 `opencc-js/t2cn`，字典相同、小很多）、`mocks/suwayomi/catalog.mjs`
 - 搜尋頁三選一：「全部列出／同名合并／依来源」，預設同名合併，記在 `mangaSearchView`。從「换源」連結（`view=all`）進來時這一次固定全部列出，不改寫記住的排法
-- 同名的定義只有一份 `mangaTitleKey`：不分簡繁、全半形、大小寫、空白與標點；卷數、季數、副標題、譯名不同不併；作者不同仍併，清單列出作者供分辨
+- 搜尋頁同名的定義是 `mangaTitleKey`（書架找其他來源較寬，見第 22 節）：不分簡繁、全半形、大小寫、空白與標點；卷數、季數、副標題、譯名不同不併；作者不同仍併，清單列出作者供分辨
 - 卡片用書架裡的版本，沒有就用最先回應的；畫到畫面上之後整次搜尋不換（`leadKeysRef`），被來源篩選排除時才暫用剩下的第一個。相關度同分照到達順序，不用話數決勝，否則話數補到時卡片會換位置
 - 封面右下角的按鈕開來源清單；打開才逐筆補查還沒有話數的版本（同時 4 筆，對齊伺服器 `FETCH_CHAPTERS_CONCURRENCY`），列的順序不動。書籤只收藏那一列，移出後再收藏回來保留最愛與進度；收藏的是別的版本時，卡片按鈕顯示「已收藏X版」並改成打開清單
 - 書架「看各来源」查 `/api/manga/versions`：只讀 Suwayomi 自己存過的作品，不向來源網站搜尋，所以只列得出以前搜尋或瀏覽時出現過的版本；清單底部可改走完整搜尋。
@@ -380,6 +380,19 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 來源被管理員停用滿 3 天也會標：使用者確實讀不到，而查詢只回自己書架上的項目，沒有比書架 GET 多露出內容
 - 已知限制：Suwayomi 只記成功、不記失敗。成人源的書在安全模式期間不檢查，關閉超過 3 天的安全模式後會先被標成失效，下一次每小時檢查成功就消失；排程停擺超過 3 天時，手動讀了其中一本也會讓其他本暫時被標
 - 實測（2026-12-25，正式書架 48 本）：一次查詢約 0.06 秒，剛好標出來源已關閉的 3 本
+
+## 22. 失效漫畫推薦其他來源（2026-12-25）
+
+- 新增：`src/lib/manga-alternative.ts`；
+  修改：`src/lib/manga-title-key.ts`（`mangaTitleNames`、`isSimilarMangaTitle`、`mangaTitleFragments`）、`src/lib/suwayomi.client.ts`（`findSameTitleManga` 多收 `excludeKey`、改回 `{versions, similar}`）、
+  `src/app/api/manga/versions/route.ts`、`src/lib/db.client.ts`（`fetchMangaVersions`）、`src/app/manga/shelf/page.tsx`（`StaleCover`）、`src/components/MangaCard.tsx`、`src/components/manga/MangaVersionSheet.tsx`、`mocks/suwayomi/catalog.mjs`（支援巢狀 `or`／`and`）
+- 失效的書在封面「已失效」下面多一顆「改看 來源 · N 话」，按了只打開那個來源的詳情頁，不改書架、不搬進度。找不到就和原本一樣
+- 找書分兩層，只用在書架（推薦與「看各来源」清單），搜尋頁的合併仍只認 `mangaTitleKey`：
+  1. 同名：拿掉括號註記（作者、漢化組、版本），再以 `|`、`/` 分開，任一個名字相同。第幾季、第幾話、上下集、外傳等註記不拿掉；拿掉後不到 3 個漢字／假名、總長也不到 8 的名字不算
+  2. 一本同名的都沒有，才找書名相近的：連續 5 個漢字相同，且二字詞重疊一半以上。續集也會符合，所以標「可能是同一部」請使用者自己看封面確認
+- 推薦前確認讀得到章節：6 小時內讀到過的直接採用，其餘照已知話數挑前 3 個當場問，取話數最多的。只看章節清單，不保證每張圖都在
+- 不推薦原本那個來源，也不推薦同樣失效的；一次只找一本，避免整個來源倒掉時同時敲很多網站；離開頁面就停
+- 實測（2026-12-25，正式 Suwayomi 29,973 筆作品、48 本書架書名）：一次查詢中位數約 0.15 秒、最慢 0.8 秒；完全同名 27 本找得到其他版本，放寬後 30 本，相近再多 2 本，逐筆看書名沒有認錯的
 
 ## 設定鍵一覽（localStorage）
 

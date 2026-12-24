@@ -1,6 +1,5 @@
 'use client';
 
-import { Ban } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
 
@@ -20,7 +19,7 @@ interface MangaCardProps {
   progress?: string;
   badge?: string;
   updateCount?: number;
-  /** 來源已讀不到：封面蓋上「已失效」、subtitle 改紅字；卡片仍可點 */
+  /** 來源已讀不到：封面變暗、subtitle 改紅字；卡片仍可點 */
   invalid?: boolean;
   /** 單一來源的列表（推荐）不必每張卡重複來源名 */
   showSource?: boolean;
@@ -61,10 +60,7 @@ export default function MangaCard({
           <div className='flex h-full items-center justify-center text-sm text-gray-400'>暂无封面</div>
         )}
         {invalid && (
-          <div className='pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-white'>
-            <Ban className='h-10 w-10' strokeWidth={1.5} aria-hidden='true' />
-            <span className='text-sm font-medium'>已失效</span>
-          </div>
+          <div className='pointer-events-none absolute inset-0 bg-black/60' />
         )}
         {badge && (
           <span className='absolute left-3 top-3 rounded-full bg-black/65 px-2 py-1 text-xs text-white'>

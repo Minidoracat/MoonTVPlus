@@ -16,6 +16,7 @@ import { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
 import {
   findMangaAlternative,
   MangaAlternative,
+  shortSourceName,
 } from '@/lib/manga-alternative';
 import {
   buildMangaAlternateSearchHref,
@@ -49,22 +50,30 @@ interface OpenShelfWork {
   shelfAtOpen: Record<string, MangaShelfItem>;
 }
 
-function shelfDetailHref(version: MangaSearchItem) {
+/**
+ * staleKey＝從哪一本失效的書過去，詳情頁據此提供「换掉失效的那本」。
+ * 放在 returnTo 裡，先試讀再返回詳情頁也還在。
+ */
+function shelfDetailHref(version: MangaSearchItem, staleKey?: string) {
   return buildMangaDetailHref({
     mangaId: version.id,
     sourceId: version.sourceId,
     title: version.title,
     cover: version.cover,
     sourceName: version.sourceName,
-    returnTo: '/manga/shelf',
+    returnTo: staleKey
+      ? `/manga/shelf?${new URLSearchParams({ replace: staleKey })}`
+      : '/manga/shelf',
   });
 }
 
 /** 蓋在失效書的封面上。卡片整張是連結，推薦的連結不能放進去，所以疊在外面 */
 function StaleCover({
+  staleKey,
   title,
   alternative,
 }: {
+  staleKey: string;
   title: string;
   alternative?: MangaAlternative;
 }) {
@@ -83,7 +92,7 @@ function StaleCover({
       <span className='text-sm font-medium'>已失效</span>
       {alternative && (
         <Link
-          href={shelfDetailHref(alternative.version)}
+          href={shelfDetailHref(alternative.version, staleKey)}
           aria-label={`${alternative.similar ? '可能是同一部，' : ''}改看 ${
             alternative.version.sourceName
           } · ${alternative.count} 话：《${title}》`}
@@ -95,7 +104,7 @@ function StaleCover({
           <span className='flex min-h-9 max-w-full items-center rounded-full bg-sky-700 px-3 text-xs font-medium transition-colors group-focus-visible/alt:ring-2 group-focus-visible/alt:ring-white [@media(hover:hover)]:group-hover/alt:bg-sky-800'>
             <span className='shrink-0'>改看&nbsp;</span>
             <span className='truncate'>
-              {alternative.version.sourceName.replace(/ \([A-Z-]+\)$/, '')}
+              {shortSourceName(alternative.version.sourceName)}
             </span>
             <span className='shrink-0'>&nbsp;· {alternative.count} 话</span>
           </span>
@@ -333,6 +342,7 @@ export default function MangaShelfPage() {
               />
               {key in stale && (
                 <StaleCover
+                  staleKey={key}
                   title={item.title}
                   alternative={alternatives[key]}
                 />
@@ -369,7 +379,15 @@ export default function MangaShelfPage() {
           versions={openWork.versions}
           loading={openWork.status === 'loading'}
           currentKey={openWork.key}
-          detailHref={shelfDetailHref}
+          detailHref={(version) =>
+            shelfDetailHref(
+              version,
+              // 換成另一本也失效的沒有意義
+              openWork.key in stale && !(mangaVersionKey(version) in stale)
+                ? openWork.key
+                : undefined
+            )
+          }
           statusOf={(version) =>
             openWork.similar && mangaVersionKey(version) !== openWork.key
               ? { label: '可能是同一部', tone: 'slow' }

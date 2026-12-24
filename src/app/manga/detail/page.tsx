@@ -7,11 +7,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   deleteMangaShelf,
+  fetchStaleMangaShelf,
   getAllMangaReadRecords,
   getAllMangaShelf,
   saveMangaShelf,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import {
+  applyMangaShelfSwap,
+  MangaShelfSwap,
+  planMangaShelfSwap,
+  shortSourceName,
+  undoMangaShelfSwap,
+} from '@/lib/manga-alternative';
 import {
   buildMangaReadHref,
   buildMangaShelfItem,
@@ -80,9 +88,18 @@ export default function MangaDetailPage() {
   const [descOrder, setDescOrder] = useState(false);
   const [chapterLimit, setChapterLimit] = useState(CHAPTER_BATCH);
   const clearedOnOpenRef = useRef<string | null>(null);
+  const [stale, setStale] = useState<Record<string, number>>({});
+  const swapRef = useRef<MangaShelfSwap | null>(null);
+  const [swapped, setSwapped] = useState(false);
+  const [swapNotice, setSwapNotice] = useState('');
+  const [shelfBusy, setShelfBusy] = useState(false);
+  const shelfButtonRef = useRef<HTMLButtonElement>(null);
 
   const key = `${sourceId}+${mangaId}`;
   const currentRecord = history[key];
+  // 從書架上失效的書過來時，網址帶著那一本
+  const replaceKey =
+    new URLSearchParams(returnTo.split('?')[1]).get('replace') || '';
 
   useEffect(() => {
     if (!mangaId || !sourceId) return;
@@ -144,6 +161,14 @@ export default function MangaDetailPage() {
     setChapterLimit(CHAPTER_BATCH);
   }, [key]);
 
+  useEffect(() => {
+    swapRef.current = null;
+    setSwapped(false);
+    setSwapNotice('');
+    // 再問一次：從瀏覽紀錄打開的舊連結，那本可能已經恢復了
+    if (replaceKey) fetchStaleMangaShelf().then(setStale).catch(() => undefined);
+  }, [key, replaceKey]);
+
   const chronologicalChapters = useMemo(
     () => orderMangaChapters(detail?.chapters || []),
     [detail?.chapters]
@@ -189,6 +214,17 @@ export default function MangaDetailPage() {
     });
   }, [chronologicalChapters.length, detail, key, latestChapter, mangaId, shelf, sourceId]);
 
+  const buildShelfItem = (detail: MangaDetail) =>
+    buildMangaShelfItem({
+      detail,
+      currentChapter: currentRecord
+        ? {
+            id: currentRecord.chapterId,
+            name: currentRecord.chapterName,
+          }
+        : undefined,
+    });
+
   const toggleShelf = async () => {
     if (!detail) return;
     if (shelf[key]) {
@@ -201,18 +237,62 @@ export default function MangaDetailPage() {
       return;
     }
 
-    const item = buildMangaShelfItem({
-      detail,
-      currentChapter: currentRecord
-        ? {
-            id: currentRecord.chapterId,
-            name: currentRecord.chapterName,
-          }
-        : undefined,
-    });
+    const item = buildShelfItem(detail);
     await saveMangaShelf(sourceId, mangaId, item);
     setShelf((prev) => ({ ...prev, [key]: item }));
   };
+
+  const staleItem =
+    replaceKey in stale && replaceKey !== key && firstChapter
+      ? shelf[replaceKey]
+      : undefined;
+
+  const runSwap = async (action: () => Promise<string>) => {
+    setShelfBusy(true);
+    try {
+      setSwapNotice(await action());
+    } catch {
+      // 書架狀態不動，同一顆按鈕可以再按；在別處移走或換了帳號時，重新整理才會好
+      setSwapNotice('没有完成，请再试一次或刷新页面');
+    } finally {
+      // 按鈕原地變成「移出书架」，連點的第二下不能算數
+      setTimeout(() => setShelfBusy(false), 500);
+    }
+  };
+
+  const swapStale = () =>
+    runSwap(async () => {
+      if (!detail || !staleItem) return '';
+      const swap = (swapRef.current ??= await planMangaShelfSwap(
+        staleItem,
+        buildShelfItem(detail)
+      ));
+      await applyMangaShelfSwap(swap);
+      setShelf(({ [replaceKey]: _removed, ...rest }) => ({
+        ...rest,
+        // 本頁留著進來時的未讀提示
+        [key]: { ...swap.added, ...rest[key], favorite: swap.added.favorite },
+      }));
+      setSwapped(true);
+      return `已换掉${shortSourceName(staleItem.sourceName)}那本`;
+    });
+
+  const undoSwap = () =>
+    runSwap(async () => {
+      const swap = swapRef.current;
+      if (!swap) return '';
+      await undoMangaShelfSwap(swap);
+      swapRef.current = null;
+      setShelf(({ [key]: current, ...rest }) => ({
+        ...rest,
+        [replaceKey]: swap.removed,
+        ...(swap.previous && current && { [key]: current }),
+      }));
+      setSwapped(false);
+      // 「复原」按鈕會消失，焦點先移走
+      shelfButtonRef.current?.focus();
+      return '已复原';
+    });
 
   // 讀到一半的那一話（列表上寫著「上次看到第 N 页」）點下去接著讀；其他話從第 1 頁
   const chapterHref = (
@@ -343,10 +423,42 @@ export default function MangaDetailPage() {
                 {currentRecord ? '从第一话开始' : '开始阅读'}
               </Link>
             )}
-            <button type='button' onClick={toggleShelf} className='inline-flex min-h-11 grow items-center justify-center rounded-2xl border border-gray-200 px-5 py-3 text-sm font-medium text-gray-700 transition hover:border-sky-300 hover:text-sky-600 dark:border-gray-700 dark:text-gray-200 sm:grow-0'>
-              {shelf[key] ? '移出书架' : '加入书架'}
+            <button
+              ref={shelfButtonRef}
+              type='button'
+              // 不用 disabled：鍵盤焦點會掉
+              aria-disabled={shelfBusy}
+              onClick={() => {
+                if (!shelfBusy) void (staleItem ? swapStale() : toggleShelf());
+              }}
+              // 按住 Enter 會一直觸發 click
+              onKeyDown={(event) => event.repeat && event.preventDefault()}
+              className={`inline-flex min-h-11 grow items-center justify-center rounded-2xl border px-5 py-3 text-sm font-medium transition aria-disabled:opacity-60 sm:grow-0 ${
+                staleItem
+                  ? 'border-sky-600 text-sky-700 hover:bg-sky-50 dark:border-sky-400 dark:text-sky-300 dark:hover:bg-sky-950/30'
+                  : 'border-gray-200 text-gray-700 hover:border-sky-300 hover:text-sky-600 dark:border-gray-700 dark:text-gray-200'
+              }`}
+            >
+              {staleItem ? '换掉失效的那本' : shelf[key] ? '移出书架' : '加入书架'}
             </button>
           </div>
+          {replaceKey && (
+            <div className='flex items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-300 sm:justify-start'>
+              <span role='status'>{swapNotice}</span>
+              {swapped && (
+                <button
+                  type='button'
+                  aria-disabled={shelfBusy}
+                  onClick={() => {
+                    if (!shelfBusy) void undoSwap();
+                  }}
+                  className='inline-flex min-h-11 items-center px-2 font-medium text-sky-700 hover:underline aria-disabled:opacity-60 dark:text-sky-300'
+                >
+                  复原
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

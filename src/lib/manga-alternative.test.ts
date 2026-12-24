@@ -1,11 +1,30 @@
-import { fetchMangaChapterSummaries, fetchMangaVersions } from '@/lib/db.client';
+import {
+  deleteMangaShelf,
+  fetchMangaChapterSummaries,
+  fetchMangaShelfItem,
+  fetchMangaVersions,
+  saveMangaShelf,
+} from '@/lib/db.client';
 import type { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
 
-import { findMangaAlternative } from './manga-alternative';
+import {
+  applyMangaShelfSwap,
+  findMangaAlternative,
+  planMangaShelfSwap,
+  undoMangaShelfSwap,
+} from './manga-alternative';
+import { findStaleShelf, selectShelfEntries } from './manga-shelf';
 
+let mockUsername = 'me';
+jest.mock('@/lib/auth', () => ({
+  getAuthInfoFromBrowserCookie: () => ({ username: mockUsername }),
+}));
 jest.mock('@/lib/db.client', () => ({
   fetchMangaVersions: jest.fn(),
   fetchMangaChapterSummaries: jest.fn(),
+  fetchMangaShelfItem: jest.fn(),
+  saveMangaShelf: jest.fn(),
+  deleteMangaShelf: jest.fn(),
 }));
 
 const versions = fetchMangaVersions as jest.Mock;
@@ -61,4 +80,138 @@ it('當場確認失敗時，仍推薦 6 小時內讀到過的版本，並保留�
 it('沒有一個讀得到就不推薦', async () => {
   versions.mockResolvedValue({ versions: [version('a')], similar: false });
   expect(await findMangaAlternative(book, {})).toBeNull();
+});
+
+describe('換掉失效的那本', () => {
+  const DAY = 86_400_000;
+  /** 伺服器上的書架；offline 列出的請求會失敗 */
+  let server: Record<string, MangaShelfItem>;
+  let offline: string[];
+  const keyOf = (sourceId: string, mangaId: string) => `${sourceId}+${mangaId}`;
+  const call = (kind: string) => {
+    if (offline.includes(kind)) throw new Error(`${kind} failed`);
+  };
+
+  const dead = {
+    sourceId: 's',
+    mangaId: '1',
+    sourceName: '旧来源',
+    title: '書',
+    saveTime: Date.now() - 90 * DAY,
+    updateTime: Date.now() - 60 * DAY,
+    lastChapterId: 'old-11',
+    lastChapterName: '第11話 逃亡',
+    favorite: true,
+  } as MangaShelfItem;
+  const fresh = {
+    sourceId: 'x',
+    mangaId: '9',
+    sourceName: '新来源',
+    title: '書',
+    saveTime: Date.now(),
+    lastChapterId: 'new-1',
+    lastChapterName: '第 01 話',
+    latestChapterId: 'new-76',
+    latestChapterCount: 76,
+    unreadChapterCount: 0,
+  } as MangaShelfItem;
+  const swap = async () =>
+    applyMangaShelfSwap(await planMangaShelfSwap(dead, fresh));
+
+  beforeEach(() => {
+    server = { 's+1': dead };
+    offline = [];
+    mockUsername = 'me';
+    (fetchMangaShelfItem as jest.Mock).mockImplementation(async (s, m) => {
+      call('GET');
+      return server[keyOf(s, m)] ?? null;
+    });
+    (saveMangaShelf as jest.Mock).mockReset().mockImplementation(async (s, m, item) => {
+      call('POST');
+      server[keyOf(s, m)] = item;
+    });
+    (deleteMangaShelf as jest.Mock).mockReset().mockImplementation(async (s, m) => {
+      call('DELETE');
+      delete server[keyOf(s, m)];
+    });
+  });
+
+  it('最愛、已讀文字、書架位置都帶過去，不帶舊來源的章節 ID，也不會馬上又標失效', async () => {
+    const newer = { ...dead, mangaId: '2', updateTime: Date.now() - 50 * DAY };
+    const older = { ...dead, mangaId: '3', updateTime: Date.now() - 70 * DAY };
+    server = { 's+3': older, 's+1': dead, 's+2': newer };
+    await swap();
+
+    expect(server['x+9']).toMatchObject({
+      favorite: true,
+      lastChapterName: '第11話 逃亡',
+      latestChapterCount: 76,
+    });
+    expect(server['x+9'].lastChapterId).toBeUndefined();
+    expect(selectShelfEntries(server, 'all').map(([key]) => key)).toEqual([
+      's+2',
+      'x+9',
+      's+3',
+    ]);
+    const now = Date.now();
+    expect(
+      findStaleShelf(server, { 'x+9': now - 9 * DAY, 's+2': now }, now)
+    ).not.toHaveProperty('x+9');
+  });
+
+  it('新的早就在書架上：進度不動，只補上最愛；復原時只還原最愛', async () => {
+    // 話數比詳情頁讀到的少：不能跟著改，否則更新排程不會通知新的那幾話
+    const mine = {
+      ...fresh,
+      lastChapterName: '第 40 話',
+      latestChapterCount: 75,
+      favorite: false,
+    };
+    server['x+9'] = mine;
+    const plan = await planMangaShelfSwap(dead, fresh);
+    await applyMangaShelfSwap(plan);
+    expect(server).toEqual({ 'x+9': { ...mine, favorite: true } });
+
+    server['x+9'] = { ...server['x+9'], lastChapterName: '第 41 話' };
+    await undoMangaShelfSwap(plan);
+    expect(server).toEqual({
+      's+1': dead,
+      'x+9': { ...mine, lastChapterName: '第 41 話' },
+    });
+  });
+
+  it('存新的失敗就不移出舊的', async () => {
+    offline = ['POST'];
+    await expect(swap()).rejects.toThrow();
+    expect(deleteMangaShelf).not.toHaveBeenCalled();
+    expect(server).toEqual({ 's+1': dead });
+  });
+
+  it('移出舊的失敗後重試再復原，書架和一開始一樣', async () => {
+    const plan = await planMangaShelfSwap(dead, fresh);
+    offline = ['DELETE'];
+    await expect(applyMangaShelfSwap(plan)).rejects.toThrow();
+    expect(Object.keys(server).sort()).toEqual(['s+1', 'x+9']);
+
+    offline = [];
+    await applyMangaShelfSwap(plan);
+    expect(Object.keys(server)).toEqual(['x+9']);
+    await undoMangaShelfSwap(plan);
+    expect(server).toEqual({ 's+1': dead });
+  });
+
+  it('以伺服器上最新的為準：帶走剛加的最愛；失效的已不在書架上就不換', async () => {
+    const notYet = { ...dead, favorite: false };
+    await applyMangaShelfSwap(await planMangaShelfSwap(notYet, fresh));
+    expect(server['x+9'].favorite).toBe(true);
+    await expect(planMangaShelfSwap(dead, fresh)).rejects.toThrow();
+  });
+
+  it('換了帳號就不復原，免得寫進別人的書架', async () => {
+    const plan = await planMangaShelfSwap(dead, fresh);
+    await applyMangaShelfSwap(plan);
+    mockUsername = 'other';
+    await expect(undoMangaShelfSwap(plan)).rejects.toThrow();
+    expect(Object.keys(server)).toEqual(['x+9']);
+  });
 });

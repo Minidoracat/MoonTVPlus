@@ -4,12 +4,17 @@
  * 负责协调AI与联网搜索、豆瓣API、TMDB API之间的数据交互
  */
 
+import { parseStringPromise } from 'xml2js';
+
+import {
+  convertDanmakuText,
+  loadTraditionalToSimplifiedConverter,
+} from '@/lib/danmaku/traditional-to-simplified';
 import { fetchDoubanData as fetchDoubanAPI } from '@/lib/douban';
+import { callParallelSearch, createSearchContext, SearchContext } from '@/lib/parallel-search';
 import { getNextApiKey } from '@/lib/tmdb.client';
 import { normalizeApiBaseUrl } from '@/lib/url';
-import { callParallelSearch, createSearchContext, SearchContext } from '@/lib/parallel-search';
 import { resolveWebSearch } from '@/lib/web-search-config';
-import { parseStringPromise } from 'xml2js';
 
 export interface VideoContext {
   title?: string;
@@ -621,8 +626,14 @@ export async function orchestrateDataSources(
     if (config?.enableDecisionModel) {
       console.log('⚠️ 决策模型失败，降级到传统意图分析');
     }
-    // 传统关键词匹配分析
-    intent = analyzeIntent(userMessage, context);
+    // 传统关键词匹配分析：關鍵字是簡體，只有比對用轉過的，搜尋與模型都拿原文
+    intent = analyzeIntent(
+      convertDanmakuText(
+        userMessage,
+        await loadTraditionalToSimplifiedConverter()
+      ),
+      context
+    );
     console.log('📊 意图分析结果:', intent);
   } else {
     // 将决策结果转换为 IntentAnalysisResult 格式

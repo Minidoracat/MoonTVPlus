@@ -25,29 +25,44 @@ import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
+  BookImage,
   Check,
   CheckCircle,
   ChevronDown,
-  ChevronUp,
+  CircleAlert,
+  CircleCheck,
+  Clapperboard,
   Copy,
+  Download,
+  Eraser,
   ExternalLink,
-  Info,
+  FileDown,
+  FileUp,
+  Film,
+  Library,
+  Mail,
+  MessageSquarePlus,
   Monitor,
+  Music,
   Palette,
-  Pencil,
+  PlugZap,
   Plus,
+  Route,
+  ScrollText,
   Search,
+  Server,
   Settings,
   ShieldBan,
   Smartphone,
   Tablet,
   Trash2,
   Video,
-  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import { GripVertical } from 'lucide-react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Fragment,
   memo,
@@ -75,22 +90,69 @@ import {
 } from '@/lib/feature-permissions';
 import { MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
+import { MovieRequest } from '@/lib/types';
 import { getWebSearchProvider } from '@/lib/web-search-config';
 import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import {
   AdminFrame,
+  AdminHead,
   AdminList,
   useAdminSection,
 } from '@/components/admin/frame';
+import OpenListVideos from '@/components/admin/openlist-videos';
+import {
+  Agree,
+  Cols,
+  Detail,
+  HOST_HINT,
+  More,
+  okToSave,
+  Pick,
+  Row,
+  RowsSkel,
+  RowSw,
+  Secret,
+  sendJson,
+  Steps,
+  TestRow,
+  Unit,
+  useChecks,
+  useDraft,
+  useEditing,
+  useTask,
+  useTest,
+  whenText,
+} from '@/components/admin/service';
 import AnimeSubscriptionComponent from '@/components/AnimeSubscriptionComponent';
-import CorrectDialog from '@/components/CorrectDialog';
 import DataMigration from '@/components/DataMigration';
 import MangaSourceManagerPanel from '@/components/manga/MangaSourceManagerPanel';
-import OpenListPathInput from '@/components/OpenListPathInput';
+import OpenListPathInput, {
+  openListLabel,
+} from '@/components/OpenListPathInput';
 import PageLayout from '@/components/PageLayout';
 import TVBoxBridgeAdminComponent from '@/components/TVBoxBridgeAdminComponent';
-import { Btn, Empty, toast } from '@/components/ui';
+import {
+  Area,
+  Badge,
+  Btn,
+  confirmBox,
+  Empty,
+  Field,
+  Fold,
+  Li,
+  List,
+  Note,
+  Opts,
+  Pic,
+  Range,
+  SaveBar,
+  Sheet,
+  Sw,
+  Tabs,
+  Tbl,
+  toast,
+} from '@/components/ui';
 
 // 统一按钮样式系统
 const buttonStyles = {
@@ -161,18 +223,6 @@ const getPermissionSourceOptions = (config: AdminConfig | null) =>
     (source) =>
       !isTVBoxBridgeSource(source.key) || config?.TVBoxBridgeConfig?.Enabled
   );
-
-/**
- * 备用源列表按索引存展开 / 检测状态，删除某项后需要平移索引，否则状态会错位到别的卡片上。
- */
-const shiftIndexSetAfterRemove = (prev: Set<number>, removed: number) => {
-  const next = new Set<number>();
-  prev.forEach((n) => {
-    if (n < removed) next.add(n);
-    else if (n > removed) next.add(n - 1);
-  });
-  return next;
-};
 
 // 通用弹窗组件
 interface AlertModalProps {
@@ -3504,6 +3554,100 @@ const UserConfig = ({
   );
 };
 
+interface OpenListServer extends OpenListExtraSource {
+  id: number;
+  /** 資料夾路徑裡現在用的名稱，改名時要跟著換 */
+  was: string;
+  fresh?: boolean;
+}
+
+const OpenListServerFold = ({
+  server,
+  open,
+  onChange,
+  onRename,
+  onRemove,
+}: {
+  server: OpenListServer;
+  open: boolean;
+  onChange: (patch: Partial<OpenListServer>) => void;
+  onRename: () => void;
+  onRemove: () => void;
+}) => {
+  const { name, url, username, password } = server;
+  const test = useTest(
+    JSON.stringify([url, username, password]),
+    '連不上',
+    HOST_HINT
+  );
+  const ready = !!url && !!username && !!password;
+  return (
+    <Fold
+      title={name.trim() || '新的一台'}
+      open={open}
+      sub={
+        <>
+          {url.replace(/^https?:\/\//, '') || '還沒填網址'}
+          {test.result && (
+            <span className={test.result.ok ? 'ui-ok' : 'ui-bad-t'}>
+              {test.result.ok ? '　已連上' : '　連不上'}
+            </span>
+          )}
+        </>
+      }
+    >
+      <div className='ui-ab-f ui-c2'>
+        <Field
+          label='名稱'
+          hint={`不能和別台一樣，不能有 @，也不能叫「${MAIN_SOURCE_NAME}」`}
+          value={name}
+          autoFocus={server.fresh}
+          onChange={(event) => onChange({ name: event.target.value })}
+          onBlur={onRename}
+        />
+        <Field
+          label='伺服器網址'
+          type='url'
+          placeholder='https://files.example.com'
+          value={url}
+          onChange={(event) => onChange({ url: event.target.value })}
+        />
+        <Field
+          label='帳號'
+          autoComplete='off'
+          value={username}
+          onChange={(event) => onChange({ username: event.target.value })}
+        />
+        <Secret
+          label='密碼'
+          value={password}
+          onChange={(value) => onChange({ password: value })}
+        />
+      </div>
+      <TestRow
+        result={test.result}
+        busy={test.busy}
+        disabled={!ready}
+        idleSub={ready ? undefined : '網址、帳號、密碼都填好再按'}
+        onTest={() =>
+          void test.run(async () => {
+            await sendJson('/api/openlist/check', { url, username, password });
+            return { title: '已連上', sub: '帳號可以登入' };
+          })
+        }
+      />
+      <div>
+        <Btn sm kind='dt' icon={Trash2} onClick={onRemove}>
+          移除這一台
+        </Btn>
+      </div>
+    </Fold>
+  );
+};
+
+/** 去掉前面的「伺服器名稱@」，看路徑有沒有填 */
+const openListPathOf = (value: string) => value.replace(/^[^/@]+@/, '').trim();
+
 // 私人影库配置组件
 const OpenListConfigComponent = ({
   config,
@@ -3512,1580 +3656,575 @@ const OpenListConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [url, setUrl] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [rootPaths, setRootPaths] = useState<string[]>(['/']);
-  const [offlineDownloadPath, setOfflineDownloadPath] = useState('/');
-  const [extraSources, setExtraSources] = useState<OpenListExtraSource[]>([]);
-  const [scanInterval, setScanInterval] = useState(0);
-  const [scanMode, setScanMode] = useState<'torrent' | 'name' | 'hybrid'>(
-    'hybrid'
+  const saved = config?.OpenListConfig;
+  const { draft, set, changes, changed, reset, settle } = useDraft({
+    enabled: saved?.Enabled || false,
+    url: saved?.URL || '',
+    username: saved?.Username || '',
+    password: saved?.Password || '',
+    folders:
+      saved?.RootPaths || (saved?.RootPath ? [saved.RootPath] : ['/']),
+    offline: saved?.OfflineDownloadPath || '/',
+    servers: (saved?.ExtraSources || []).map(
+      (source, id): OpenListServer => ({
+        id,
+        was: source.name || '',
+        name: source.name || '',
+        url: source.url || '',
+        username: source.username || '',
+        password: source.password || '',
+      })
+    ),
+    rules: Object.entries(saved?.PathMeta || {}).map(([path, meta], id) => ({
+      id,
+      path,
+      category: meta?.category || '',
+      refresh14m: Boolean(meta?.refresh14m),
+      proxyPlay: Boolean(meta?.proxyPlay),
+      minutes: String(
+        meta?.proxyCacheMinutes > 0 ? meta.proxyCacheMinutes : 60
+      ),
+      fresh: false,
+    })),
+    interval: String(saved?.ScanInterval || 0),
+    mode: saved?.ScanMode || 'hybrid',
+    original: saved?.DisableVideoPreview || false,
+  });
+  const { folders, servers, rules } = draft;
+  const { busy, run } = useTask();
+  const test = useTest(
+    JSON.stringify([draft.url, draft.username, draft.password]),
+    '連不上',
+    HOST_HINT
   );
-  const [disableVideoPreview, setDisableVideoPreview] = useState(false);
-  const [pathMetaRows, setPathMetaRows] = useState<
-    Array<{
-      path: string;
-      category: string;
-      refresh14m: boolean;
-      proxyPlay: boolean;
-      proxyCacheMinutes: number;
-    }>
-  >([]);
-  const [videos, setVideos] = useState<any[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-  const [scanProgress, setScanProgress] = useState<{
-    current: number;
-    total: number;
-    currentFolder?: string;
-  } | null>(null);
-  const [correctDialogOpen, setCorrectDialogOpen] = useState(false);
-  const [selectedVideo, setSelectedVideo] = useState<any | null>(null);
-  const [extraSourcesDialogOpen, setExtraSourcesDialogOpen] = useState(false);
-  const [extraSourceExpanded, setExtraSourceExpanded] = useState<Set<number>>(
-    new Set()
-  );
-  // 正在检查连通性的备用源索引（与主源的检查互不影响）
-  const [extraSourceChecking, setExtraSourceChecking] = useState<Set<number>>(
-    new Set()
-  );
-  const [pathMetaDialogOpen, setPathMetaDialogOpen] = useState(false);
-  const [pathMetaExpanded, setPathMetaExpanded] = useState<Set<number>>(
-    new Set()
+  const [sheet, setSheet] = useState<'servers' | 'rules' | null>(null);
+  const [found, setFound] = useState<{ all: number; failed: number } | null>(
+    null
   );
 
-  // 根目录 / 离线下载目录可选的源名（主源 + 备用源）
-  const sourceNames = useMemo(() => {
-    const names = [MAIN_SOURCE_NAME];
-    for (const source of extraSources) {
-      const name = (source.name || '').trim();
-      if (name && !names.includes(name)) names.push(name);
-    }
-    return names;
-  }, [extraSources]);
+  const account = {
+    url: draft.url,
+    username: draft.username,
+    password: draft.password,
+  };
+  const ready = !!draft.url && !!draft.username && !!draft.password;
+  const sourceNames = Array.from(
+    new Set([MAIN_SOURCE_NAME, ...servers.map((server) => server.was)])
+  ).filter(Boolean);
 
+  const scannable = Boolean(
+    saved?.Enabled && saved.URL && saved.Username && saved.Password
+  );
   useEffect(() => {
-    if (config?.OpenListConfig) {
-      setEnabled(config.OpenListConfig.Enabled || false);
-      setUrl(config.OpenListConfig.URL || '');
-      setUsername(config.OpenListConfig.Username || '');
-      setPassword(config.OpenListConfig.Password || '');
-      setRootPaths(
-        config.OpenListConfig.RootPaths ||
-          (config.OpenListConfig.RootPath
-            ? [config.OpenListConfig.RootPath]
-            : ['/'])
-      );
-      setOfflineDownloadPath(config.OpenListConfig.OfflineDownloadPath || '/');
-      setExtraSources(
-        (config.OpenListConfig.ExtraSources || []).map((source) => ({
-          name: source.name || '',
-          url: source.url || '',
-          username: source.username || '',
-          password: source.password || '',
-        }))
-      );
-      setScanInterval(config.OpenListConfig.ScanInterval || 0);
-      setScanMode(config.OpenListConfig.ScanMode || 'hybrid');
-      setDisableVideoPreview(
-        config.OpenListConfig.DisableVideoPreview || false
-      );
-      const pathMeta = config.OpenListConfig.PathMeta || {};
-      setPathMetaRows(
-        Object.entries(pathMeta).map(([path, meta]) => ({
-          path,
-          category: meta?.category || '',
-          refresh14m: Boolean(meta?.refresh14m),
-          proxyPlay: Boolean(meta?.proxyPlay),
-          proxyCacheMinutes:
-            typeof meta?.proxyCacheMinutes === 'number' &&
-            meta.proxyCacheMinutes > 0
-              ? meta.proxyCacheMinutes
-              : 60,
-        }))
-      );
-    }
-  }, [config]);
+    if (!scannable) return;
+    fetch('/api/openlist/list?page=1&pageSize=1&includeFailed=true')
+      .then((response) => response.json())
+      .then((data) =>
+        setFound(
+          data.success ? { all: data.allTotal, failed: data.failedTotal } : null
+        )
+      )
+      .catch(() => {
+        // 這裡只是順便寫有幾部，讀不到就不寫，點進去會說原因
+      });
+  }, [scannable]);
 
-  useEffect(() => {
-    if (
-      config?.OpenListConfig?.URL &&
-      config?.OpenListConfig?.Username &&
-      config?.OpenListConfig?.Password
-    ) {
-      fetchVideos();
-    }
-  }, [config]);
+  const setFolder = (at: number, value: string) =>
+    set({ folders: folders.map((item, index) => (index === at ? value : item)) });
+  const setServer = (id: number, patch: Partial<OpenListServer>) =>
+    set({
+      servers: servers.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      ),
+    });
+  const setRule = (id: number, patch: Partial<(typeof rules)[number]>) =>
+    set({
+      rules: rules.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      ),
+    });
+  const nextId = (rows: { id: number }[]) =>
+    Math.max(-1, ...rows.map((row) => row.id)) + 1;
 
-  const fetchVideos = async (noCache = false) => {
-    try {
-      setRefreshing(true);
-      const url = `/api/openlist/list?page=1&pageSize=100&includeFailed=true${
-        noCache ? '&noCache=true' : ''
-      }`;
-      const response = await fetch(url);
-      if (response.ok) {
-        const data = await response.json();
-        setVideos(data.list || []);
-      }
-    } catch (error) {
-      console.error('获取视频列表失败:', error);
-    } finally {
-      setRefreshing(false);
+  // 伺服器改名後，用到它的資料夾一起換成新名稱
+  const rename = ({ id, was, name: typed }: OpenListServer) => {
+    const name = typed.trim();
+    const taken = [
+      MAIN_SOURCE_NAME,
+      ...servers.filter((item) => item.id !== id).map((item) => item.was),
+    ];
+    if (!name || name === was || name.includes('@') || taken.includes(name)) {
+      return;
     }
+    const move = (path: string) =>
+      was && path.startsWith(`${was}@`)
+        ? `${name}${path.slice(was.length)}`
+        : path;
+    set({
+      servers: servers.map((item) =>
+        item.id === id ? { ...item, was: name } : item
+      ),
+      folders: folders.map(move),
+      offline: move(draft.offline),
+      rules: rules.map((rule) => ({ ...rule, path: move(rule.path) })),
+    });
+  };
+
+  const removeServer = ({ id, was }: OpenListServer) => {
+    const used = [...folders, draft.offline, ...rules.map((rule) => rule.path)];
+    if (was && used.some((path) => path.startsWith(`${was}@`))) {
+      toast(`還有資料夾放在「${was}」，先把那些資料夾換到別台`, { bad: true });
+      return;
+    }
+    set({ servers: servers.filter((item) => item.id !== id) });
+  };
+
+  const findProblem = () => {
+    if (draft.enabled && !ready) {
+      return '要開放私人影庫，先填主要伺服器的網址、帳號和密碼';
+    }
+    if ([...folders, draft.offline].some((path) => !openListPathOf(path))) {
+      return '有資料夾的路徑沒填，放在最上層就填 /';
+    }
+    const names = servers.map((server) => server.name.trim());
+    if (names.includes('')) return '有一台備用伺服器沒有名稱';
+    const wrong = names.find(
+      (name) => name.includes('@') || name === MAIN_SOURCE_NAME
+    );
+    if (wrong) return `備用伺服器不能叫「${wrong}」`;
+    if (new Set(names).size < names.length) return '有兩台備用伺服器同名';
+    const partial = servers.find(
+      (server) => !server.url || !server.username || !server.password
+    );
+    if (draft.enabled && partial) {
+      return `「${partial.name}」的網址、帳號和密碼要填完`;
+    }
+    const rulePaths = rules.map((rule) => rule.path.trim());
+    if (rulePaths.some((path) => !openListPathOf(path))) {
+      return '有一條資料夾規則沒填路徑';
+    }
+    if (new Set(rulePaths).size < rulePaths.length) {
+      return '有兩條資料夾規則是同一個資料夾';
+    }
+    const interval = Number(draft.interval);
+    if (interval !== 0 && !(interval >= 60)) {
+      return '自動掃描最短 60 分鐘，不要自動掃描就填 0';
+    }
+    return '';
   };
 
   const handleSave = async () => {
-    await withLoading('saveOpenList', async () => {
-      try {
-        // 路径元信息：序列化为 map（匹配时按最长前缀）
-        if (pathMetaRows.some((row) => !(row.path || '').trim())) {
-          throw new Error('路径元信息中的路径不能为空');
-        }
-        const pathMetaPayload: Record<
-          string,
-          {
-            category: string;
-            refresh14m: boolean;
-            proxyPlay: boolean;
-            proxyCacheMinutes: number;
-          }
-        > = {};
-        for (const row of pathMetaRows) {
-          const p = (row.path || '').trim();
-          pathMetaPayload[p] = {
-            category: (row.category || '').trim(),
-            refresh14m: Boolean(row.refresh14m),
-            proxyPlay: Boolean(row.proxyPlay),
-            proxyCacheMinutes:
-              typeof row.proxyCacheMinutes === 'number' &&
-              row.proxyCacheMinutes > 0
-                ? Math.min(Math.max(Math.round(row.proxyCacheMinutes), 1), 1440)
-                : 60,
-          };
-        }
-
-        // 备用源：清理并校验名字
-        const cleanedExtraSources = extraSources.map((source) => ({
-          name: (source.name || '').trim(),
-          url: (source.url || '').trim(),
-          username: (source.username || '').trim(),
-          password: source.password || '',
-        }));
-        const seenExtraNames = new Set<string>();
-        for (const source of cleanedExtraSources) {
-          if (!source.name) {
-            throw new Error('备用 OpenList 源的名称不能为空');
-          }
-          if (source.name.includes('@')) {
-            throw new Error(`备用源名称不能包含 @：${source.name}`);
-          }
-          if (source.name === MAIN_SOURCE_NAME) {
-            throw new Error(`备用源名称不能叫「${MAIN_SOURCE_NAME}」`);
-          }
-          if (seenExtraNames.has(source.name)) {
-            throw new Error(`备用源名称重复：${source.name}`);
-          }
-          seenExtraNames.add(source.name);
-        }
-
-        const response = await fetch('/api/admin/openlist', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'save',
-            Enabled: enabled,
-            URL: url,
-            Username: username,
-            Password: password,
-            RootPaths: rootPaths,
-            ExtraSources: cleanedExtraSources,
-            OfflineDownloadPath: offlineDownloadPath,
-            ScanInterval: scanInterval,
-            ScanMode: scanMode,
-            DisableVideoPreview: disableVideoPreview,
-            PathMeta: pathMetaPayload,
-          }),
-        });
-
-        if (!response.ok) {
-          const data = await response.json();
-          throw new Error(data.error || '保存失败');
-        }
-
-        showSuccess('保存成功', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
-  };
-
-  const handleRefresh = async (clearMetaInfo = false) => {
-    setRefreshing(true);
-    setScanProgress(null);
-    try {
-      const response = await fetch('/api/openlist/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clearMetaInfo }),
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || '刷新失败');
-      }
-
-      const result = await response.json();
-      const taskId = result.taskId;
-
-      if (!taskId) {
-        throw new Error('未获取到任务ID');
-      }
-
-      // 轮询任务进度
-      const pollInterval = setInterval(async () => {
-        try {
-          const progressResponse = await fetch(
-            `/api/openlist/scan-progress?taskId=${taskId}`
-          );
-
-          if (!progressResponse.ok) {
-            clearInterval(pollInterval);
-            throw new Error('获取进度失败');
-          }
-
-          const progressData = await progressResponse.json();
-          const task = progressData.task;
-
-          if (task.status === 'running') {
-            setScanProgress(task.progress);
-          } else if (task.status === 'completed') {
-            clearInterval(pollInterval);
-            setScanProgress(null);
-            setRefreshing(false);
-            showSuccess(
-              `扫描完成！新增 ${task.result.new} 个，已存在 ${task.result.existing} 个，失败 ${task.result.errors} 个`,
-              showAlert
-            );
-            // 先强制从数据库读取视频列表（这会更新缓存）
-            await fetchVideos(true);
-            // 然后再刷新配置（这会触发 useEffect，但此时缓存已经是新的了）
-            await refreshConfig();
-          } else if (task.status === 'failed') {
-            clearInterval(pollInterval);
-            setScanProgress(null);
-            setRefreshing(false);
-            throw new Error(task.error || '扫描失败');
-          }
-        } catch (error) {
-          clearInterval(pollInterval);
-          setScanProgress(null);
-          setRefreshing(false);
-          showError(
-            error instanceof Error ? error.message : '获取进度失败',
-            showAlert
-          );
-        }
-      }, 1000);
-    } catch (error) {
-      setScanProgress(null);
-      setRefreshing(false);
-      showError(error instanceof Error ? error.message : '刷新失败', showAlert);
-    }
-  };
-
-  const handleRefreshVideo = async (folder: string) => {
-    try {
-      const response = await fetch('/api/openlist/refresh-video', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folder }),
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || '刷新失败');
-      }
-
-      showSuccess('刷新成功', showAlert);
-    } catch (error) {
-      showError(error instanceof Error ? error.message : '刷新失败', showAlert);
-    }
-  };
-
-  const handleCorrectSuccess = () => {
-    fetchVideos(true); // 强制从数据库重新读取，不使用缓存
-  };
-
-  const handleCheckConnectivity = async () => {
-    await withLoading('checkOpenList', async () => {
-      try {
-        const response = await fetch('/api/openlist/check', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url,
-            username,
-            password,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (response.ok && data.success) {
-          showSuccess('连接成功', showAlert);
-        } else {
-          throw new Error(data.error || '连接失败');
-        }
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '连接失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
-  };
-
-  // 备用源各自独立的连通性检查，只测这一张卡片填的地址和账号
-  const handleCheckExtraSource = async (
-    index: number,
-    source: OpenListExtraSource
-  ) => {
-    const name = (source.name || '').trim();
-    if (!name) {
-      showError('请先填写源名', showAlert);
+    const problem = findProblem();
+    if (problem) {
+      toast(problem, { bad: true });
       return;
     }
-    if (!source.url || !source.username || !source.password) {
-      showError(`OpenList 源「${name}」配置不完整`, showAlert);
-      return;
-    }
-    setExtraSourceChecking((prev) => new Set(prev).add(index));
-    try {
-      const response = await fetch('/api/openlist/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: source.url,
-          username: source.username,
-          password: source.password,
-        }),
+    if (!(await okToSave(changed('url'), test.result))) return;
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/openlist', {
+        action: 'save',
+        Enabled: draft.enabled,
+        URL: draft.url,
+        Username: draft.username,
+        Password: draft.password,
+        RootPaths: folders,
+        ExtraSources: servers.map((server) => ({
+          name: server.name.trim(),
+          url: server.url.trim(),
+          username: server.username.trim(),
+          password: server.password,
+        })),
+        OfflineDownloadPath: draft.offline,
+        ScanInterval: Number(draft.interval),
+        ScanMode: draft.mode,
+        DisableVideoPreview: draft.original,
+        PathMeta: Object.fromEntries(
+          rules.map((rule) => {
+            const minutes = Number(rule.minutes);
+            return [
+              rule.path.trim(),
+              {
+                category: rule.category.trim(),
+                refresh14m: rule.refresh14m,
+                proxyPlay: rule.proxyPlay,
+                proxyCacheMinutes:
+                  minutes > 0
+                    ? Math.min(Math.max(Math.round(minutes), 1), 1440)
+                    : 60,
+              },
+            ];
+          })
+        ),
       });
-
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        showSuccess(`「${name}」连接成功`, showAlert);
-      } else {
-        throw new Error(data.error || '连接失败');
-      }
-    } catch (error) {
-      showError(
-        `「${name}」${error instanceof Error ? error.message : '连接失败'}`,
-        showAlert
-      );
-    } finally {
-      setExtraSourceChecking((prev) => {
-        const next = new Set(prev);
-        next.delete(index);
-        return next;
-      });
-    }
-  };
-
-  const handleDeleteVideo = async (key: string, title: string) => {
-    // 显示确认对话框，直接在 onConfirm 中执行删除操作
-    showAlert({
-      type: 'warning',
-      title: '确认删除',
-      message: `确定要删除视频记录"${title}"吗？此操作不会删除实际文件，只会从列表中移除。`,
-      showConfirm: true,
-      onConfirm: async () => {
-        try {
-          const response = await fetch('/api/openlist/delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key }),
-          });
-
-          if (!response.ok) {
-            const data = await response.json();
-            throw new Error(data.error || '删除失败');
-          }
-
-          showSuccess('删除成功', showAlert);
-          await fetchVideos(true); // 强制从数据库重新读取
-          refreshConfig(); // 异步刷新配置以更新资源数量（不等待，避免重复刷新）
-        } catch (error) {
-          showError(
-            error instanceof Error ? error.message : '删除失败',
-            showAlert
-          );
-        }
-      },
+      settle();
+      setSheet(null);
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
-  const formatDate = (timestamp?: number) => {
-    if (!timestamp) return '未刷新';
-    return new Date(timestamp).toLocaleString('zh-CN');
-  };
+  const saveInSheet = (
+    <Btn
+      kind='p'
+      wide
+      busy={busy === 'save'}
+      onClick={() => void handleSave()}
+    >
+      儲存
+    </Btn>
+  );
 
   return (
-    <div className='space-y-6'>
-      {/* 使用说明 */}
-      <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
-        <div className='flex items-center gap-2 mb-2'>
-          <svg
-            className='w-5 h-5 text-blue-600 dark:text-blue-400'
-            fill='none'
-            stroke='currentColor'
-            viewBox='0 0 24 24'
-          >
-            <path
-              strokeLinecap='round'
-              strokeLinejoin='round'
-              strokeWidth={2}
-              d='M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-            />
-          </svg>
-          <span className='text-sm font-medium text-blue-800 dark:text-blue-300'>
-            使用说明
-          </span>
-        </div>
-        <div className='text-sm text-blue-700 dark:text-blue-400 space-y-1'>
-          <p>
-            • 私人影库功能需要配合 OpenList 使用，用于管理和播放您自己的视频文件
-          </p>
-          <p>
-            • OpenList
-            是一个开源的网盘聚合程序，支持多种存储后端（本地、阿里云盘、OneDrive
-            等）
-          </p>
-          <p>
-            • 配置后，系统会自动扫描指定目录下的视频文件夹，并通过 TMDB
-            匹配元数据信息
-          </p>
-          <p>• 定时扫描间隔设置为 0 表示关闭自动扫描，最低间隔为 60 分钟</p>
-          <p>• 视频文件夹名称为影片名称，精准命名可以提高 TMDB 匹配准确率</p>
-        </div>
-      </div>
-
-      {/* 功能开关 */}
-      <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
-        <div>
-          <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-            启用私人影库功能
-          </h3>
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            关闭后将不显示私人影库入口，也不会执行定时扫描
-          </p>
-        </div>
-        <label className='relative inline-flex items-center cursor-pointer'>
-          <input
-            type='checkbox'
-            checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-            className='sr-only peer'
-          />
-          <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-        </label>
-      </div>
-
-      {/* 配置表单 */}
-      <div className='space-y-4'>
-        <div className='space-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-              主 OpenList 源
-            </h3>
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              扫描与播放默认使用此源，路径不写「源名@」前缀即指向主源
-            </p>
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              OpenList URL
-            </label>
-            <input
-              type='text'
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              disabled={!enabled}
-              placeholder='https://your-openlist-server.com'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed'
-            />
-          </div>
-
-          <div className='grid grid-cols-2 gap-4'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                账号
-              </label>
-              <input
-                type='text'
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                disabled={!enabled}
-                placeholder='admin'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed'
+    <>
+      <AdminHead sub='把 OpenList 裡的影片變成私人影庫' />
+      <Cols
+        side={
+          <>
+            <Steps title='要準備什麼'>
+              {[
+                '一台已經放了影片的 OpenList。',
+                '資料夾用片名命名，例如「夜航燈塔 (2026)」，才對得到海報和簡介。',
+                <Fragment key='site'>
+                  <Link className='ui-ab-l' href='/admin?s=site'>
+                    網站設定
+                  </Link>
+                  裡要先填好 TMDB 金鑰。
+                </Fragment>,
+              ]}
+            </Steps>
+            <List title='更多設定'>
+              <Li
+                icon={Server}
+                name='備用伺服器'
+                sub={servers.length ? `有 ${servers.length} 台` : '還沒有'}
+                onClick={() => setSheet('servers')}
               />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                密码
-              </label>
-              <input
-                type='password'
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={!enabled}
-                placeholder='password'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed'
+              <Li
+                icon={Route}
+                name='資料夾規則'
+                sub={
+                  rules.length
+                    ? `有 ${rules.length} 條，決定分類和播放方式`
+                    : '還沒有，可以決定分類和播放方式'
+                }
+                onClick={() => setSheet('rules')}
               />
-            </div>
-          </div>
-        </div>
-
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              备用 OpenList 源列表
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              可添加多个 OpenList
-              {extraSources.length > 0
-                ? ` · 已配置 ${extraSources.length} 个`
-                : ''}
-            </p>
-          </div>
-          <button
-            type='button'
-            onClick={() => setExtraSourcesDialogOpen(true)}
-            disabled={!enabled}
-            className={`${buttonStyles.primary} text-sm ${
-              !enabled ? 'opacity-50 cursor-not-allowed' : ''
-            }`}
-          >
-            设置
-          </button>
-        </div>
-
-        {extraSourcesDialogOpen &&
-          createPortal(
-            <div
-              className='fixed inset-0 bg-black bg-opacity-50 z-[10002] flex items-center justify-center p-4'
-              onClick={() => setExtraSourcesDialogOpen(false)}
-              onTouchMove={(e) => e.preventDefault()}
-              onWheel={(e) => e.preventDefault()}
-              style={{ touchAction: 'none' }}
-            >
-              <div
-                className='w-full max-w-2xl max-h-[85vh] flex flex-col rounded-xl bg-white dark:bg-gray-900 shadow-xl border border-gray-200 dark:border-gray-700'
-                onClick={(e) => e.stopPropagation()}
-                onTouchMove={(e) => e.stopPropagation()}
-                onWheel={(e) => e.stopPropagation()}
-                style={{ touchAction: 'auto' }}
-              >
-                <div className='flex items-center justify-between gap-3 px-5 py-4 border-b border-gray-200 dark:border-gray-700'>
-                  <div className='min-w-0'>
-                    <h3 className='text-base font-semibold text-gray-900 dark:text-white'>
-                      备用 OpenList 源列表
-                    </h3>
-                    <p className='mt-0.5 text-xs text-gray-500 dark:text-gray-400'>
-                      可添加多个 OpenList
-                    </p>
-                  </div>
-                  <button
-                    type='button'
-                    onClick={() => setExtraSourcesDialogOpen(false)}
-                    className='flex-shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200 transition-colors'
-                    aria-label='关闭'
-                  >
-                    <X className='h-5 w-5' />
-                  </button>
-                </div>
-
-                <div className='flex justify-end px-5 pt-3'>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      setExtraSources([
-                        ...extraSources,
-                        { name: '', url: '', username: '', password: '' },
-                      ]);
-                      // 新添加的卡片默认展开，便于直接编辑
-                      setExtraSourceExpanded((prev) => {
-                        const next = new Set(prev);
-                        next.add(extraSources.length);
-                        return next;
-                      });
-                    }}
-                    className='inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800'
-                  >
-                    <Plus className='h-4 w-4' />
-                    添加
-                  </button>
-                </div>
-
-                <div className='flex-1 overflow-y-auto px-5 py-4 space-y-2.5'>
-                  {extraSources.length === 0 ? (
-                    <p className='text-sm text-gray-400 dark:text-gray-500 text-center py-8'>
-                      暂无配置，点击上方「添加」开始
-                    </p>
-                  ) : (
-                    extraSources.map((source, index) => {
-                      const expanded = extraSourceExpanded.has(index);
-                      const fieldClass =
-                        'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100';
-                      const updateSource = (
-                        patch: Partial<OpenListExtraSource>
-                      ) => {
-                        setExtraSources((prev) =>
-                          prev.map((item, i) =>
-                            i === index ? { ...item, ...patch } : item
-                          )
-                        );
-                      };
-                      const removeSource = () => {
-                        setExtraSources((prev) =>
-                          prev.filter((_, i) => i !== index)
-                        );
-                        // 删除后同步平移索引，避免展开 / 检查状态错位
-                        setExtraSourceExpanded((prev) =>
-                          shiftIndexSetAfterRemove(prev, index)
-                        );
-                        setExtraSourceChecking((prev) =>
-                          shiftIndexSetAfterRemove(prev, index)
-                        );
-                      };
-                      const collapseSource = () => {
-                        if (!source.name.trim()) {
-                          showError('源名不能为空', showAlert);
-                          return;
-                        }
-                        setExtraSourceExpanded((prev) => {
-                          const next = new Set(prev);
-                          next.delete(index);
-                          return next;
-                        });
-                      };
-                      const checking = extraSourceChecking.has(index);
-                      const checkButton = (
-                        <button
-                          type='button'
-                          onClick={() => handleCheckExtraSource(index, source)}
-                          disabled={checking}
-                          title={`检查「${source.name || '备用源'}」连通性`}
-                          className='inline-flex flex-shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/20'
-                        >
-                          <Wifi
-                            className={`h-4 w-4 ${checking ? 'animate-pulse' : ''}`}
-                          />
-                          <span className='hidden md:inline'>
-                            {checking ? '检查中' : '检测'}
-                          </span>
-                        </button>
-                      );
-
-                      const incomplete = (
-                        <span className='text-amber-600 dark:text-amber-400'>
-                          未填
-                        </span>
-                      );
-
-                      return (
-                        <div
-                          key={index}
-                          className='rounded-xl border border-gray-200 bg-gray-50/60 dark:border-gray-700 dark:bg-gray-800/40'
-                        >
-                          {expanded ? (
-                            <>
-                              {/* 编辑态：源名 + 检测 / 完成 / 删除 */}
-                              <div className='flex items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700'>
-                                <input
-                                  type='text'
-                                  value={source.name}
-                                  onChange={(e) =>
-                                    updateSource({ name: e.target.value })
-                                  }
-                                  placeholder='源名（如 115）'
-                                  className='min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                                />
-                                {checkButton}
-                                <button
-                                  type='button'
-                                  onClick={collapseSource}
-                                  title='完成'
-                                  className='inline-flex flex-shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-green-600 transition-colors hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-900/20'
-                                >
-                                  <Check className='h-4 w-4' />
-                                  <span className='hidden md:inline'>完成</span>
-                                </button>
-                                <button
-                                  type='button'
-                                  onClick={removeSource}
-                                  title='删除'
-                                  className='inline-flex flex-shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20'
-                                >
-                                  <Trash2 className='h-4 w-4' />
-                                  <span className='hidden md:inline'>删除</span>
-                                </button>
-                              </div>
-                              <div className='space-y-3 px-3 py-3'>
-                                <div>
-                                  <label className='mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400'>
-                                    OpenList URL
-                                  </label>
-                                  <input
-                                    type='text'
-                                    value={source.url}
-                                    onChange={(e) =>
-                                      updateSource({ url: e.target.value })
-                                    }
-                                    placeholder='https://another-openlist-server.com'
-                                    className={fieldClass}
-                                  />
-                                </div>
-                                <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                                  <div>
-                                    <label className='mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400'>
-                                      账号
-                                    </label>
-                                    <input
-                                      type='text'
-                                      value={source.username}
-                                      onChange={(e) =>
-                                        updateSource({
-                                          username: e.target.value,
-                                        })
-                                      }
-                                      placeholder='admin'
-                                      className={fieldClass}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className='mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400'>
-                                      密码
-                                    </label>
-                                    <input
-                                      type='password'
-                                      value={source.password}
-                                      onChange={(e) =>
-                                        updateSource({
-                                          password: e.target.value,
-                                        })
-                                      }
-                                      placeholder='password'
-                                      className={fieldClass}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                            </>
-                          ) : (
-                            /* 展示卡：源名 + 地址 + 账号，右侧检测 / 编辑 / 删除 */
-                            <div className='flex items-start justify-between gap-3 px-4 py-3'>
-                              <div className='min-w-0 flex-1'>
-                                <p className='truncate text-sm font-semibold text-gray-900 dark:text-gray-100'>
-                                  {source.name}
-                                </p>
-                                <p className='mt-1 truncate text-xs text-gray-500 dark:text-gray-400'>
-                                  {source.url ? (
-                                    source.url
-                                  ) : (
-                                    <span className='text-amber-600 dark:text-amber-400'>
-                                      未填地址
-                                    </span>
-                                  )}
-                                </p>
-                                <p className='mt-0.5 truncate text-xs text-gray-400 dark:text-gray-500'>
-                                  账号 {source.username || incomplete} · 密码{' '}
-                                  {source.password ? '••••••' : incomplete}
-                                </p>
-                              </div>
-                              <div className='flex flex-shrink-0 items-center gap-1'>
-                                {checkButton}
-                                <button
-                                  type='button'
-                                  onClick={() =>
-                                    setExtraSourceExpanded((prev) => {
-                                      const next = new Set(prev);
-                                      next.add(index);
-                                      return next;
-                                    })
-                                  }
-                                  title='编辑'
-                                  className='inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-gray-100'
-                                >
-                                  <Pencil className='h-4 w-4' />
-                                  <span className='hidden md:inline'>编辑</span>
-                                </button>
-                                <button
-                                  type='button'
-                                  onClick={removeSource}
-                                  title='删除'
-                                  className='inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20'
-                                >
-                                  <Trash2 className='h-4 w-4' />
-                                  <span className='hidden md:inline'>删除</span>
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div className='flex items-center justify-end gap-3 px-5 py-4 border-t border-gray-200 dark:border-gray-700'>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      if (
-                        extraSources.some((source) => !(source.name || '').trim())
-                      ) {
-                        showError('源名不能为空', showAlert);
-                        return;
-                      }
-                      setExtraSourcesDialogOpen(false);
-                    }}
-                    className={buttonStyles.success}
-                  >
-                    完成
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )}
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            根目录列表
-          </label>
-          <div className='space-y-2'>
-            {rootPaths.map((path, index) => (
-              <div key={index} className='flex gap-2'>
-                <div className='flex-1 min-w-0'>
-                  <OpenListPathInput
-                    value={path}
-                    onChange={(value) => {
-                      const newPaths = [...rootPaths];
-                      newPaths[index] = value;
-                      setRootPaths(newPaths);
-                    }}
-                    sourceNames={sourceNames}
-                    disabled={!enabled}
-                  />
-                </div>
-                {rootPaths.length > 1 && (
-                  <button
-                    type='button'
-                    onClick={() => {
-                      const newPaths = rootPaths.filter((_, i) => i !== index);
-                      setRootPaths(newPaths);
-                    }}
-                    disabled={!enabled}
-                    className='px-3 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed'
-                  >
-                    删除
-                  </button>
-                )}
-              </div>
-            ))}
-            <button
-              type='button'
-              onClick={() => setRootPaths([...rootPaths, '/'])}
-              disabled={!enabled}
-              className='w-full px-3 py-2 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-blue-500 hover:text-blue-500 disabled:opacity-50 disabled:cursor-not-allowed'
-            >
-              + 添加根目录
-            </button>
-          </div>
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            OpenList 中的视频文件夹路径，可以配置多个根目录；可分别为每个根目录选择所在源
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            离线下载目录
-          </label>
-          <OpenListPathInput
-            value={offlineDownloadPath}
-            onChange={setOfflineDownloadPath}
-            sourceNames={sourceNames}
-            disabled={!enabled}
+            </List>
+            <Fold title='進階' sub='自動掃描、認片方式、畫質' open>
+              <Unit
+                label='每隔多久自動掃描'
+                unit='分鐘'
+                hint='填 0 就不自動掃描，最短 60 分鐘'
+                min={0}
+                value={draft.interval}
+                onChange={(interval) => set({ interval })}
+              />
+              <h4 className='ui-lt'>怎麼認出是哪部片</h4>
+              <Opts
+                label='怎麼認出是哪部片'
+                value={draft.mode}
+                options={[
+                  {
+                    value: 'hybrid',
+                    label: '都試試看',
+                    sub: '建議用這個。先查種子資料庫，查不到再看名字',
+                  },
+                  {
+                    value: 'torrent',
+                    label: '種子資料庫',
+                    sub: '只查種子資料庫，查不到就留著等你修正',
+                  },
+                  {
+                    value: 'name',
+                    label: '看名字',
+                    sub: '只看資料夾名稱',
+                  },
+                ]}
+                onChange={(mode) => set({ mode })}
+              />
+              <List>
+                <Sw
+                  name='直接播原始檔'
+                  sub='不用 OpenList 的預覽畫質。畫質最好，也最吃網路'
+                  checked={draft.original}
+                  onChange={(original) => set({ original })}
+                />
+              </List>
+            </Fold>
+          </>
+        }
+      >
+        <List>
+          <Sw
+            name='開放私人影庫'
+            sub='關掉後看不到入口，也不會自動掃描'
+            checked={draft.enabled}
+            onChange={(enabled) => set({ enabled })}
           />
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            动漫磁力等离线下载任务的保存目录，默认为根目录 /；选择的源决定任务提交到哪个 OpenList（「存到私人影库」弹窗可临时改选）
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            定时扫描间隔（分钟）
-          </label>
-          <input
-            type='number'
-            value={scanInterval}
-            onChange={(e) => setScanInterval(parseInt(e.target.value) || 0)}
-            disabled={!enabled}
-            placeholder='0'
-            min='0'
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed'
+          <Li
+            icon={Film}
+            name='影片清單'
+            sub={
+              found
+                ? `找到 ${found.all} 部${
+                    found.failed ? `，${found.failed} 部還不知道是哪部片` : ''
+                  }`
+                : '看掃描到哪些片、修正認錯的片名'
+            }
+            href='/admin?s=openlist&p=list'
           />
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            设置为 0 关闭定时扫描，最低 60 分钟
-          </p>
+        </List>
+        <h3 className='ui-lt'>主要伺服器</h3>
+        <div className='ui-ab-f'>
+          <Field
+            label='伺服器網址'
+            type='url'
+            placeholder='https://files.example.com'
+            value={draft.url}
+            onChange={(event) => set({ url: event.target.value })}
+          />
         </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            扫描模式
-          </label>
-          <select
-            value={scanMode}
-            onChange={(e) =>
-              setScanMode(e.target.value as 'torrent' | 'name' | 'hybrid')
-            }
-            disabled={!enabled}
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed'
-          >
-            <option value='hybrid'>混合模式（推荐）</option>
-            <option value='torrent'>种子库匹配</option>
-            <option value='name'>名字匹配</option>
-          </select>
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            混合模式：先用种子库匹配，失败后降级为名字匹配
-          </p>
+        <div className='ui-ab-f ui-c2'>
+          <Field
+            label='帳號'
+            autoComplete='off'
+            value={draft.username}
+            onChange={(event) => set({ username: event.target.value })}
+          />
+          <Secret
+            label='密碼'
+            value={draft.password}
+            onChange={(password) => set({ password })}
+          />
         </div>
-
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              禁用预览视频
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              开启后将直接返回直连链接，不使用视频预览流
-            </p>
-          </div>
-          <button
-            onClick={() => setDisableVideoPreview(!disableVideoPreview)}
-            disabled={!enabled}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              disableVideoPreview
-                ? 'bg-blue-600'
-                : 'bg-gray-200 dark:bg-gray-700'
-            } ${!enabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                disableVideoPreview ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              路径元信息
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              可配置特定路径下的功能
-              {pathMetaRows.length > 0
-                ? ` · 已配置 ${pathMetaRows.length} 条`
-                : ''}
-            </p>
-          </div>
-          <button
-            type='button'
-            onClick={() => setPathMetaDialogOpen(true)}
-            disabled={!enabled}
-            className={`${buttonStyles.primary} text-sm ${
-              !enabled ? 'opacity-50 cursor-not-allowed' : ''
-            }`}
-          >
-            设置
-          </button>
-        </div>
-
-        {pathMetaDialogOpen &&
-          createPortal(
-            <div
-              className='fixed inset-0 bg-black bg-opacity-50 z-[10002] flex items-center justify-center p-4'
-              onClick={() => setPathMetaDialogOpen(false)}
-              onTouchMove={(e) => e.preventDefault()}
-              onWheel={(e) => e.preventDefault()}
-              style={{ touchAction: 'none' }}
-            >
-              <div
-                className='w-full max-w-3xl max-h-[85vh] flex flex-col rounded-xl bg-white dark:bg-gray-900 shadow-xl border border-gray-200 dark:border-gray-700'
-                onClick={(e) => e.stopPropagation()}
-                onTouchMove={(e) => e.stopPropagation()}
-                onWheel={(e) => e.stopPropagation()}
-                style={{ touchAction: 'auto' }}
-              >
-                <div className='flex items-center justify-between gap-3 px-5 py-4 border-b border-gray-200 dark:border-gray-700'>
-                  <div className='min-w-0'>
-                    <h3 className='text-base font-semibold text-gray-900 dark:text-white'>
-                      路径元信息
-                    </h3>
-                    <p className='mt-0.5 text-xs text-gray-500 dark:text-gray-400'>
-                      为特定目录下的影片统一设置分类、刷新与代理
-                    </p>
-                  </div>
-                  <button
-                    type='button'
-                    onClick={() => setPathMetaDialogOpen(false)}
-                    className='flex-shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200 transition-colors'
-                    aria-label='关闭'
-                  >
-                    <X className='h-5 w-5' />
-                  </button>
-                </div>
-
-                <div className='px-5 pt-3'>
-                  <div className='flex items-start gap-2 rounded-lg bg-blue-50 dark:bg-blue-900/20 px-3 py-2.5 text-xs text-blue-700 dark:text-blue-300'>
-                    <Info className='mt-px h-4 w-4 flex-shrink-0' />
-                    <span>
-                      填写目录路径即可作用于其下所有影片（如 /videos）；加「源名@」前缀只对指定源生效（如 115@/videos）。更具体的路径优先。改完后点「保存配置」才会生效。
-                    </span>
-                  </div>
-                </div>
-
-                <div className='flex justify-end px-5 pt-3'>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      setPathMetaRows((rows) => [
-                        ...rows,
-                        {
-                          path: '',
-                          category: '',
-                          refresh14m: false,
-                          proxyPlay: false,
-                          proxyCacheMinutes: 60,
-                        },
-                      ]);
-                      // 新添加的行默认展开，便于直接配置
-                      setPathMetaExpanded((prev) => {
-                        const next = new Set(prev);
-                        next.add(pathMetaRows.length);
-                        return next;
-                      });
-                    }}
-                    className='inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800'
-                  >
-                    <Plus className='h-4 w-4' />
-                    添加
-                  </button>
-                </div>
-
-                <div className='flex-1 overflow-y-auto px-5 py-4 space-y-2.5'>
-                  {pathMetaRows.length === 0 ? (
-                    <p className='text-sm text-gray-400 dark:text-gray-500 text-center py-8'>
-                      暂无配置，点击下方「添加」开始
-                    </p>
-                  ) : (
-                    pathMetaRows.map((row, index) => {
-                      const expanded = pathMetaExpanded.has(index);
-                      return (
-                        <div
-                          key={index}
-                          className='overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900'
-                        >
-                          {/* 折叠头部：展开箭头 + 路径 + 删除 */}
-                          <div className='flex items-center gap-2 bg-gray-50 px-2 py-2 dark:bg-gray-800/60 sm:px-3'>
-                            <button
-                              type='button'
-                              onClick={() =>
-                                setPathMetaExpanded((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(index)) {
-                                    next.delete(index);
-                                  } else {
-                                    next.add(index);
-                                  }
-                                  return next;
-                                })
-                              }
-                              className='flex-shrink-0 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200'
-                              aria-label={expanded ? '收起' : '展开'}
-                            >
-                              {expanded ? (
-                                <ChevronUp className='h-4 w-4' />
-                              ) : (
-                                <ChevronDown className='h-4 w-4' />
-                              )}
-                            </button>
-                            <input
-                              type='text'
-                              value={row.path}
-                              onChange={(e) => {
-                                const value = e.target.value;
-                                setPathMetaRows((rows) =>
-                                  rows.map((r, i) =>
-                                    i === index ? { ...r, path: value } : r
-                                  )
-                                );
-                              }}
-                              placeholder='路径，如 /videos 或 115@/videos'
-                              className='min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                            />
-                            <button
-                              type='button'
-                              onClick={() =>
-                                setPathMetaRows((rows) =>
-                                  rows.filter((_, i) => i !== index)
-                                )
-                              }
-                              className='inline-flex flex-shrink-0 items-center justify-center rounded-lg p-1.5 text-sm text-red-600 transition-colors hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-900/20'
-                              aria-label='删除'
-                            >
-                              <Trash2 className='h-4 w-4 md:hidden' />
-                              <span className='hidden md:inline'>删除</span>
-                            </button>
-                          </div>
-
-                          {/* 展开配置区：分类、自动刷新、代理播放、代理缓存时长 */}
-                          {expanded && (
-                            <div className='space-y-3 border-t border-gray-200 px-3 py-3 dark:border-gray-700'>
-                              <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                                <div>
-                                  <label className='mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400'>
-                                    分类
-                                  </label>
-                                  <input
-                                    type='text'
-                                    value={row.category}
-                                    onChange={(e) => {
-                                      const value = e.target.value;
-                                      setPathMetaRows((rows) =>
-                                        rows.map((r, i) =>
-                                          i === index
-                                            ? { ...r, category: value }
-                                            : r
-                                        )
-                                      );
-                                    }}
-                                    placeholder='分类，如 动漫'
-                                    className='w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                                  />
-                                </div>
-
-                                <div>
-                                  <label className='mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400'>
-                                    代理缓存时长（分钟）
-                                  </label>
-                                  <input
-                                    type='number'
-                                    min={1}
-                                    max={1440}
-                                    value={row.proxyCacheMinutes}
-                                    onChange={(e) => {
-                                      const value = parseInt(e.target.value, 10);
-                                      setPathMetaRows((rows) =>
-                                        rows.map((r, i) =>
-                                          i === index
-                                            ? {
-                                                ...r,
-                                                proxyCacheMinutes:
-                                                  Number.isFinite(value)
-                                                    ? value
-                                                    : 60,
-                                              }
-                                            : r
-                                        )
-                                      );
-                                    }}
-                                    placeholder='60'
-                                    className='w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                                  />
-                                </div>
-                              </div>
-
-                              <div className='divide-y divide-gray-100 rounded-lg border border-gray-100 dark:divide-gray-800 dark:border-gray-800'>
-                                <div className='flex items-center justify-between gap-3 px-3 py-2.5'>
-                                  <span className='text-sm text-gray-700 dark:text-gray-300'>
-                                    播放自动刷新
-                                    <span className='block text-xs text-gray-400 dark:text-gray-500'>
-                                      播放时约 14 分钟自动刷新链接
-                                    </span>
-                                  </span>
-                                  <button
-                                    type='button'
-                                    onClick={() =>
-                                      setPathMetaRows((rows) =>
-                                        rows.map((r, i) =>
-                                          i === index
-                                            ? {
-                                                ...r,
-                                                refresh14m: !r.refresh14m,
-                                              }
-                                            : r
-                                        )
-                                      )
-                                    }
-                                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
-                                      row.refresh14m
-                                        ? 'bg-blue-600'
-                                        : 'bg-gray-200 dark:bg-gray-700'
-                                    }`}
-                                    aria-label='播放自动刷新'
-                                  >
-                                    <span
-                                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                                        row.refresh14m
-                                          ? 'translate-x-6'
-                                          : 'translate-x-1'
-                                      }`}
-                                    />
-                                  </button>
-                                </div>
-
-                                <div className='flex items-center justify-between gap-3 px-3 py-2.5'>
-                                  <span className='text-sm text-gray-700 dark:text-gray-300'>
-                                    代理播放
-                                    <span className='block text-xs text-gray-400 dark:text-gray-500'>
-                                      播放链接通过服务器代理
-                                    </span>
-                                  </span>
-                                  <button
-                                    type='button'
-                                    onClick={() =>
-                                      setPathMetaRows((rows) =>
-                                        rows.map((r, i) =>
-                                          i === index
-                                            ? {
-                                                ...r,
-                                                proxyPlay: !r.proxyPlay,
-                                              }
-                                            : r
-                                        )
-                                      )
-                                    }
-                                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
-                                      row.proxyPlay
-                                        ? 'bg-blue-600'
-                                        : 'bg-gray-200 dark:bg-gray-700'
-                                    }`}
-                                    aria-label='代理播放'
-                                  >
-                                    <span
-                                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                                        row.proxyPlay
-                                          ? 'translate-x-6'
-                                          : 'translate-x-1'
-                                      }`}
-                                    />
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div className='flex items-center justify-end gap-3 px-5 py-4 border-t border-gray-200 dark:border-gray-700'>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      if (pathMetaRows.some((row) => !(row.path || '').trim())) {
-                        showError('路径不能为空', showAlert);
-                        return;
-                      }
-                      setPathMetaDialogOpen(false);
-                    }}
-                    className={buttonStyles.success}
-                  >
-                    完成
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )}
-
-        <div className='flex gap-3'>
-          <button
-            onClick={handleCheckConnectivity}
-            disabled={
-              !enabled ||
-              !url ||
-              !username ||
-              !password ||
-              isLoading('checkOpenList')
-            }
-            className={buttonStyles.primary}
-          >
-            {isLoading('checkOpenList') ? '检查中...' : '检查主源连通性'}
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={isLoading('saveOpenList')}
-            className={buttonStyles.success}
-          >
-            {isLoading('saveOpenList') ? '保存中...' : '保存配置'}
-          </button>
-        </div>
-      </div>
-
-      {/* 视频列表区域 */}
-      {enabled &&
-        config?.OpenListConfig?.URL &&
-        config?.OpenListConfig?.Username &&
-        config?.OpenListConfig?.Password && (
-          <div className='space-y-4'>
-            <div className='flex items-center justify-between'>
-              <div>
-                <h3 className='text-lg font-medium text-gray-900 dark:text-gray-100'>
-                  视频列表
-                </h3>
-                <div className='mt-1 text-sm text-gray-500 dark:text-gray-400'>
-                  <span>
-                    资源数: {config.OpenListConfig.ResourceCount || 0}
-                  </span>
-                  <span className='mx-2'>|</span>
-                  <span>
-                    上次更新:{' '}
-                    {formatDate(config.OpenListConfig.LastRefreshTime)}
-                  </span>
-                </div>
-              </div>
-              <div className='flex gap-3'>
-                <button
-                  onClick={() => handleRefresh(true)}
-                  disabled={refreshing}
-                  className={buttonStyles.warning}
-                >
-                  {refreshing ? '扫描中...' : '重新扫描'}
-                </button>
-                <button
-                  onClick={() => handleRefresh(false)}
-                  disabled={refreshing}
-                  className={buttonStyles.primary}
-                >
-                  {refreshing ? '扫描中...' : '立即扫描'}
-                </button>
-              </div>
-            </div>
-
-            {refreshing && scanProgress && (
-              <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4'>
-                <div className='flex items-center justify-between mb-2'>
-                  <span className='text-sm font-medium text-blue-900 dark:text-blue-100'>
-                    扫描进度: {scanProgress.current} / {scanProgress.total}
-                  </span>
-                  <span className='text-sm text-blue-700 dark:text-blue-300'>
-                    {scanProgress.total > 0
-                      ? Math.round(
-                          (scanProgress.current / scanProgress.total) * 100
-                        )
-                      : 0}
-                    %
-                  </span>
-                </div>
-                <div className='w-full bg-blue-200 dark:bg-blue-800 rounded-full h-2 mb-2'>
-                  <div
-                    className='bg-blue-600 dark:bg-blue-500 h-2 rounded-full transition-all duration-300'
-                    style={{
-                      width: `${
-                        scanProgress.total > 0
-                          ? (scanProgress.current / scanProgress.total) * 100
-                          : 0
-                      }%`,
-                    }}
-                  />
-                </div>
-                {scanProgress.currentFolder && (
-                  <p className='text-xs text-blue-700 dark:text-blue-300'>
-                    正在处理: {scanProgress.currentFolder}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {refreshing ? (
-              <div className='text-center py-8 text-gray-500 dark:text-gray-400'>
-                加载中...
-              </div>
-            ) : videos.length > 0 ? (
-              <div className='overflow-x-auto'>
-                <table className='min-w-full divide-y divide-gray-200 dark:divide-gray-700'>
-                  <thead className='bg-gray-50 dark:bg-gray-800'>
-                    <tr>
-                      <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        标题
-                      </th>
-                      <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        状态
-                      </th>
-                      <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        类型
-                      </th>
-                      <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        季度
-                      </th>
-                      <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        年份
-                      </th>
-                      <th className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        评分
-                      </th>
-                      <th className='px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'>
-                        操作
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className='bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700'>
-                    {videos.map((video) => (
-                      <tr
-                        key={video.id}
-                        className={
-                          video.failed ? 'bg-red-50 dark:bg-red-900/10' : ''
-                        }
-                      >
-                        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
-                          {video.title}
-                        </td>
-                        <td className='px-6 py-4 whitespace-nowrap text-sm'>
-                          {video.failed ? (
-                            <span className='inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'>
-                              匹配失败
-                            </span>
-                          ) : (
-                            <span className='inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200'>
-                              正常
-                            </span>
-                          )}
-                        </td>
-                        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400'>
-                          {video.mediaType === 'movie' ? '电影' : '剧集'}
-                        </td>
-                        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400'>
-                          {video.seasonNumber ? (
-                            <span
-                              className='inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200'
-                              title={
-                                video.seasonName || `第${video.seasonNumber}季`
-                              }
-                            >
-                              S{video.seasonNumber}
-                            </span>
-                          ) : (
-                            '-'
-                          )}
-                        </td>
-                        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400'>
-                          {video.releaseDate
-                            ? video.releaseDate.split('-')[0]
-                            : '-'}
-                        </td>
-                        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400'>
-                          {video.voteAverage > 0
-                            ? video.voteAverage.toFixed(1)
-                            : '-'}
-                        </td>
-                        <td className='px-6 py-4 whitespace-nowrap text-right text-sm'>
-                          <div className='flex gap-2 justify-end'>
-                            {!video.failed && (
-                              <button
-                                onClick={() => handleRefreshVideo(video.folder)}
-                                className={buttonStyles.primarySmall}
-                              >
-                                刷新
-                              </button>
-                            )}
-                            <button
-                              onClick={() => {
-                                console.log('Video object:', video);
-                                console.log(
-                                  'Video poster field:',
-                                  video.poster
-                                );
-                                setSelectedVideo(video);
-                                setCorrectDialogOpen(true);
-                              }}
-                              className={
-                                video.failed
-                                  ? buttonStyles.warningSmall
-                                  : buttonStyles.successSmall
-                              }
-                            >
-                              {video.failed ? '立即纠错' : '纠错'}
-                            </button>
-                            <button
-                              onClick={() =>
-                                handleDeleteVideo(video.id, video.title)
-                              }
-                              className={buttonStyles.dangerSmall}
-                            >
-                              删除
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className='text-center py-8 text-gray-500 dark:text-gray-400'>
-                暂无视频，请点击"立即扫描"扫描视频库
-              </div>
-            )}
-          </div>
-        )}
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
-        onConfirm={alertModal.onConfirm}
-      />
-
-      {/* 纠错对话框 */}
-      {selectedVideo && (
-        <CorrectDialog
-          isOpen={correctDialogOpen}
-          onClose={() => setCorrectDialogOpen(false)}
-          videoKey={selectedVideo.id}
-          currentTitle={selectedVideo.title}
-          currentVideo={{
-            tmdbId: selectedVideo.tmdbId,
-            doubanId: selectedVideo.doubanId,
-            poster: selectedVideo.poster,
-            releaseDate: selectedVideo.releaseDate,
-            overview: selectedVideo.overview,
-            voteAverage: selectedVideo.voteAverage,
-            mediaType: selectedVideo.mediaType,
-            seasonNumber: selectedVideo.seasonNumber,
-            seasonName: selectedVideo.seasonName,
-          }}
-          onCorrect={handleCorrectSuccess}
+        <TestRow
+          result={test.result}
+          busy={test.busy}
+          disabled={!ready}
+          idleSub={ready ? undefined : '網址、帳號、密碼都填好再按'}
+          onTest={() =>
+            void test.run(async () => {
+              await sendJson('/api/openlist/check', account);
+              return { title: '已連上', sub: '帳號可以登入' };
+            })
+          }
         />
-      )}
-    </div>
+        <h3 className='ui-lt'>影片放在哪些資料夾</h3>
+        <div className='ui-ab-f'>
+          {folders.map((folder, index) => (
+            <OpenListPathInput
+              key={index}
+              label={`第 ${index + 1} 個影片資料夾的路徑`}
+              value={folder}
+              sourceNames={sourceNames}
+              onChange={(value) => setFolder(index, value)}
+              last={
+                <Btn
+                  sm
+                  kind='dt'
+                  disabled={folders.length === 1}
+                  aria-label={`移除第 ${index + 1} 個影片資料夾`}
+                  onClick={() =>
+                    set({ folders: folders.filter((_, at) => at !== index) })
+                  }
+                >
+                  移除
+                </Btn>
+              }
+            />
+          ))}
+          <div>
+            <Btn
+              sm
+              icon={Plus}
+              onClick={() => set({ folders: [...folders, ''] })}
+            >
+              再加一個資料夾
+            </Btn>
+          </div>
+        </div>
+        <h3 className='ui-lt'>離線下載存到</h3>
+        <div className='ui-ab-f'>
+          <OpenListPathInput
+            label='離線下載的資料夾路徑'
+            value={draft.offline}
+            sourceNames={sourceNames}
+            onChange={(offline) => set({ offline })}
+          />
+          <p className='ui-dim'>
+            使用者按「存到私人影庫」時會先帶入這裡，當下還可以改。
+          </p>
+        </div>
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+
+      <Sheet
+        open={sheet === 'servers'}
+        onClose={() => setSheet(null)}
+        title='備用伺服器'
+        wide
+        foot={saveInSheet}
+      >
+        <div className='ui-ab-b'>
+          <p className='ui-dim'>
+            影片分散在好幾台時用。加好以後，選資料夾時就能挑是哪一台。
+          </p>
+          {servers.map((server, index) => (
+            <OpenListServerFold
+              key={server.id}
+              server={server}
+              open={index === 0 || !!server.fresh}
+              onChange={(patch) => setServer(server.id, patch)}
+              onRename={() => rename(server)}
+              onRemove={() => removeServer(server)}
+            />
+          ))}
+          <div>
+            <Btn
+              sm
+              icon={Plus}
+              onClick={() =>
+                set({
+                  servers: [
+                    ...servers,
+                    {
+                      id: nextId(servers),
+                      was: '',
+                      name: '',
+                      url: '',
+                      username: '',
+                      password: '',
+                      fresh: true,
+                    },
+                  ],
+                })
+              }
+            >
+              再加一台
+            </Btn>
+          </div>
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={sheet === 'rules'}
+        onClose={() => setSheet(null)}
+        title='資料夾規則'
+        wide
+        foot={saveInSheet}
+      >
+        <div className='ui-ab-b'>
+          <p className='ui-dim'>
+            不同資料夾可以用不同的分類和播放方式。選「每一台」就是全部伺服器都套用。兩條都符合時，用路徑比較長的那條。
+          </p>
+          {rules.map((rule, index) => {
+            const at = sourceNames.find((name) =>
+              rule.path.startsWith(`${name}@`)
+            );
+            return (
+              <Fold
+                key={rule.id}
+                open={index === 0 || rule.fresh}
+                title={openListPathOf(rule.path) || '新的規則'}
+                sub={
+                  <>
+                    {at ? openListLabel(at) : '每一台'}
+                    {'　分類：'}
+                    {rule.category || '沒有'}
+                  </>
+                }
+              >
+                <div className='ui-ab-f'>
+                  <OpenListPathInput
+                    every
+                    label='規則套用的資料夾路徑'
+                    placeholder='例如 /影片/電影'
+                    autoFocus={rule.fresh}
+                    value={rule.path}
+                    sourceNames={sourceNames}
+                    onChange={(path) => setRule(rule.id, { path })}
+                  />
+                  <Field
+                    label='放到哪個分類'
+                    hint='影庫裡會多一個這個名字的分類'
+                    value={rule.category}
+                    onChange={(event) =>
+                      setRule(rule.id, { category: event.target.value })
+                    }
+                  />
+                  <div className='ui-aa-num'>
+                    <Unit
+                      label='播放網址記住多久'
+                      unit='分鐘'
+                      hint='影片經過這個網站播時才用到，可填 1 到 1440'
+                      min={1}
+                      max={1440}
+                      value={rule.minutes}
+                      onChange={(minutes) => setRule(rule.id, { minutes })}
+                    />
+                  </div>
+                </div>
+                <List>
+                  <Sw
+                    name='播放中自動換新網址'
+                    sub='有些網盤的網址 15 分鐘就會斷，開著會提早換掉'
+                    checked={rule.refresh14m}
+                    onChange={(refresh14m) => setRule(rule.id, { refresh14m })}
+                  />
+                  <Sw
+                    name='影片經過這個網站再播'
+                    sub='看的人連不到那台伺服器時才開，會用到主機流量'
+                    checked={rule.proxyPlay}
+                    onChange={(proxyPlay) => setRule(rule.id, { proxyPlay })}
+                  />
+                </List>
+                <div>
+                  <Btn
+                    sm
+                    kind='dt'
+                    icon={Trash2}
+                    onClick={() =>
+                      set({ rules: rules.filter(({ id }) => id !== rule.id) })
+                    }
+                  >
+                    移除這條
+                  </Btn>
+                </div>
+              </Fold>
+            );
+          })}
+          <div>
+            <Btn
+              sm
+              icon={Plus}
+              onClick={() =>
+                set({
+                  rules: [
+                    ...rules,
+                    {
+                      id: nextId(rules),
+                      path: '',
+                      category: '',
+                      refresh14m: false,
+                      proxyPlay: false,
+                      minutes: '60',
+                      fresh: true,
+                    },
+                  ],
+                })
+              }
+            >
+              再加一條
+            </Btn>
+          </div>
+        </div>
+      </Sheet>
+    </>
   );
 };
 
@@ -6002,72 +5141,91 @@ const NetDiskConfigComponent = ({
   );
 };
 
+type EmbySource = NonNullable<
+  NonNullable<AdminConfig['EmbyConfig']>['Sources']
+>[number];
+type EmbyDraft = EmbySource & { login: 'key' | 'account' };
+
+const testEmby = async (source: EmbySource) => {
+  await sendJson('/api/admin/emby', {
+    action: 'test',
+    ServerURL: source.ServerURL,
+    ApiKey: source.ApiKey,
+    Username: source.Username,
+    Password: source.Password,
+    embyAuthorizationHeader: source.embyAuthorizationHeader,
+  });
+  return { title: '已連上' };
+};
+
+/** 換了登入方式，另一種填過的就清掉，伺服器才不會用錯 */
+const embyOf = ({ login, ...source }: EmbyDraft): EmbySource =>
+  login === 'key'
+    ? { ...source, Username: '', Password: '' }
+    : { ...source, ApiKey: '', UserId: '' };
+
 // Emby 媒体库配置组件 - 多源管理版本
 const EmbyConfigComponent = ({
   config,
   refreshConfig,
+  owner,
 }: {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
+  owner: boolean;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-
-  // 源列表状态
-  const [sources, setSources] = useState<any[]>([]);
-  const [editingSource, setEditingSource] = useState<any | null>(null);
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [selectedSources, setSelectedSources] = useState<Set<string>>(
-    new Set()
+  const saved = config?.EmbyConfig;
+  const sources: EmbySource[] =
+    saved?.Sources ||
+    // 舊版只能接一台，欄位直接放在最外層
+    (saved?.ServerURL
+      ? [
+          {
+            key: 'default',
+            name: 'Emby',
+            enabled: saved.Enabled || false,
+            ServerURL: saved.ServerURL,
+            ApiKey: saved.ApiKey,
+            Username: saved.Username,
+            Password: saved.Password,
+            UserId: saved.UserId,
+            embyAuthorizationHeader: saved.embyAuthorizationHeader,
+            isDefault: true,
+          },
+        ]
+      : []);
+  const { busy, run } = useTask();
+  const { results, check } = useChecks();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const editing = useEditing<EmbyDraft>();
+  const source = editing.draft;
+  const test = useTest(
+    source ? JSON.stringify(embyOf(source)) : '',
+    '連不上',
+    HOST_HINT
   );
+  const file = useRef<HTMLInputElement>(null);
 
-  // 表单状态
-  const [formData, setFormData] = useState({
-    key: '',
-    name: '',
-    enabled: true,
-    ServerURL: '',
-    ApiKey: '',
-    Username: '',
-    Password: '',
-    UserId: '',
-    isDefault: false,
-    // 高级选项
-    removeEmbyPrefix: false,
-    appendMediaSourceId: false,
-    transcodeMp4: false,
-    proxyPlay: false,
-    customUserAgent: '',
-    embyAuthorizationHeader: '',
-  });
-  const [authMode, setAuthMode] = useState<'apikey' | 'password'>('apikey');
+  const checkSource = (item: EmbySource) =>
+    void check(item.key, () => testEmby(item));
 
-  // 从配置加载源列表
-  useEffect(() => {
-    if (config?.EmbyConfig?.Sources) {
-      setSources(config.EmbyConfig.Sources);
-    } else if (config?.EmbyConfig?.ServerURL) {
-      // 兼容旧格式
-      setSources([
-        {
-          key: 'default',
-          name: 'Emby',
-          enabled: config.EmbyConfig.Enabled || false,
-          ServerURL: config.EmbyConfig.ServerURL,
-          ApiKey: config.EmbyConfig.ApiKey,
-          Username: config.EmbyConfig.Username,
-          Password: config.EmbyConfig.Password,
-          UserId: config.EmbyConfig.UserId,
-          embyAuthorizationHeader: config.EmbyConfig.embyAuthorizationHeader,
-          isDefault: true,
-        },
-      ]);
-    }
-  }, [config]);
+  const checkAll = useRef(() => sources.forEach(checkSource));
+  useEffect(() => checkAll.current(), []);
 
-  // 重置表单
-  const resetForm = () => {
-    setFormData({
+  const save = async (next: EmbySource[]) => {
+    await sendJson('/api/admin/config', {
+      ...config,
+      EmbyConfig: { Sources: next },
+    });
+  };
+
+  const edit = (item: EmbySource) =>
+    editing.open(
+      { ...item, login: item.ApiKey || !item.Username ? 'key' : 'account' },
+      sources.indexOf(item)
+    );
+  const add = () =>
+    editing.open({
       key: '',
       name: '',
       enabled: true,
@@ -6077,984 +5235,517 @@ const EmbyConfigComponent = ({
       Password: '',
       UserId: '',
       isDefault: false,
-      // 高级选项
       removeEmbyPrefix: false,
       appendMediaSourceId: false,
       transcodeMp4: false,
       proxyPlay: false,
       customUserAgent: '',
       embyAuthorizationHeader: '',
+      login: 'key',
     });
-    setAuthMode('apikey');
-    setEditingSource(null);
-    setShowAddForm(false);
-  };
 
-  // 开始编辑
-  const handleEdit = (source: any) => {
-    setFormData({ ...source });
-    // 根据现有配置判断认证方式
-    if (source.ApiKey) {
-      setAuthMode('apikey');
-    } else if (source.Username) {
-      setAuthMode('password');
-    } else {
-      setAuthMode('apikey');
-    }
-    setEditingSource(source);
-    setShowAddForm(false);
-  };
-
-  // 开始添加
-  const handleAdd = () => {
-    resetForm();
-    setShowAddForm(true);
-  };
-
-  // 保存源（添加或更新）
-  const handleSave = async () => {
-    // 验证必填字段
-    if (!formData.key || !formData.name || !formData.ServerURL) {
-      showError('请填写必填字段：标识符、名称、服务器地址', showAlert);
+  const saveSource = async () => {
+    if (!source) return;
+    const item = embyOf(source);
+    const problem =
+      !item.name || !item.key || !item.ServerURL
+        ? '名稱、代號和伺服器網址都要填'
+        : source.login === 'key' && !(item.ApiKey && item.UserId)
+        ? '用 API 金鑰登入，金鑰和使用者 ID 都要填'
+        : source.login === 'account' && !item.Username
+        ? '用帳號密碼登入，要填帳號'
+        : editing.at < 0 && sources.some((other) => other.key === item.key)
+        ? `代號「${item.key}」已經有別台在用`
+        : '';
+    if (problem) {
+      toast(problem, { bad: true });
       return;
     }
+    if (!(await okToSave(editing.changed('ServerURL'), test.result))) return;
+    await run('source', '沒有儲存成功', async () => {
+      const next = [...sources];
+      next[editing.at < 0 ? sources.length : editing.at] = item;
+      await save(next);
+      editing.done();
+      toast(`已經儲存「${item.name}」`);
+      checkSource(item);
+      await refreshConfig();
+    });
+  };
 
-    // 根据认证方式验证必填字段
-    if (authMode === 'apikey') {
-      if (!formData.ApiKey || !formData.UserId) {
-        showError('使用密钥认证时，API Key 和用户 ID 为必填项', showAlert);
-        return;
-      }
-    } else if (authMode === 'password') {
-      if (!formData.Username) {
-        showError('使用账号认证时，用户名为必填项', showAlert);
-        return;
-      }
-    }
+  const toggle = (item: EmbySource) =>
+    run(`on-${item.key}`, `「${item.name}」沒有改成功`, async () => {
+      await save(
+        sources.map((other) =>
+          other.key === item.key ? { ...other, enabled: !item.enabled } : other
+        )
+      );
+      await refreshConfig();
+    });
 
-    // 验证key唯一性
-    if (!editingSource && sources.some((s) => s.key === formData.key)) {
-      showError('标识符已存在，请使用其他标识符', showAlert);
+  const enablePicked = (enabled: boolean) =>
+    run('pick', '沒有改成功', async () => {
+      await save(
+        sources.map((item) =>
+          picked.has(item.key) ? { ...item, enabled } : item
+        )
+      );
+      setPicked(new Set());
+      toast(`已經${enabled ? '啟用' : '停用'} ${picked.size} 台`);
+      await refreshConfig();
+    });
+
+  const remove = async (items: EmbySource[]) => {
+    const what =
+      items.length === 1 ? `「${items[0].name}」` : ` ${items.length} 台 Emby`;
+    const yes = await confirmBox({
+      title:
+        items.length === 1 ? `刪除 Emby${what}？` : `刪除選的${what}？`,
+      text: `影庫裡會看不到${
+        items.length === 1 ? '這一台' : '它們'
+      }，網址和金鑰會一起刪掉。Emby 裡的影片不會動。只是暫時不用的話，停用就好。`,
+      yes: '刪除 Emby',
+      no: '先不要',
+      danger: true,
+    });
+    if (!yes) return;
+    await run('pick', '沒有刪除', async () => {
+      await save(sources.filter((item) => !items.includes(item)));
+      setPicked(new Set());
+      toast(`已經刪除${what}`);
+      await refreshConfig();
+    });
+  };
+
+  const clearCache = () =>
+    run('cache', '快取沒有清掉', async () => {
+      await sendJson('/api/admin/emby', { action: 'clearCache' });
+      toast('快取清好了，下次打開會重新抓');
+    });
+
+  const exportSources = () =>
+    run('export', '沒有匯出', async () => {
+      const response = await fetch('/api/admin/emby/export');
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `emby-config-${Date.now()}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast('設定檔下載好了，裡面有金鑰，不要傳給別人');
+    });
+
+  const importSources = async (chosen: File) => {
+    let data: { Sources?: EmbySource[] };
+    try {
+      data = JSON.parse(await chosen.text());
+    } catch {
+      toast('這個檔案不是 Emby 設定檔', { bad: true });
       return;
     }
-
-    await withLoading('saveEmbySource', async () => {
-      try {
-        let newSources;
-        if (editingSource) {
-          // 更新现有源
-          newSources = sources.map((s) =>
-            s.key === editingSource.key ? formData : s
-          );
-        } else {
-          // 添加新源
-          newSources = [...sources, formData];
-        }
-
-        // 保存到配置
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...config,
-            EmbyConfig: {
-              Sources: newSources,
-            },
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error('保存失败');
-        }
-
-        await refreshConfig();
-        resetForm();
-        showSuccess(editingSource ? '更新成功' : '添加成功', showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 删除源
-  const handleDelete = async (source: any) => {
-    if (!confirm(`确定要删除 "${source.name}" 吗？`)) {
+    const replaced = sources.filter((item) =>
+      data?.Sources?.some?.((other) => other.key === item.key)
+    );
+    if (
+      replaced.length &&
+      !(await confirmBox({
+        title: `取代現在的 ${replaced.length} 台？`,
+        text: `檔案裡有代號一樣的：${replaced
+          .map((item) => item.name)
+          .join('、')}。匯入後會換成檔案裡的網址和金鑰，換不回來。`,
+        yes: '匯入並取代',
+        no: '先不要',
+        danger: true,
+      }))
+    ) {
       return;
     }
-
-    await withLoading('deleteEmbySource', async () => {
-      try {
-        const newSources = sources.filter((s) => s.key !== source.key);
-
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...config,
-            EmbyConfig: {
-              Sources: newSources,
-            },
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error('删除失败');
-        }
-
-        await refreshConfig();
-        showSuccess('删除成功', showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '删除失败',
-          showAlert
-        );
-      }
+    await run('import', '沒有匯入', async () => {
+      await sendJson('/api/admin/emby/import', { data });
+      toast('匯入好了');
+      await refreshConfig();
+      data.Sources?.forEach?.(checkSource);
     });
   };
 
-  // 切换启用状态
-  const handleToggleEnabled = async (source: any) => {
-    await withLoading('toggleEmbySource', async () => {
-      try {
-        const newSources = sources.map((s) =>
-          s.key === source.key ? { ...s, enabled: !s.enabled } : s
-        );
-
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...config,
-            EmbyConfig: {
-              Sources: newSources,
-            },
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error('更新失败');
-        }
-
-        await refreshConfig();
-        showSuccess(source.enabled ? '已禁用' : '已启用', showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '更新失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 测试连接
-  const handleTest = async (source: any) => {
-    await withLoading('testEmbySource', async () => {
-      try {
-        const response = await fetch('/api/admin/emby', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'test',
-            ServerURL: source.ServerURL,
-            ApiKey: source.ApiKey,
-            Username: source.Username,
-            Password: source.Password,
-            embyAuthorizationHeader: source.embyAuthorizationHeader,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-          showSuccess(data.message || 'Emby 连接测试成功', showAlert);
-        } else {
-          showError(data.message || 'Emby 连接测试失败', showAlert);
-        }
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '测试失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 清除缓存
-  const handleClearCache = async () => {
-    await withLoading('clearEmbyCache', async () => {
-      try {
-        const response = await fetch('/api/admin/emby', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'clearCache',
-          }),
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-          showSuccess(data.message || '缓存清除成功', showAlert);
-        } else {
-          showError(data.message || '缓存清除失败', showAlert);
-        }
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '缓存清除失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 导出配置
-  const handleExport = async () => {
-    await withLoading('exportEmby', async () => {
-      try {
-        const response = await fetch('/api/admin/emby/export');
-        if (!response.ok) {
-          const data = await response.json();
-          showError(data.error || '导出失败', showAlert);
-          return;
-        }
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `emby-config-${Date.now()}.json`;
-        a.click();
-        window.URL.revokeObjectURL(url);
-        showSuccess('导出成功', showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '导出失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 导入配置
-  const handleImport = async () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json';
-    input.onchange = async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-
-      await withLoading('importEmby', async () => {
-        try {
-          const text = await file.text();
-          const data = JSON.parse(text);
-
-          const response = await fetch('/api/admin/emby/import', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ data }),
-          });
-
-          const result = await response.json();
-
-          if (result.success) {
-            showSuccess('导入成功', showAlert);
-            await refreshConfig();
-          } else {
-            showError(result.error || '导入失败', showAlert);
-          }
-        } catch (error) {
-          showError(
-            error instanceof Error ? error.message : '导入失败',
-            showAlert
-          );
-        }
-      });
-    };
-    input.click();
-  };
-
-  // 批量启用
-  const handleBatchEnable = async () => {
-    if (selectedSources.size === 0) return;
-    await withLoading('batchEnableEmby', async () => {
-      try {
-        const newSources = sources.map((s) =>
-          selectedSources.has(s.key) ? { ...s, enabled: true } : s
-        );
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...config,
-            EmbyConfig: { Sources: newSources },
-          }),
-        });
-        if (!response.ok) throw new Error('批量启用失败');
-        await refreshConfig();
-        setSelectedSources(new Set());
-        showSuccess(`已启用 ${selectedSources.size} 个源`, showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '批量启用失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 批量禁用
-  const handleBatchDisable = async () => {
-    if (selectedSources.size === 0) return;
-    await withLoading('batchDisableEmby', async () => {
-      try {
-        const newSources = sources.map((s) =>
-          selectedSources.has(s.key) ? { ...s, enabled: false } : s
-        );
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...config,
-            EmbyConfig: { Sources: newSources },
-          }),
-        });
-        if (!response.ok) throw new Error('批量禁用失败');
-        await refreshConfig();
-        setSelectedSources(new Set());
-        showSuccess(`已禁用 ${selectedSources.size} 个源`, showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '批量禁用失败',
-          showAlert
-        );
-      }
-    });
-  };
-
-  // 批量删除
-  const handleBatchDelete = async () => {
-    if (selectedSources.size === 0) return;
-    showAlert({
-      type: 'warning',
-      title: '确认批量删除',
-      message: `确定要删除选中的 ${selectedSources.size} 个源吗？此操作不可恢复。`,
-      showConfirm: true,
-      onConfirm: async () => {
-        await withLoading('batchDeleteEmby', async () => {
-          try {
-            const newSources = sources.filter(
-              (s) => !selectedSources.has(s.key)
-            );
-            const response = await fetch('/api/admin/config', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                ...config,
-                EmbyConfig: { Sources: newSources },
-              }),
-            });
-            if (!response.ok) throw new Error('批量删除失败');
-            await refreshConfig();
-            setSelectedSources(new Set());
-            showSuccess(`已删除 ${selectedSources.size} 个源`, showAlert);
-          } catch (error) {
-            showError(
-              error instanceof Error ? error.message : '批量删除失败',
-              showAlert
-            );
-          }
-        });
-      },
-    });
-  };
+  const broken = sources.filter(({ key }) => results[key]?.ok === false);
+  const working = sources.filter(({ key }) => results[key]?.ok).length;
+  const tested = sources.every(({ key }) => results[key]);
 
   return (
-    <div className='space-y-6'>
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
-        onConfirm={alertModal.onConfirm}
-      />
-
-      {/* 源列表 */}
-      <div className='space-y-4'>
-        <div className='flex items-center justify-between'>
-          <h3 className='text-lg font-medium text-gray-900 dark:text-gray-100'>
-            Emby 源列表 ({sources.length})
-          </h3>
-          <div className='flex gap-2'>
-            <button onClick={handleAdd} className={buttonStyles.success}>
-              添加新源
-            </button>
-          </div>
-        </div>
-
-        {selectedSources.size > 0 && (
-          <div className='flex items-center gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg'>
-            <span className='text-sm text-gray-700 dark:text-gray-300'>
-              已选择 {selectedSources.size} 项
-            </span>
-            <button
-              onClick={handleBatchEnable}
-              disabled={isLoading('batchEnableEmby')}
-              className={buttonStyles.successSmall}
-            >
-              批量启用
-            </button>
-            <button
-              onClick={handleBatchDisable}
-              disabled={isLoading('batchDisableEmby')}
-              className={buttonStyles.warningSmall}
-            >
-              批量禁用
-            </button>
-            <button
-              onClick={handleBatchDelete}
-              disabled={isLoading('batchDeleteEmby')}
-              className={buttonStyles.dangerSmall}
-            >
-              批量删除
-            </button>
-            <button
-              onClick={() => setSelectedSources(new Set())}
-              className={buttonStyles.secondarySmall}
-            >
-              取消选择
-            </button>
-          </div>
-        )}
-
-        {sources.length === 0 ? (
-          <div className='text-center py-8 text-gray-500 dark:text-gray-400'>
-            暂无Emby源，点击"添加新源"开始配置
+    <>
+      <AdminHead
+        sub={
+          sources.length ? (
+            <>
+              接了 <span className='ui-num'>{sources.length}</span> 台，
+              {tested ? (
+                <>
+                  <span className='ui-num'>{working}</span> 台連得上
+                </>
+              ) : (
+                '正在看連不連得上'
+              )}
+              {'　'}
+              <span className='ui-aa-nb'>開關撥了就生效</span>
+            </>
+          ) : (
+            '接上自己的 Emby，影片會出現在私人影庫'
+          )
+        }
+      >
+        <Btn kind='p' icon={Plus} onClick={add}>
+          新增 Emby
+        </Btn>
+      </AdminHead>
+      <div className='ui-ab-b'>
+        {sources.length ? (
+          <div className='ui-ab-tb'>
+            <Tbl
+              head={['名稱', '代號', '狀態', '啟用', '']}
+              picked={picked}
+              onPick={setPicked}
+              rows={sources.map((item) => {
+                const result = results[item.key];
+                return {
+                  id: item.key,
+                  label: item.name,
+                  cells: [
+                    <>
+                      {item.name}
+                      {item.isDefault && (
+                        <>
+                          {'　'}
+                          <Badge kind='on'>預設</Badge>
+                        </>
+                      )}
+                      <small className='ui-ab-u'>
+                        {item.ServerURL.replace(/^https?:\/\//, '')}
+                      </small>
+                    </>,
+                    <span key='key' className='ui-hide-m' translate='no'>
+                      {item.key}
+                    </span>,
+                    result ? (
+                      <Badge
+                        kind={result.ok ? 'ok' : 'bad'}
+                        icon={result.ok ? CircleCheck : CircleAlert}
+                      >
+                        {result.title}
+                      </Badge>
+                    ) : (
+                      <span className='ui-dim'>檢查中</span>
+                    ),
+                    <RowSw
+                      key='on'
+                      name={item.name}
+                      verb='啟用'
+                      checked={item.enabled !== (busy === `on-${item.key}`)}
+                      disabled={!!busy}
+                      onChange={() => void toggle(item)}
+                    />,
+                    <>
+                      <Btn
+                        sm
+                        aria-label={`編輯${item.name}`}
+                        onClick={() => edit(item)}
+                      >
+                        編輯
+                      </Btn>
+                      <More
+                        name={item.name}
+                        items={[
+                          {
+                            icon: PlugZap,
+                            label: '測試連線',
+                            onClick: () => checkSource(item),
+                          },
+                          {
+                            icon: Trash2,
+                            label: '刪除…',
+                            danger: true,
+                            disabled: !!busy,
+                            onClick: () => void remove([item]),
+                          },
+                        ]}
+                      />
+                    </>,
+                  ],
+                };
+              })}
+            />
           </div>
         ) : (
-          sources.map((source) => (
-            <div
-              key={source.key}
-              className='border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-white dark:bg-gray-800'
-            >
-              <div className='flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3'>
-                <div className='flex items-center gap-3 flex-1'>
-                  <input
-                    type='checkbox'
-                    checked={selectedSources.has(source.key)}
-                    onChange={(e) => {
-                      const newSelected = new Set(selectedSources);
-                      if (e.target.checked) {
-                        newSelected.add(source.key);
-                      } else {
-                        newSelected.delete(source.key);
-                      }
-                      setSelectedSources(newSelected);
-                    }}
-                    className='w-4 h-4 text-blue-600 rounded border-gray-300 dark:border-gray-600'
-                  />
-                  <div className='flex-1'>
-                    <div className='flex items-center gap-3 flex-wrap'>
-                      <h4 className='text-base font-medium text-gray-900 dark:text-gray-100'>
-                        {source.name}
-                      </h4>
-                      {source.isDefault && (
-                        <span className='px-2 py-0.5 text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 rounded'>
-                          默认
-                        </span>
-                      )}
-                      <span
-                        className={`px-2 py-0.5 text-xs font-medium rounded ${
-                          source.enabled
-                            ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200'
-                            : 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
-                        }`}
-                      >
-                        {source.enabled ? '已启用' : '已禁用'}
-                      </span>
-                    </div>
-                    <p className='mt-1 text-sm text-gray-600 dark:text-gray-400'>
-                      标识符: {source.key}
-                    </p>
-                    <p className='mt-1 text-sm text-gray-600 dark:text-gray-400'>
-                      服务器: {source.ServerURL}
-                    </p>
-                    {source.UserId && (
-                      <p className='mt-1 text-sm text-gray-600 dark:text-gray-400'>
-                        用户ID: {source.UserId}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <div className='flex gap-2 flex-wrap sm:flex-nowrap'>
-                  <button
-                    onClick={() => handleToggleEnabled(source)}
-                    disabled={isLoading('toggleEmbySource')}
-                    className={
-                      source.enabled
-                        ? buttonStyles.warningSmall
-                        : buttonStyles.successSmall
-                    }
-                  >
-                    {source.enabled ? '禁用' : '启用'}
-                  </button>
-                  <button
-                    onClick={() => handleTest(source)}
-                    disabled={isLoading('testEmbySource')}
-                    className={buttonStyles.primarySmall}
-                  >
-                    测试
-                  </button>
-                  <button
-                    onClick={() => handleEdit(source)}
-                    className={buttonStyles.primarySmall}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    onClick={() => handleDelete(source)}
-                    disabled={isLoading('deleteEmbySource')}
-                    className={buttonStyles.dangerSmall}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))
+          <Empty icon={Clapperboard} title='還沒有接 Emby'>
+            按「新增 Emby」，填網址和金鑰就能用。
+          </Empty>
         )}
-      </div>
-
-      {/* 添加/编辑表单 */}
-      {(showAddForm || editingSource) && (
-        <div className='border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-gray-50 dark:bg-gray-800/50'>
-          <h3 className='text-lg font-medium text-gray-900 dark:text-gray-100 mb-4'>
-            {editingSource ? '编辑 Emby 源' : '添加新的 Emby 源'}
-          </h3>
-
-          <div className='space-y-4'>
-            {/* 标识符 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                标识符 *
-              </label>
-              <input
-                type='text'
-                value={formData.key}
-                onChange={(e) =>
-                  setFormData({ ...formData, key: e.target.value })
-                }
-                disabled={!!editingSource}
-                placeholder='home, office, etc.'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 disabled:bg-gray-100 dark:disabled:bg-gray-700'
-              />
-              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                唯一标识符，只能包含字母、数字、下划线，创建后不可修改
-              </p>
-            </div>
-
-            {/* 名称 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                显示名称 *
-              </label>
-              <input
-                type='text'
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-                placeholder='家庭Emby, 公司Emby, etc.'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-
-            {/* 服务器地址 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                Emby 服务器地址 *
-              </label>
-              <input
-                type='text'
-                value={formData.ServerURL}
-                onChange={(e) =>
-                  setFormData({ ...formData, ServerURL: e.target.value })
-                }
-                placeholder='http://192.168.1.100:8096'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-
-            {/* 认证方式切换卡 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                认证方式 *
-              </label>
-              <div className='flex gap-2 mb-4'>
-                <button
-                  type='button'
-                  onClick={() => {
-                    setAuthMode('apikey');
-                    // 切换到密钥认证时，清空用户名密码
-                    setFormData({ ...formData, Username: '', Password: '' });
-                  }}
-                  className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
-                    authMode === 'apikey'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                  }`}
-                >
-                  密钥认证
-                </button>
-                <button
-                  type='button'
-                  onClick={() => {
-                    setAuthMode('password');
-                    // 切换到账号认证时，清空 API Key 和 UserId
-                    setFormData({ ...formData, ApiKey: '', UserId: '' });
-                  }}
-                  className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
-                    authMode === 'password'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                  }`}
-                >
-                  账号认证
-                </button>
-              </div>
-            </div>
-
-            {/* 密钥认证模式 */}
-            {authMode === 'apikey' && (
+        {broken.map((item) => (
+          <Note
+            key={item.key}
+            kind='bad'
+            title={`「${item.name}」連不上`}
+            acts={
               <>
-                {/* API Key */}
-                <div>
-                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                    API Key *
-                  </label>
-                  <input
-                    type='password'
-                    value={formData.ApiKey}
-                    onChange={(e) =>
-                      setFormData({ ...formData, ApiKey: e.target.value })
-                    }
-                    placeholder='输入 Emby API Key'
-                    className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-                  />
-                  <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                    在 Emby 控制台的 API 密钥页面生成
-                  </p>
-                </div>
-
-                {/* 用户 ID */}
-                <div>
-                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                    用户 ID *
-                  </label>
-                  <input
-                    type='text'
-                    value={formData.UserId}
-                    onChange={(e) =>
-                      setFormData({ ...formData, UserId: e.target.value })
-                    }
-                    placeholder='aab507c58e874de6a9bd12388d72f4d2'
-                    className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-                  />
-                  <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                    从你的 Emby 抓包数据中获取用户 ID，通常在 URL 中如
-                    /Users/[userId]/...
-                  </p>
-                </div>
+                <Btn sm onClick={() => checkSource(item)}>
+                  重新測試
+                </Btn>
+                <Btn sm onClick={() => edit(item)}>
+                  改網址
+                </Btn>
+                <Detail>{results[item.key]?.sub}</Detail>
               </>
-            )}
-
-            {/* 账号认证模式 */}
-            {authMode === 'password' && (
-              <>
-                {/* 用户名 */}
-                <div>
-                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                    用户名 *
-                  </label>
-                  <input
-                    type='text'
-                    value={formData.Username}
-                    onChange={(e) =>
-                      setFormData({ ...formData, Username: e.target.value })
-                    }
-                    placeholder='Emby 用户名'
-                    className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-                  />
-                </div>
-
-                {/* 密码 */}
-                <div>
-                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                    密码（可选）
-                  </label>
-                  <input
-                    type='password'
-                    value={formData.Password}
-                    onChange={(e) =>
-                      setFormData({ ...formData, Password: e.target.value })
-                    }
-                    placeholder='Emby 密码（如果账号没有密码可留空）'
-                    className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-                  />
-                  <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                    如果 Emby 账号没有设置密码，可以留空
-                  </p>
-                </div>
-              </>
-            )}
-
-            {/* 启用开关 */}
-            <div className='flex items-center justify-between'>
-              <label className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                启用此源
-              </label>
-              <button
-                onClick={() =>
-                  setFormData({ ...formData, enabled: !formData.enabled })
-                }
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                  formData.enabled
-                    ? 'bg-blue-600'
-                    : 'bg-gray-200 dark:bg-gray-700'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    formData.enabled ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* 高级选项 */}
-            <div className='border-t border-gray-200 dark:border-gray-700 pt-4 mt-4'>
-              <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300 mb-3'>
-                高级选项
-              </h4>
-
-              {/* 选项1: 播放链接移除/emby前缀 */}
-              <div className='flex items-center justify-between mb-3'>
-                <div className='flex-1'>
-                  <label className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                    播放链接移除/emby前缀
-                  </label>
-                  <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                    启用后将从播放链接中移除 /emby 前缀
-                  </p>
-                </div>
-                <button
-                  onClick={() =>
-                    setFormData({
-                      ...formData,
-                      removeEmbyPrefix: !formData.removeEmbyPrefix,
-                    })
-                  }
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    formData.removeEmbyPrefix
-                      ? 'bg-blue-600'
-                      : 'bg-gray-200 dark:bg-gray-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      formData.removeEmbyPrefix
-                        ? 'translate-x-6'
-                        : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* 选项2: 拼接MediaSourceId参数 */}
-              <div className='flex items-center justify-between mb-3'>
-                <div className='flex-1'>
-                  <label className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                    拼接MediaSourceId参数
-                  </label>
-                  <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                    启用后将调用 PlaybackInfo API 获取 MediaSourceId
-                    并添加到播放链接
-                  </p>
-                </div>
-                <button
-                  onClick={() =>
-                    setFormData({
-                      ...formData,
-                      appendMediaSourceId: !formData.appendMediaSourceId,
-                    })
-                  }
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    formData.appendMediaSourceId
-                      ? 'bg-blue-600'
-                      : 'bg-gray-200 dark:bg-gray-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      formData.appendMediaSourceId
-                        ? 'translate-x-6'
-                        : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* 选项3: 转码mp4 */}
-              <div className='flex items-center justify-between mb-3'>
-                <div className='flex-1'>
-                  <label className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                    转码mp4
-                  </label>
-                  <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                    启用后将使用 stream.mp4 格式并移除 Static 参数
-                  </p>
-                </div>
-                <button
-                  onClick={() =>
-                    setFormData({
-                      ...formData,
-                      transcodeMp4: !formData.transcodeMp4,
-                    })
-                  }
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    formData.transcodeMp4
-                      ? 'bg-blue-600'
-                      : 'bg-gray-200 dark:bg-gray-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      formData.transcodeMp4 ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* 视频播放代理开关 */}
-              <div className='flex items-center justify-between mb-3'>
-                <div className='flex-1'>
-                  <h4 className='text-sm font-medium text-gray-900 dark:text-white'>
-                    视频播放代理
-                  </h4>
-                  <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                    启用后视频播放将通过服务器代理
-                  </p>
-                </div>
-                <button
-                  onClick={() =>
-                    setFormData({ ...formData, proxyPlay: !formData.proxyPlay })
-                  }
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    formData.proxyPlay
-                      ? 'bg-blue-600'
-                      : 'bg-gray-200 dark:bg-gray-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      formData.proxyPlay ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* 自定义User-Agent */}
-              <div className='mb-3'>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  自定义User-Agent
-                </label>
-                <input
-                  type='text'
-                  value={formData.customUserAgent || ''}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      customUserAgent: e.target.value,
-                    })
-                  }
-                  placeholder='留空使用默认浏览器UA'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white text-sm'
-                />
-                <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                  用于登录、获取影片和代理视频时的User-Agent，留空则使用默认浏览器UA
-                </p>
-              </div>
-
-              {/* 自定义 X-Emby-Authorization */}
-              <div className='mb-3'>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  自定义 X-Emby-Authorization
-                </label>
-                <input
-                  type='text'
-                  value={formData.embyAuthorizationHeader || ''}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      embyAuthorizationHeader: e.target.value,
-                    })
-                  }
-                  placeholder='留空使用默认 moontvplus 认证头'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white text-sm'
-                />
-                <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                  仅用于账号认证登录请求，示例：MediaBrowser Client=&quot;moontvplus&quot;, Device=&quot;Web&quot;, DeviceId=&quot;moontvplus-web&quot;, Version=&quot;1.0.0&quot;
-                </p>
-              </div>
-            </div>
-
-            {/* 操作按钮 */}
-            <div className='flex gap-3 pt-4'>
-              <button
-                onClick={handleSave}
-                disabled={isLoading('saveEmbySource')}
-                className={buttonStyles.success}
-              >
-                {isLoading('saveEmbySource') ? '保存中...' : '保存'}
-              </button>
-              <button onClick={resetForm} className={buttonStyles.secondary}>
-                取消
-              </button>
-            </div>
-          </div>
+            }
+          >
+            可能是那台沒開機，或網址改過。先確認它開著，再重新測試。
+          </Note>
+        ))}
+        <List title='維護'>
+          <Li
+            icon={Eraser}
+            name='清除快取'
+            sub='封面或片名沒更新時用，會重新抓一次'
+            onClick={() => void clearCache()}
+          />
+          {owner && (
+            <Li
+              icon={FileDown}
+              name='匯出設定'
+              sub='存成檔案，搬家或備份用。只有站長看得到'
+              onClick={() => void exportSources()}
+            />
+          )}
+          {owner && (
+            <Li
+              icon={FileUp}
+              name='匯入設定'
+              sub='代號一樣的會被取代，其他的會加進來。只有站長看得到'
+              onClick={() => file.current?.click()}
+            />
+          )}
+        </List>
+        <input
+          ref={file}
+          type='file'
+          accept='.json,application/json'
+          hidden
+          onChange={(event) => {
+            const chosen = event.target.files?.[0];
+            event.target.value = '';
+            if (chosen) void importSources(chosen);
+          }}
+        />
+        <div className='ui-savebar ui-aa-pick'>
+          <b>
+            選了 <span className='ui-num'>{picked.size}</span> 台
+          </b>
+          <Btn
+            sm
+            className='ui-only-m'
+            onClick={() => setPicked(new Set(sources.map(({ key }) => key)))}
+          >
+            全選
+          </Btn>
+          <Btn sm disabled={!!busy} onClick={() => void enablePicked(true)}>
+            啟用
+          </Btn>
+          <Btn sm disabled={!!busy} onClick={() => void enablePicked(false)}>
+            停用
+          </Btn>
+          <Btn
+            sm
+            kind='dt'
+            disabled={!!busy}
+            onClick={() =>
+              void remove(sources.filter(({ key }) => picked.has(key)))
+            }
+          >
+            刪除…
+          </Btn>
+          <Btn sm onClick={() => setPicked(new Set())}>
+            取消選取
+          </Btn>
         </div>
-      )}
-
-      {/* 全局操作 */}
-      <div className='flex gap-3 pt-4 border-t border-gray-200 dark:border-gray-700'>
-        <button
-          onClick={handleClearCache}
-          disabled={isLoading('clearEmbyCache')}
-          className={buttonStyles.warning}
-        >
-          {isLoading('clearEmbyCache') ? '清除中...' : '清除所有缓存'}
-        </button>
-        <button
-          onClick={handleExport}
-          disabled={isLoading('exportEmby')}
-          className={buttonStyles.secondary}
-        >
-          {isLoading('exportEmby') ? '导出中...' : '导出配置'}
-        </button>
-        <button
-          onClick={handleImport}
-          disabled={isLoading('importEmby')}
-          className={buttonStyles.secondary}
-        >
-          {isLoading('importEmby') ? '导入中...' : '导入配置'}
-        </button>
       </div>
-    </div>
+      {source && (
+        <Sheet
+          open
+          wide
+          onClose={editing.close}
+          title={editing.at < 0 ? '新增 Emby' : '編輯 Emby'}
+          foot={
+            <Btn
+              kind='p'
+              wide
+              busy={busy === 'source'}
+              onClick={() => void saveSource()}
+            >
+              儲存
+            </Btn>
+          }
+        >
+          <div className='ui-ab-b'>
+            <div className='ui-ab-f ui-c2'>
+              <Field
+                label='名稱'
+                placeholder='例如：客廳的 Emby'
+                value={source.name}
+                onChange={(event) => editing.set({ name: event.target.value })}
+              />
+              <Field
+                label='代號'
+                hint='英文、數字和底線，建立後不能改'
+                placeholder='living'
+                spellCheck={false}
+                disabled={editing.at >= 0}
+                value={source.key}
+                onChange={(event) => editing.set({ key: event.target.value })}
+              />
+            </div>
+            <div className='ui-ab-f'>
+              <Field
+                label='伺服器網址'
+                type='url'
+                placeholder='https://emby.example.com'
+                value={source.ServerURL}
+                onChange={(event) =>
+                  editing.set({ ServerURL: event.target.value })
+                }
+              />
+              <Pick
+                label='怎麼登入'
+                value={source.login}
+                options={[
+                  {
+                    value: 'key',
+                    label: 'API 金鑰',
+                    body: (
+                      <div className='ui-ab-f ui-c2'>
+                        <Secret
+                          label='API 金鑰'
+                          hint='在 Emby 後台的「API 金鑰」新增'
+                          value={source.ApiKey || ''}
+                          onChange={(ApiKey) => editing.set({ ApiKey })}
+                        />
+                        <Field
+                          label='使用者 ID'
+                          hint='用哪個 Emby 使用者的影片庫'
+                          spellCheck={false}
+                          value={source.UserId || ''}
+                          onChange={(event) =>
+                            editing.set({ UserId: event.target.value })
+                          }
+                        />
+                      </div>
+                    ),
+                  },
+                  {
+                    value: 'account',
+                    label: '帳號密碼',
+                    body: (
+                      <div className='ui-ab-f ui-c2'>
+                        <Field
+                          label='帳號'
+                          autoComplete='off'
+                          value={source.Username || ''}
+                          onChange={(event) =>
+                            editing.set({ Username: event.target.value })
+                          }
+                        />
+                        <Secret
+                          label='密碼（沒設就不填）'
+                          value={source.Password || ''}
+                          onChange={(Password) => editing.set({ Password })}
+                        />
+                      </div>
+                    ),
+                  },
+                ]}
+                onChange={(login) => editing.set({ login })}
+              />
+            </div>
+            <TestRow
+              result={test.result}
+              busy={test.busy}
+              idleSub={
+                source.ServerURL ? undefined : '填好網址和登入資料再按'
+              }
+              disabled={!source.ServerURL}
+              onTest={() => void test.run(() => testEmby(embyOf(source)))}
+            />
+            <List>
+              <Sw
+                name='啟用這一台'
+                sub='關掉後，影庫裡看不到它'
+                checked={source.enabled}
+                onChange={(enabled) => editing.set({ enabled })}
+              />
+            </List>
+            <Fold title='進階' sub='播放方式、自訂標頭'>
+              <p className='ui-dim'>影片打不開時才需要動這裡。</p>
+              <List>
+                <Sw
+                  name='播放網址不要加 /emby'
+                  sub='伺服器前面有反向代理時可能要開'
+                  checked={!!source.removeEmbyPrefix}
+                  onChange={(removeEmbyPrefix) =>
+                    editing.set({ removeEmbyPrefix })
+                  }
+                />
+                <Sw
+                  name='播放網址加上 MediaSourceId'
+                  sub='同一部片有好幾個版本卻播錯時打開'
+                  checked={!!source.appendMediaSourceId}
+                  onChange={(appendMediaSourceId) =>
+                    editing.set({ appendMediaSourceId })
+                  }
+                />
+                <Sw
+                  name='一律轉成 mp4'
+                  sub='瀏覽器放不出原始格式時用，比較吃伺服器'
+                  checked={!!source.transcodeMp4}
+                  onChange={(transcodeMp4) => editing.set({ transcodeMp4 })}
+                />
+                <Sw
+                  name='影片經過這個網站再播'
+                  sub='看的人連不到那台 Emby 時才開，會用到主機流量'
+                  checked={!!source.proxyPlay}
+                  onChange={(proxyPlay) => editing.set({ proxyPlay })}
+                />
+              </List>
+              <div className='ui-ab-f ui-c2'>
+                <Field
+                  label='自訂 User-Agent'
+                  hint='不填就照看的人用的瀏覽器'
+                  placeholder='留空用預設'
+                  spellCheck={false}
+                  value={source.customUserAgent || ''}
+                  onChange={(event) =>
+                    editing.set({ customUserAgent: event.target.value })
+                  }
+                />
+                <Field
+                  label='自訂 X-Emby-Authorization'
+                  hint='用帳號密碼登入時才有用'
+                  placeholder='留空用預設'
+                  spellCheck={false}
+                  value={source.embyAuthorizationHeader || ''}
+                  onChange={(event) =>
+                    editing.set({
+                      embyAuthorizationHeader: event.target.value,
+                    })
+                  }
+                />
+              </div>
+            </Fold>
+          </div>
+        </Sheet>
+      )}
+    </>
   );
 };
 
@@ -14503,359 +13194,253 @@ const SuwayomiConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [serverURL, setServerURL] = useState('');
-  const [authMode, setAuthMode] = useState<
-    'none' | 'basic_auth' | 'simple_login'
-  >('none');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [defaultLang, setDefaultLang] = useState('zh');
-  const [maxSources, setMaxSources] = useState(10);
-  const [showMangaDisclaimer, setShowMangaDisclaimer] = useState(false);
-  const [mangaCountdown, setMangaCountdown] = useState(10);
-
-  useEffect(() => {
-    if (config?.SuwayomiConfig) {
-      setEnabled(config.SuwayomiConfig.Enabled || false);
-      setServerURL(config.SuwayomiConfig.ServerURL || '');
-      setAuthMode(config.SuwayomiConfig.AuthMode || 'none');
-      setUsername(config.SuwayomiConfig.Username || '');
-      setPassword(config.SuwayomiConfig.Password || '');
-      setDefaultLang(config.SuwayomiConfig.DefaultLang || 'zh');
-      // SourceIds 交給下方「漫畫源管理」面板即時維護，不進這個表單
-      setMaxSources(config.SuwayomiConfig.MaxSources || 10);
-    }
-  }, [config]);
-
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (showMangaDisclaimer && mangaCountdown > 0) {
-      timer = setTimeout(() => setMangaCountdown(mangaCountdown - 1), 1000);
-    }
-    return () => clearTimeout(timer);
-  }, [showMangaDisclaimer, mangaCountdown]);
-
-  const buildConfig = () => ({
-    Enabled: enabled,
+  const saved = config?.SuwayomiConfig;
+  const { draft, set, changes, changed, reset, settle } = useDraft({
+    enabled: saved?.Enabled || false,
+    serverURL: saved?.ServerURL || '',
+    authMode: saved?.AuthMode || 'none',
+    username: saved?.Username || '',
+    password: saved?.Password || '',
+    defaultLang: saved?.DefaultLang || 'zh',
+    maxSources: String(saved?.MaxSources || 10),
+  });
+  const { busy, run } = useTask();
+  const { serverURL, authMode, username, password, defaultLang } = draft;
+  const login = {
     ServerURL: serverURL,
     AuthMode: authMode,
-    Username: authMode === 'none' ? '' : username,
-    Password: authMode === 'none' ? '' : password,
-    DefaultLang: defaultLang || 'zh',
-    // 刻意不輸出 SourceIds：後端會保留 DB 現值。
-    // 這個表單的 state 是頁面載入時的快照，若送出會把面板後續的變更蓋掉。
-    MaxSources: Math.max(1, maxSources || 10),
-  });
+    Username: username,
+    Password: password,
+    DefaultLang: defaultLang,
+  };
+  const test = useTest(JSON.stringify(login), '連不上', HOST_HINT);
+  const [agreeing, setAgreeing] = useState(false);
+  const [sourceCount, setSourceCount] = useState('');
+
+  useEffect(() => {
+    if (!saved?.Enabled) return;
+    fetch('/api/admin/manga-sources')
+      .then((response) => response.json())
+      .then(({ sources }: { sources: { enabled: boolean }[] }) =>
+        setSourceCount(
+          `${sources.length} 個來源，開放了 ${
+            sources.filter((item) => item.enabled).length
+          } 個。`
+        )
+      )
+      .catch(() => {
+        // 這裡只是順便寫有幾個，讀不到就不寫，點進去會說原因
+      });
+  }, [saved?.Enabled]);
+
+  const handleTest = () =>
+    test.run(async () => {
+      const { message } = await sendJson<{ message?: string }>(
+        '/api/admin/suwayomi',
+        login
+      );
+      const count = message?.match(/\d+/)?.[0];
+      return {
+        title: '已連上',
+        sub: count && (
+          <>
+            這個語言有 <span className='ui-num'>{count}</span> 個來源可以用
+          </>
+        ),
+      };
+    });
 
   const handleSave = async () => {
-    await withLoading('saveSuwayomi', async () => {
-      try {
-        if (!config) throw new Error('配置未加载');
-
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...config,
-            SuwayomiConfig: buildConfig(),
-          }),
-        });
-
-        if (!response.ok) {
-          const data = await response.json();
-          throw new Error(data.error || '保存失败');
-        }
-
-        showSuccess('漫画后端配置已保存', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
+    if (!(await okToSave(changed('serverURL') && !!serverURL, test.result))) {
+      return;
+    }
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/config', {
+        ...config,
+        SuwayomiConfig: {
+          Enabled: draft.enabled,
+          ServerURL: serverURL,
+          AuthMode: authMode,
+          Username: authMode === 'none' ? '' : username,
+          Password: authMode === 'none' ? '' : password,
+          DefaultLang: defaultLang || 'zh',
+          // 刻意不送 SourceIds：開放哪些來源由「管理漫畫來源」即時維護，
+          // 後端會保留現值；這裡的是打開頁面時的舊值，送出去會蓋掉
+          MaxSources: Math.max(1, parseInt(draft.maxSources) || 10),
+        },
+      });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
-  const handleTest = async () => {
-    await withLoading('testSuwayomi', async () => {
-      try {
-        const response = await fetch('/api/admin/suwayomi', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ServerURL: serverURL,
-            AuthMode: authMode,
-            Username: username,
-            Password: password,
-            DefaultLang: defaultLang,
-          }),
-        });
-
-        const data = await response.json();
-        if (!response.ok || !data.success) {
-          throw new Error(data.message || data.error || '测试连接失败');
-        }
-
-        showSuccess(data.message || '连接成功', showAlert);
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '测试连接失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
-  };
-
-  return (
-    <div className='space-y-6'>
-      <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
-        <h3 className='text-sm font-medium text-blue-900 dark:text-blue-100 mb-2'>
-          关于漫画展馆 / Suwayomi
-        </h3>
-        <div className='text-sm text-blue-800 dark:text-blue-200 space-y-1'>
-          <p>
-            • 漫画展馆通过 Suwayomi Server 的 GraphQL
-            接口搜索、拉取章节与阅读页。
-          </p>
-          <p>
-            • 认证仅支持 basic_auth 与
-            simple_login；未开启认证时请选择“无认证”。
-          </p>
-          <p>• 可限制默认语言、可用源白名单，以及单次搜索最多查询的源数量。</p>
-          <p>• 保存后漫画模块会优先使用这里的配置，环境变量只作为兜底。</p>
-        </div>
-      </div>
-
-      <div className='space-y-4'>
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              启用漫画展馆
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              关闭后仍保留代码，但不建议在未配置时对用户开放入口。
-            </p>
-          </div>
-          <button
-            onClick={() => {
-              if (!enabled) {
-                setShowMangaDisclaimer(true);
-                setMangaCountdown(10);
-              } else {
-                setEnabled(false);
-              }
-            }}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                enabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        {/* 漫画展馆免责声明弹窗 */}
-        {showMangaDisclaimer &&
-          createPortal(
-            <div className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'>
-              <div className='bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full border border-red-200 dark:border-red-800'>
-                <div className='p-6'>
-                  <div className='flex justify-center mb-4'>
-                    <AlertTriangle className='w-12 h-12 text-red-500' />
-                  </div>
-
-                  <h3 className='text-xl font-bold text-gray-900 dark:text-gray-100 mb-4 text-center'>
-                    免责声明
-                  </h3>
-
-                  <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6'>
-                    <p className='text-sm text-gray-700 dark:text-gray-300 leading-relaxed'>
-                      本功能仅供个人学习和技术研究使用，请勿将其部署在公网环境中，更不得用于任何违法违规行为。
-                      使用本功能所产生的一切法律责任由使用者自行承担，与开发者无关。
-                      启用此功能即表示您已充分理解并同意承担相应风险。
-                    </p>
-                  </div>
-
-                  <div className='flex gap-3 justify-center'>
-                    <button
-                      onClick={() => {
-                        setShowMangaDisclaimer(false);
-                        setMangaCountdown(10);
-                      }}
-                      className={buttonStyles.secondary}
-                    >
-                      取消
-                    </button>
-                    <button
-                      onClick={() => {
-                        setEnabled(true);
-                        setShowMangaDisclaimer(false);
-                        setMangaCountdown(10);
-                      }}
-                      disabled={mangaCountdown > 0}
-                      className={
-                        mangaCountdown > 0
-                          ? buttonStyles.disabled
-                          : buttonStyles.danger
-                      }
-                    >
-                      {mangaCountdown > 0
-                        ? `确认 (${mangaCountdown}s)`
-                        : '确认启用'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )}
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            Suwayomi 服务地址
-          </label>
-          <input
-            type='text'
-            value={serverURL}
-            onChange={(e) => setServerURL(e.target.value)}
-            placeholder='http://127.0.0.1:4567'
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-          />
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            只填服务根地址，程序会自动拼接 /api/graphql。
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            认证方式
-          </label>
-          <div className='grid grid-cols-1 gap-2 md:grid-cols-3'>
-            {[
-              { value: 'none', label: '无认证' },
-              { value: 'basic_auth', label: 'basic_auth' },
-              { value: 'simple_login', label: 'simple_login' },
-            ].map((item) => (
-              <button
-                key={item.value}
-                type='button'
-                onClick={() =>
-                  setAuthMode(
-                    item.value as 'none' | 'basic_auth' | 'simple_login'
-                  )
-                }
-                className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
-                  authMode === item.value
-                    ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-900/30 dark:text-blue-200'
-                    : 'border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            basic_auth 使用 Basic Authorization 头；simple_login 会向
-            /login.html 提交表单并复用返回 Cookie。
-          </p>
-        </div>
-
-        {authMode !== 'none' && (
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                用户名
-              </label>
-              <input
-                type='text'
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder='登录用户名'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                密码
-              </label>
-              <input
-                type='password'
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder='登录密码'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-          </div>
-        )}
-
-        <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              默认语言
-            </label>
-            <input
-              type='text'
-              value={defaultLang}
-              onChange={(e) => setDefaultLang(e.target.value)}
-              placeholder='zh'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              单次搜索最大源数
-            </label>
-            <input
-              type='number'
-              min='1'
-              value={maxSources}
-              onChange={(e) => setMaxSources(parseInt(e.target.value) || 10)}
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-        </div>
-
-        <div className='flex gap-3'>
-          <button
-            onClick={handleTest}
-            disabled={!serverURL || isLoading('testSuwayomi')}
-            className={buttonStyles.primary}
-          >
-            {isLoading('testSuwayomi') ? '测试中...' : '测试连接'}
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={isLoading('saveSuwayomi')}
-            className={buttonStyles.success}
-          >
-            {isLoading('saveSuwayomi') ? '保存中...' : '保存配置'}
-          </button>
-        </div>
-      </div>
-
-      <MangaSourceManagerPanel suwayomiEnabled={enabled} />
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+  const account = (
+    <div className='ui-ab-f ui-c2'>
+      <Field
+        label='帳號'
+        autoComplete='off'
+        value={username}
+        onChange={(event) => set({ username: event.target.value })}
+      />
+      <Secret
+        label='密碼'
+        value={password}
+        onChange={(value) => set({ password: value })}
       />
     </div>
   );
+
+  return (
+    <>
+      <AdminHead sub='漫畫從哪一台伺服器來' />
+      <Cols
+        side={
+          <>
+            <Steps title='要準備什麼'>
+              {[
+                '架一台 Suwayomi，並在裡面裝好漫畫擴充。',
+                '把它的網址貼到「伺服器網址」。',
+                '測試連線後，到「漫畫來源」挑要開放哪幾個。',
+              ]}
+            </Steps>
+            <p className='ui-dim'>
+              這裡填的會優先使用。沒填時，才用架站時的環境變數。
+            </p>
+            <List title='相關'>
+              <Li icon={BookImage} name='看看漫畫首頁' href='/manga' />
+            </List>
+          </>
+        }
+      >
+        <List>
+          <Sw
+            name='開放漫畫'
+            sub='關掉後，全站都看不到漫畫'
+            checked={draft.enabled}
+            onChange={(enabled) =>
+              enabled ? setAgreeing(true) : set({ enabled })
+            }
+          />
+        </List>
+        <div className='ui-ab-f'>
+          <Field
+            label='伺服器網址'
+            type='url'
+            hint='你架的 Suwayomi 網址，只填到網域就好，後面不用加'
+            placeholder='https://manga.example.com'
+            value={serverURL}
+            onChange={(event) => set({ serverURL: event.target.value })}
+          />
+          <Pick
+            label='這台伺服器怎麼登入'
+            value={authMode}
+            options={[
+              { value: 'none', label: '不用登入' },
+              { value: 'basic_auth', label: '瀏覽器跳出帳密框', body: account },
+              { value: 'simple_login', label: '網頁登入', body: account },
+            ]}
+            onChange={(value) => set({ authMode: value })}
+          />
+        </div>
+        <TestRow
+          result={test.result}
+          busy={test.busy}
+          idleSub={serverURL ? undefined : '填好網址再按'}
+          disabled={!serverURL}
+          onTest={() => void handleTest()}
+        />
+        <List title='來源'>
+          <Li
+            icon={Library}
+            name='漫畫來源'
+            sub={
+              saved?.Enabled
+                ? `${sourceCount}在這裡開關、測試、看誰比較穩`
+                : '先開放漫畫並儲存，這裡才列得出來源'
+            }
+            href='/admin?s=manga&p=sources'
+          />
+        </List>
+        <Fold title='進階' sub='語言、搜尋範圍'>
+          <div className='ui-ab-f ui-c2'>
+            <Field
+              label='漫畫語言'
+              hint='先列出這個語言的來源，中文填 zh'
+              placeholder='zh'
+              value={defaultLang}
+              onChange={(event) => set({ defaultLang: event.target.value })}
+            />
+            <Unit
+              label='一次搜尋最多查幾個來源'
+              unit='個'
+              hint='越多找得越全，也越慢。最少 1 個'
+              min={1}
+              value={draft.maxSources}
+              onChange={(maxSources) => set({ maxSources })}
+            />
+          </div>
+        </Fold>
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+      <Agree
+        name='漫畫'
+        open={agreeing}
+        onClose={() => setAgreeing(false)}
+        onAgree={() => set({ enabled: true })}
+      />
+    </>
+  );
+};
+
+const BOOK_LOGIN = { none: '不用', basic: '帳號密碼', header: '自訂標頭' };
+
+const normalizeBookSource = (source: BookSource, index: number) => ({
+  id: source.id?.trim() || `source_${index + 1}`,
+  name: source.name?.trim() || `書庫 ${index + 1}`,
+  type: 'opds' as const,
+  url: source.url?.trim() || '',
+  enabled: source.enabled !== false,
+  authMode: source.authMode || 'none',
+  username: source.authMode === 'none' ? '' : source.username?.trim() || '',
+  password: source.authMode === 'none' ? '' : source.password || '',
+  headerName:
+    source.authMode === 'header' ? source.headerName?.trim() || '' : '',
+  headerValue: source.authMode === 'header' ? source.headerValue || '' : '',
+  searchTemplate: source.searchTemplate?.trim() || '',
+  preferFormat: source.preferFormat?.length
+    ? source.preferFormat
+    : (['epub', 'pdf'] as ('epub' | 'pdf')[]),
+  language: source.language?.trim() || '',
+});
+
+/** 目錄、搜尋各自拿不拿得到 */
+const testBookSource = async (source: BookSource) => {
+  const { results } = await sendJson<{
+    results: {
+      capability: { catalogSupported: boolean; searchSupported: boolean };
+    }[];
+  }>('/api/admin/opds', {
+    Enabled: true,
+    CacheTTL: 600_000,
+    Sources: [source],
+  }).catch((error) => {
+    // 訊息只寫幾個可用，真正的原因在這一筆裡
+    const why = error.data?.results?.[0]?.capability?.lastError;
+    throw why ? new Error(why) : error;
+  });
+  const { catalogSupported, searchSupported } = results[0].capability;
+  if (catalogSupported && searchSupported) {
+    return { title: '目錄、搜尋', sub: '目錄和搜尋都可以用' };
+  }
+  return catalogSupported
+    ? { title: '只有目錄', sub: '目錄可以用，這個書庫沒有提供搜尋' }
+    : { title: '只有搜尋', sub: '搜尋可以用，拿不到目錄' };
 };
 
 const OPDSConfigComponent = ({
@@ -14865,706 +13450,583 @@ const OPDSConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [cacheTTL, setCacheTTL] = useState(10 * 60 * 1000);
-  const [sources, setSources] = useState<BookSource[]>([]);
-  const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [legadoSubscriptionName, setLegadoSubscriptionName] = useState('');
-  const [legadoSubscriptionUrl, setLegadoSubscriptionUrl] = useState('');
-  const [legadoSubscriptions, setLegadoSubscriptions] = useState<
-    NonNullable<AdminConfig['OPDSConfig']>['LegadoSubscriptions']
-  >([]);
-  const [showBooksDisclaimer, setShowBooksDisclaimer] = useState(false);
-  const [booksCountdown, setBooksCountdown] = useState(10);
+  const saved = config?.OPDSConfig;
+  const sources = (saved?.Sources || []).map(normalizeBookSource);
+  const subscriptions = saved?.LegadoSubscriptions || [];
+  const { draft, set, changes, reset, settle } = useDraft({
+    enabled: saved?.Enabled || false,
+    minutes: String((saved?.CacheTTL || 600_000) / 60_000),
+  });
+  const { busy, run } = useTask();
+  const { results, check } = useChecks();
+  const editing = useEditing<BookSource>();
+  const source = editing.draft;
+  const test = useTest(JSON.stringify(source), '連不上', HOST_HINT);
+  const [agreeing, setAgreeing] = useState(false);
+  const [legado, setLegado] = useState({ name: '', url: '' });
 
-  useEffect(() => {
-    if (!config?.OPDSConfig) return;
-    setEnabled(config.OPDSConfig.Enabled || false);
-    setCacheTTL(config.OPDSConfig.CacheTTL || 10 * 60 * 1000);
-    setSources(
-      (config.OPDSConfig.Sources || []).map((item, index) => ({
-        id: item.id || `source_${index + 1}`,
-        name: item.name || `书源 ${index + 1}`,
-        type: 'opds' as const,
-        url: item.url || '',
-        enabled: item.enabled !== false,
-        authMode: item.authMode || 'none',
-        username: item.username || '',
-        password: item.password || '',
-        headerName: item.headerName || '',
-        headerValue: item.headerValue || '',
-        searchTemplate: item.searchTemplate || '',
-        preferFormat: item.preferFormat || ['epub', 'pdf'],
-        language: item.language || '',
-      }))
-    );
-    setLegadoSubscriptions(config.OPDSConfig.LegadoSubscriptions || []);
-    setEditingIndex(null);
-  }, [config]);
+  const checkSource = (item: BookSource) =>
+    void check(item.id, () => testBookSource(item));
 
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (showBooksDisclaimer && booksCountdown > 0) {
-      timer = setTimeout(() => setBooksCountdown(booksCountdown - 1), 1000);
-    }
-    return () => clearTimeout(timer);
-  }, [showBooksDisclaimer, booksCountdown]);
+  const checkAll = useRef(() => sources.forEach(checkSource));
+  useEffect(() => checkAll.current(), []);
 
-  const updateSource = (index: number, patch: Partial<BookSource>) => {
-    setSources((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
-    );
+  /** 只換掉給的那幾項，其他照存過的，不會把改到一半的也存進去 */
+  const save = async (
+    patch: Partial<NonNullable<AdminConfig['OPDSConfig']>>
+  ) => {
+    await sendJson('/api/admin/config', {
+      ...config,
+      OPDSConfig: {
+        Enabled: saved?.Enabled || false,
+        CacheTTL: saved?.CacheTTL || 600_000,
+        Sources: sources.filter((item) => !!item.url),
+        LegadoSubscriptions: subscriptions,
+        ...patch,
+      },
+    });
   };
+
+  const handleSave = () =>
+    run('save', '沒有儲存成功', async () => {
+      await save({
+        Enabled: draft.enabled,
+        CacheTTL: Math.max(
+          60_000,
+          Math.round(parseFloat(draft.minutes) * 60_000) || 600_000
+        ),
+      });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
+    });
 
   const addSource = () => {
-    setSources((prev) => {
-      const nextIndex = prev.length;
-      setEditingIndex(nextIndex);
-      return [
-        ...prev,
-        {
-          id: `source_${nextIndex + 1}`,
-          name: `书源 ${nextIndex + 1}`,
-          type: 'opds' as const,
-          url: '',
-          enabled: true,
-          authMode: 'none' as const,
-          username: '',
-          password: '',
-          headerName: '',
-          headerValue: '',
-          searchTemplate: '',
-          preferFormat: ['epub' as const, 'pdf' as const],
-          language: '',
-        },
-      ];
-    });
-  };
-
-  const removeSource = (index: number) => {
-    setSources((prev) => prev.filter((_, idx) => idx !== index));
-    setEditingIndex((prev) =>
-      prev === index ? null : prev !== null && prev > index ? prev - 1 : prev
+    let number = sources.length + 1;
+    while (sources.some((item) => item.id === `source_${number}`)) number += 1;
+    editing.open(
+      normalizeBookSource(
+        { id: `source_${number}`, name: `書庫 ${number}`, url: '' },
+        number - 1
+      )
     );
   };
 
-  const normalizeSource = (source: BookSource, index: number) => ({
-    id: source.id?.trim() || `source_${index + 1}`,
-    name: source.name?.trim() || `书源 ${index + 1}`,
-    type: 'opds' as const,
-    url: source.url?.trim() || '',
-    enabled: source.enabled !== false,
-    authMode: source.authMode || 'none',
-    username: source.authMode === 'none' ? '' : source.username?.trim() || '',
-    password: source.authMode === 'none' ? '' : source.password || '',
-    headerName:
-      source.authMode === 'header' ? source.headerName?.trim() || '' : '',
-    headerValue: source.authMode === 'header' ? source.headerValue || '' : '',
-    searchTemplate: source.searchTemplate?.trim() || '',
-    preferFormat: source.preferFormat?.length
-      ? source.preferFormat
-      : ['epub', 'pdf'],
-    language: source.language?.trim() || '',
-  });
+  const saveSource = async () => {
+    if (!source) return;
+    const at = editing.at < 0 ? sources.length : editing.at;
+    const item = normalizeBookSource(source, at);
+    if (!/^https?:\/\//i.test(item.url)) {
+      toast('書庫網址要用 http:// 或 https:// 開頭', { bad: true });
+      return;
+    }
+    if (sources.some((other, index) => index !== at && other.id === item.id)) {
+      toast(`代號「${item.id}」已經有別的書庫在用`, { bad: true });
+      return;
+    }
+    if (!(await okToSave(editing.changed('url'), test.result))) return;
+    await run('source', '沒有儲存成功', async () => {
+      const next = [...sources];
+      next[at] = item;
+      await save({ Sources: next });
+      editing.done();
+      toast(`已經儲存「${item.name}」`);
+      checkSource(item);
+      await refreshConfig();
+    });
+  };
 
-  const buildConfig = () => ({
-    Enabled: enabled,
-    CacheTTL: Math.max(60_000, cacheTTL || 10 * 60 * 1000),
-    Sources: sources.map(normalizeSource).filter((source) => !!source.url),
-    LegadoSubscriptions: legadoSubscriptions || [],
-  });
-
-  const handleSave = async () => {
-    await withLoading('saveOPDSConfig', async () => {
-      try {
-        if (!config) throw new Error('配置未加载');
-        const response = await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...config, OPDSConfig: buildConfig() }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || '保存失败');
-        showSuccess('电子书源配置已保存', showAlert);
+  const removeSource = async (item: BookSource) => {
+    if (
+      await confirmBox({
+        title: `刪除「${item.name}」？`,
+        text: '網址和登入資料會一起刪掉。之後要再用，得重新填一次。',
+        yes: '刪除書庫',
+        danger: true,
+      })
+    ) {
+      await run(`del-${item.id}`, '沒有刪除', async () => {
+        await save({ Sources: sources.filter(({ id }) => id !== item.id) });
+        toast(`已經刪除「${item.name}」`);
         await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
+      });
+    }
   };
 
-  const handleTest = async (index: number) => {
-    await withLoading(`testOPDSConfig-${index}`, async () => {
-      try {
-        const source = normalizeSource(sources[index], index);
-        if (!source.url) throw new Error('请先填写书源地址');
-        const response = await fetch('/api/admin/opds', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            Enabled: true,
-            CacheTTL: Math.max(60_000, cacheTTL || 10 * 60 * 1000),
-            Sources: [source],
-          }),
-        });
-        const data = await response.json();
-        if (!response.ok || !data.success)
-          throw new Error(data.message || data.error || '测试连接失败');
-        const result = Array.isArray(data.results) ? data.results[0] : null;
-        showSuccess(
-          result
-            ? `${result.name}: 分类${
-                result.capability.catalogSupported ? '√' : '×'
-              } / 搜索${result.capability.searchSupported ? '√' : '×'}`
-            : '测试成功',
-          showAlert
-        );
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '测试连接失败',
-          showAlert
-        );
-        throw error;
-      }
+  const toggleSource = (item: BookSource) =>
+    run(`on-${item.id}`, `「${item.name}」沒有改成功`, async () => {
+      await save({
+        Sources: sources.map((other) =>
+          other.id === item.id ? { ...other, enabled: !item.enabled } : other
+        ),
+      });
+      await refreshConfig();
     });
+
+  const importLegado = () =>
+    run('import', '沒有匯入', async () => {
+      const { subscription } = await sendJson<{
+        subscription?: { sourceCount?: number };
+      }>('/api/admin/legado-subscriptions/import', legado);
+      setLegado({ name: '', url: '' });
+      toast(`匯入了 ${subscription?.sourceCount || 0} 個來源`);
+      await refreshConfig();
+    });
+
+  const refreshLegado = async (id: string) => {
+    await run(`legado-${id}`, '沒有更新', async () => {
+      const { subscription } = await sendJson<{
+        subscription?: { sourceCount?: number };
+      }>(`/api/admin/legado-subscriptions/${encodeURIComponent(id)}/refresh`);
+      toast(`更新好了，共 ${subscription?.sourceCount || 0} 個來源`);
+    });
+    // 失敗也重讀：連不上的原因會記在這個訂閱上
+    await refreshConfig();
   };
 
-  const importLegadoSubscription = async () => {
-    await withLoading('importLegadoSubscription', async () => {
-      try {
-        const response = await fetch('/api/admin/legado-subscriptions/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: legadoSubscriptionName,
-            url: legadoSubscriptionUrl,
-          }),
-        });
-        const data = await response.json();
-        if (!response.ok || !data.success)
-          throw new Error(data.error || '导入 Legado 订阅失败');
-        setLegadoSubscriptionName('');
-        setLegadoSubscriptionUrl('');
-        showSuccess(
-          `已导入 ${data.subscription?.sourceCount || 0} 个 Legado 书源`,
-          showAlert
+  const removeLegado = async (item: (typeof subscriptions)[number]) => {
+    if (
+      await confirmBox({
+        title: `刪除「${item.name}」？`,
+        text: `裡面的 ${
+          item.sourceCount || 0
+        } 個來源會一起刪掉。之後要再用，得重新匯入。`,
+        yes: '刪除訂閱',
+        danger: true,
+      })
+    ) {
+      await run(`legado-${item.id}`, '沒有刪除', async () => {
+        await sendJson(
+          `/api/admin/legado-subscriptions/${encodeURIComponent(item.id)}`,
+          undefined,
+          'DELETE'
         );
+        toast(`已經刪除「${item.name}」`);
         await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '导入 Legado 订阅失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
+      });
+    }
   };
 
-  const refreshLegadoSubscription = async (id: string) => {
-    await withLoading(`refreshLegadoSubscription-${id}`, async () => {
-      try {
-        const response = await fetch(
-          `/api/admin/legado-subscriptions/${encodeURIComponent(id)}/refresh`,
-          { method: 'POST' }
-        );
-        const data = await response.json();
-        if (!response.ok || !data.success)
-          throw new Error(data.error || '刷新 Legado 订阅失败');
-        showSuccess(
-          `已同步 ${data.subscription?.sourceCount || 0} 个 Legado 书源`,
-          showAlert
-        );
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '刷新 Legado 订阅失败',
-          showAlert
-        );
-        throw error;
-      }
+  const toggleLegado = (item: (typeof subscriptions)[number]) =>
+    run(`on-${item.id}`, `「${item.name}」沒有改成功`, async () => {
+      await save({
+        LegadoSubscriptions: subscriptions.map((other) =>
+          other.id === item.id
+            ? { ...other, enabled: other.enabled === false }
+            : other
+        ),
+      });
+      await refreshConfig();
     });
-  };
 
-  const deleteLegadoSubscription = async (id: string) => {
-    await withLoading(`deleteLegadoSubscription-${id}`, async () => {
-      try {
-        const response = await fetch(
-          `/api/admin/legado-subscriptions/${encodeURIComponent(id)}`,
-          { method: 'DELETE' }
-        );
-        const data = await response.json();
-        if (!response.ok || !data.success)
-          throw new Error(data.error || '删除 Legado 订阅失败');
-        showSuccess('Legado 订阅已删除', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '删除 Legado 订阅失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
-  };
+  const broken = sources.filter(({ id }) => results[id]?.ok === false);
 
   return (
-    <div className='space-y-6'>
-      <div className='rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/20'>
-        <h3 className='mb-2 text-sm font-medium text-amber-900 dark:text-amber-100'>
-          关于电子书馆 / OPDS / Legado
-        </h3>
-        <div className='space-y-1 text-sm text-amber-800 dark:text-amber-200'>
-          <p>• OPDS 源手动配置。</p>
-          <p>• Legado 通过订阅 URL 导入。</p>
-        </div>
-      </div>
-
-      <div className='flex items-center justify-between border-b border-gray-200 py-3 dark:border-gray-700'>
-        <div>
-          <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-            启用电子书馆
-          </h3>
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            关闭后不会展示电子书入口。
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            if (!enabled) {
-              setShowBooksDisclaimer(true);
-              setBooksCountdown(10);
-            } else {
-              setEnabled(false);
+    <>
+      <AdminHead sub='書從哪些書庫來'>
+        <Btn icon={Plus} onClick={addSource}>
+          新增書庫
+        </Btn>
+      </AdminHead>
+      <div className='ui-ab-b'>
+        <List>
+          <Sw
+            name='開放電子書'
+            sub='關掉後，全站都看不到電子書'
+            checked={draft.enabled}
+            onChange={(enabled) =>
+              enabled ? setAgreeing(true) : set({ enabled })
             }
-          }}
-          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-            enabled ? 'bg-amber-600' : 'bg-gray-200 dark:bg-gray-700'
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-              enabled ? 'translate-x-6' : 'translate-x-1'
-            }`}
           />
-        </button>
-      </div>
-
-      {/* 电子书馆免责声明弹窗 */}
-      {showBooksDisclaimer &&
-        createPortal(
-          <div className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'>
-            <div className='bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full border border-red-200 dark:border-red-800'>
-              <div className='p-6'>
-                <div className='flex justify-center mb-4'>
-                  <AlertTriangle className='w-12 h-12 text-red-500' />
-                </div>
-
-                <h3 className='text-xl font-bold text-gray-900 dark:text-gray-100 mb-4 text-center'>
-                  免责声明
-                </h3>
-
-                <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6'>
-                  <p className='text-sm text-gray-700 dark:text-gray-300 leading-relaxed'>
-                    本功能仅供个人学习和技术研究使用，请勿将其部署在公网环境中，更不得用于任何违法违规行为。
-                    使用本功能所产生的一切法律责任由使用者自行承担，与开发者无关。
-                    启用此功能即表示您已充分理解并同意承担相应风险。
-                  </p>
-                </div>
-
-                <div className='flex gap-3 justify-center'>
-                  <button
-                    onClick={() => {
-                      setShowBooksDisclaimer(false);
-                      setBooksCountdown(10);
-                    }}
-                    className={buttonStyles.secondary}
-                  >
-                    取消
-                  </button>
-                  <button
-                    onClick={() => {
-                      setEnabled(true);
-                      setShowBooksDisclaimer(false);
-                      setBooksCountdown(10);
-                    }}
-                    disabled={booksCountdown > 0}
-                    className={
-                      booksCountdown > 0
-                        ? buttonStyles.disabled
-                        : buttonStyles.danger
+        </List>
+        <h3 className='ui-lt'>書庫</h3>
+        {sources.length ? (
+          <>
+            <p className='ui-dim'>
+              <span className='ui-num'>{sources.length}</span> 個書庫，
+              <span className='ui-num'>
+                {sources.filter((item) => item.enabled).length}
+              </span>{' '}
+              個開放{'　'}
+              <span className='ui-aa-nb'>開關撥了就生效</span>
+            </p>
+            <div className='ui-ab-tb'>
+              <Tbl
+                head={['名稱', '拿得到什麼', '登入', '開放', '']}
+                rows={sources.map((item, index) => {
+                  const result = results[item.id];
+                  return {
+                    id: item.id,
+                    label: item.name,
+                    cells: [
+                      <>
+                        {item.name}
+                        <small className='ui-ab-u'>
+                          {item.url.replace(/^https?:\/\//, '')}
+                        </small>
+                      </>,
+                      result ? (
+                        <Badge
+                          kind={
+                            !result.ok
+                              ? 'bad'
+                              : result.title === '目錄、搜尋'
+                              ? 'ok'
+                              : 'warn'
+                          }
+                          icon={
+                            !result.ok
+                              ? CircleAlert
+                              : result.title === '目錄、搜尋'
+                              ? CircleCheck
+                              : AlertTriangle
+                          }
+                        >
+                          {result.title}
+                        </Badge>
+                      ) : (
+                        <span className='ui-dim'>檢查中</span>
+                      ),
+                      BOOK_LOGIN[item.authMode],
+                      <RowSw
+                        key='on'
+                        name={item.name}
+                        checked={item.enabled !== (busy === `on-${item.id}`)}
+                        disabled={!!busy}
+                        onChange={() => void toggleSource(item)}
+                      />,
+                      <>
+                        <Btn sm onClick={() => editing.open(item, index)}>
+                          編輯
+                        </Btn>
+                        <More
+                          name={item.name}
+                          items={[
+                            {
+                              icon: PlugZap,
+                              label: '測試連線',
+                              onClick: () => checkSource(item),
+                            },
+                            {
+                              icon: Trash2,
+                              label: '刪除…',
+                              danger: true,
+                              onClick: () => void removeSource(item),
+                            },
+                          ]}
+                        />
+                      </>,
+                    ],
+                  };
+                })}
+              />
+            </div>
+          </>
+        ) : (
+          <Empty
+            icon={Library}
+            title='還沒有書庫'
+            acts={
+              <Btn icon={Plus} onClick={addSource}>
+                新增書庫
+              </Btn>
+            }
+          >
+            填一個 OPDS 書庫的網址，書就會出現在電子書裡。
+          </Empty>
+        )}
+        {broken.map((item) => (
+          <Note
+            key={item.id}
+            kind='bad'
+            title={`「${item.name}」連不上`}
+            acts={
+              <>
+                <Btn sm onClick={() => checkSource(item)}>
+                  重新測試
+                </Btn>
+                <Btn
+                  sm
+                  onClick={() => editing.open(item, sources.indexOf(item))}
+                >
+                  改設定
+                </Btn>
+                <Detail>{results[item.id]?.sub}</Detail>
+              </>
+            }
+          >
+            可能是對方關機，或密碼、金鑰過期。先問管理的人，再按重新測試。
+          </Note>
+        ))}
+        <Fold
+          title='Legado 訂閱'
+          sub={
+            subscriptions.length ? (
+              <>
+                {'實驗中　已匯入 '}
+                <span className='ui-num'>{subscriptions.length}</span> 個
+              </>
+            ) : (
+              '實驗中　還沒有匯入'
+            )
+          }
+        >
+          <p className='ui-dim'>實驗中，只支援一部分寫法簡單的訂閱。</p>
+          <div className='ui-ab-b' data-now>
+            <div className='ui-ab-f ui-c2'>
+              <Field
+                label='訂閱網址'
+                type='url'
+                placeholder='https://example.com/books.json'
+                value={legado.url}
+                onChange={(event) =>
+                  setLegado({ ...legado, url: event.target.value })
+                }
+              />
+              <Field
+                label='名稱（可不填）'
+                placeholder='例如：朋友的書源'
+                value={legado.name}
+                onChange={(event) =>
+                  setLegado({ ...legado, name: event.target.value })
+                }
+              />
+            </div>
+            <div>
+              <Btn
+                sm
+                icon={Download}
+                busy={busy === 'import'}
+                disabled={!legado.url.trim() || !!busy}
+                onClick={() => void importLegado()}
+              >
+                匯入訂閱
+              </Btn>
+            </div>
+            {subscriptions.length > 0 && (
+              <List>
+                {subscriptions.map((item) => (
+                  <Row
+                    key={item.id}
+                    name={item.name}
+                    sub={
+                      <>
+                        <span className='ui-ab-u'>
+                          {item.url.replace(/^https?:\/\//, '')}
+                        </span>
+                        {item.lastError ? (
+                          <span className='ui-bad-t'>
+                            上次更新時連不上，還在用舊的{' '}
+                            <span className='ui-num'>
+                              {item.sourceCount || 0}
+                            </span>{' '}
+                            個來源（{item.lastError}）
+                          </span>
+                        ) : (
+                          <>
+                            <span className='ui-num'>
+                              {item.sourceCount || 0}
+                            </span>{' '}
+                            個來源
+                            {item.lastSuccessAt && (
+                              <>
+                                {'　'}
+                                {whenText(item.lastSuccessAt)} 更新
+                              </>
+                            )}
+                          </>
+                        )}
+                      </>
                     }
                   >
-                    {booksCountdown > 0
-                      ? `确认 (${booksCountdown}s)`
-                      : '确认启用'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      <div>
-        <label className='mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300'>
-          Feed 缓存时长（毫秒）
-        </label>
-        <input
-          type='number'
-          min='60000'
-          value={cacheTTL}
-          onChange={(e) =>
-            setCacheTTL(parseInt(e.target.value) || 10 * 60 * 1000)
-          }
-          className='w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
+                    <RowSw
+                      name={item.name}
+                      checked={
+                        (item.enabled !== false) !== (busy === `on-${item.id}`)
+                      }
+                      disabled={!!busy}
+                      onChange={() => void toggleLegado(item)}
+                    />
+                    <Btn
+                      sm
+                      busy={busy === `legado-${item.id}`}
+                      disabled={!!busy}
+                      aria-label={`更新${item.name}`}
+                      onClick={() => void refreshLegado(item.id)}
+                    >
+                      更新
+                    </Btn>
+                    <Btn
+                      sm
+                      kind='dt'
+                      disabled={!!busy}
+                      aria-label={`刪除${item.name}`}
+                      onClick={() => void removeLegado(item)}
+                    >
+                      刪除…
+                    </Btn>
+                  </Row>
+                ))}
+              </List>
+            )}
+          </div>
+        </Fold>
+        <Fold title='進階' sub='目錄更新時間'>
+          <div className='ui-ab-f ui-c2 ui-aa-num'>
+            <Unit
+              label='書庫目錄多久重新抓一次'
+              unit='分鐘'
+              hint='最短 1 分鐘。越短越新，書庫的負擔也越大'
+              min={1}
+              value={draft.minutes}
+              onChange={(minutes) => set({ minutes })}
+            />
+          </div>
+        </Fold>
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
         />
       </div>
-
-      <div className='rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/20'>
-        <div className='mb-3 flex items-center justify-between gap-3'>
-          <div>
-            <h4 className='text-sm font-medium text-amber-900 dark:text-amber-100'>
-              Legado 订阅
-            </h4>
-            <p className='mt-1 text-xs text-amber-800 dark:text-amber-200'>
-              目前处于实验性阶段，仅支持部分简单订阅。
-            </p>
-          </div>
-          <button
-            type='button'
-            onClick={importLegadoSubscription}
-            disabled={
-              !legadoSubscriptionUrl.trim() ||
-              isLoading('importLegadoSubscription')
-            }
-            className={buttonStyles.primarySmall}
-          >
-            {isLoading('importLegadoSubscription') ? '导入中...' : '导入订阅'}
-          </button>
-        </div>
-        <div className='grid grid-cols-1 gap-3 md:grid-cols-2'>
-          <input
-            type='text'
-            value={legadoSubscriptionName}
-            onChange={(e) => setLegadoSubscriptionName(e.target.value)}
-            placeholder='订阅名称（可选）'
-            className='rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-amber-800 dark:bg-gray-900 dark:text-gray-100'
-          />
-          <input
-            type='text'
-            value={legadoSubscriptionUrl}
-            onChange={(e) => setLegadoSubscriptionUrl(e.target.value)}
-            placeholder='https://example.com/bookSource.json'
-            className='rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-amber-800 dark:bg-gray-900 dark:text-gray-100'
-          />
-        </div>
-        <div className='mt-4 space-y-2'>
-          {(legadoSubscriptions || []).length === 0 ? (
-            <div className='text-xs text-amber-800 dark:text-amber-200'>
-              暂无 Legado 订阅。
-            </div>
-          ) : (
-            (legadoSubscriptions || []).map((sub) => (
-              <div
-                key={sub.id}
-                className='rounded-lg border border-amber-200 bg-white p-3 text-sm dark:border-amber-800 dark:bg-gray-900'
-              >
-                <div className='flex flex-wrap items-start justify-between gap-3'>
-                  <div className='min-w-0 flex-1'>
-                    <div className='font-medium text-gray-900 dark:text-gray-100'>
-                      {sub.name}
-                    </div>
-                    <div className='mt-1 break-all text-xs text-gray-500 dark:text-gray-400'>
-                      {sub.url}
-                    </div>
-                    <div className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                      源数量：{sub.sourceCount || 0} · 上次同步：
-                      {sub.lastSuccessAt
-                        ? new Date(sub.lastSuccessAt).toLocaleString()
-                        : '-'}
-                    </div>
-                    {sub.lastError ? (
-                      <div className='mt-1 text-xs text-red-500'>
-                        {sub.lastError}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    <button
-                      type='button'
-                      onClick={() =>
-                        setLegadoSubscriptions((prev) =>
-                          (prev || []).map((item) =>
-                            item.id === sub.id
-                              ? { ...item, enabled: item.enabled === false }
-                              : item
-                          )
-                        )
-                      }
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                        sub.enabled !== false
-                          ? 'bg-green-600'
-                          : 'bg-gray-200 dark:bg-gray-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          sub.enabled !== false
-                            ? 'translate-x-6'
-                            : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => refreshLegadoSubscription(sub.id)}
-                      disabled={isLoading(
-                        `refreshLegadoSubscription-${sub.id}`
-                      )}
-                      className={buttonStyles.secondarySmall}
-                    >
-                      {isLoading(`refreshLegadoSubscription-${sub.id}`)
-                        ? '同步中...'
-                        : '同步'}
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => deleteLegadoSubscription(sub.id)}
-                      disabled={isLoading(`deleteLegadoSubscription-${sub.id}`)}
-                      className={buttonStyles.dangerSmall}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-
-      <div className='space-y-4'>
-        <div className='flex items-center justify-between'>
-          <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-            OPDS 书源列表
-          </h3>
-          <button
-            type='button'
-            onClick={addSource}
-            className={buttonStyles.primary}
-          >
-            <Plus size={16} className='mr-1 inline' />
-            添加 OPDS
-          </button>
-        </div>
-        {sources.length === 0 ? (
-          <div className='rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400'>
-            暂无 OPDS 书源。
-          </div>
-        ) : null}
-        <div className='space-y-3'>
-          {sources.map((source, index) => {
-            const isEditing = editingIndex === index;
-            return (
-              <div
-                key={`opds-source-${index}`}
-                className='rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900'
-              >
-                <div className='flex flex-wrap items-start justify-between gap-3'>
-                  <div className='min-w-0 flex-1'>
-                    <div className='font-medium text-gray-900 dark:text-gray-100'>
-                      {source.name || `书源 ${index + 1}`}
-                    </div>
-                    <div className='mt-1 break-all text-xs text-gray-500 dark:text-gray-400'>
-                      {source.url || '-'}
-                    </div>
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    <button
-                      type='button'
-                      onClick={() =>
-                        updateSource(index, {
-                          enabled: source.enabled === false,
-                        })
-                      }
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                        source.enabled !== false
-                          ? 'bg-green-600'
-                          : 'bg-gray-200 dark:bg-gray-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          source.enabled !== false
-                            ? 'translate-x-6'
-                            : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => handleTest(index)}
-                      disabled={isLoading(`testOPDSConfig-${index}`)}
-                      className={buttonStyles.primarySmall}
-                    >
-                      {isLoading(`testOPDSConfig-${index}`)
-                        ? '测试中...'
-                        : '测试'}
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => setEditingIndex(isEditing ? null : index)}
-                      className={buttonStyles.secondarySmall}
-                    >
-                      {isEditing ? '收起' : '编辑'}
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => removeSource(index)}
-                      className={buttonStyles.dangerSmall}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </div>
-                {isEditing ? (
-                  <div className='mt-4 grid grid-cols-1 gap-4 border-t border-gray-200 pt-4 dark:border-gray-700 md:grid-cols-2'>
-                    <input
-                      type='text'
-                      value={source.id}
-                      onChange={(e) =>
-                        updateSource(index, { id: e.target.value })
-                      }
-                      placeholder='书源 ID'
-                      className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                    />
-                    <input
-                      type='text'
-                      value={source.name}
-                      onChange={(e) =>
-                        updateSource(index, { name: e.target.value })
-                      }
-                      placeholder='书源名称'
-                      className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                    />
-                    <input
-                      type='text'
-                      value={source.url}
-                      onChange={(e) =>
-                        updateSource(index, { url: e.target.value })
-                      }
-                      placeholder='https://example.com/opds'
-                      className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 md:col-span-2'
-                    />
-                    <select
-                      value={source.authMode || 'none'}
-                      onChange={(e) =>
-                        updateSource(index, {
-                          authMode: e.target.value as BookSource['authMode'],
-                        })
-                      }
-                      className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                    >
-                      <option value='none'>无认证</option>
-                      <option value='basic'>Basic Auth</option>
-                      <option value='header'>自定义 Header</option>
-                    </select>
-                    <input
-                      type='text'
-                      value={source.language || ''}
-                      onChange={(e) =>
-                        updateSource(index, { language: e.target.value })
-                      }
-                      placeholder='语言 zh / en'
-                      className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                    />
-                    <input
-                      type='text'
-                      value={source.searchTemplate || ''}
-                      onChange={(e) =>
-                        updateSource(index, { searchTemplate: e.target.value })
-                      }
-                      placeholder='搜索模板 https://...{searchTerms}'
-                      className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 md:col-span-2'
-                    />
-                    {source.authMode === 'basic' ? (
-                      <>
-                        <input
-                          type='text'
-                          value={source.username || ''}
-                          onChange={(e) =>
-                            updateSource(index, { username: e.target.value })
-                          }
-                          placeholder='用户名'
-                          className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                        />
-                        <input
-                          type='password'
-                          value={source.password || ''}
-                          onChange={(e) =>
-                            updateSource(index, { password: e.target.value })
-                          }
-                          placeholder='密码'
-                          className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                        />
-                      </>
-                    ) : null}
-                    {source.authMode === 'header' ? (
-                      <>
-                        <input
-                          type='text'
-                          value={source.headerName || ''}
-                          onChange={(e) =>
-                            updateSource(index, { headerName: e.target.value })
-                          }
-                          placeholder='Header 名称'
-                          className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                        />
-                        <input
-                          type='password'
-                          value={source.headerValue || ''}
-                          onChange={(e) =>
-                            updateSource(index, { headerValue: e.target.value })
-                          }
-                          placeholder='Header 值'
-                          className='rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-                        />
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className='flex gap-3'>
-        <button
-          onClick={handleSave}
-          disabled={isLoading('saveOPDSConfig')}
-          className={buttonStyles.success}
-        >
-          {isLoading('saveOPDSConfig') ? '保存中...' : '保存电子书源配置'}
-        </button>
-      </div>
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+      <Agree
+        name='電子書'
+        open={agreeing}
+        onClose={() => setAgreeing(false)}
+        onAgree={() => set({ enabled: true })}
       />
-    </div>
+      {source && (
+        <Sheet
+          open
+          onClose={editing.close}
+          title={editing.at < 0 ? '新增書庫' : '編輯書庫'}
+          foot={
+            <Btn
+              kind='p'
+              busy={busy === 'source'}
+              onClick={() => void saveSource()}
+            >
+              儲存
+            </Btn>
+          }
+        >
+          <div className='ui-ab-b'>
+            <div className='ui-ab-f ui-c2'>
+              <Field
+                label='名稱'
+                value={source.name}
+                onChange={(event) => editing.set({ name: event.target.value })}
+              />
+              <Field
+                label='代號'
+                hint='英文和數字，不能和其他書庫一樣'
+                value={source.id}
+                onChange={(event) => editing.set({ id: event.target.value })}
+              />
+            </div>
+            <div className='ui-ab-f'>
+              <Field
+                label='書庫網址'
+                type='url'
+                hint='書庫的 OPDS 目錄網址'
+                placeholder='https://example.com/opds'
+                value={source.url}
+                onChange={(event) => editing.set({ url: event.target.value })}
+              />
+              <Pick
+                label='怎麼登入'
+                value={source.authMode || 'none'}
+                options={[
+                  { value: 'none', label: '不用登入' },
+                  {
+                    value: 'basic',
+                    label: '帳號密碼',
+                    body: (
+                      <div className='ui-ab-f ui-c2'>
+                        <Field
+                          label='帳號'
+                          autoComplete='off'
+                          value={source.username}
+                          onChange={(event) =>
+                            editing.set({ username: event.target.value })
+                          }
+                        />
+                        <Secret
+                          label='密碼'
+                          value={source.password || ''}
+                          onChange={(password) => editing.set({ password })}
+                        />
+                      </div>
+                    ),
+                  },
+                  {
+                    value: 'header',
+                    label: '自訂標頭',
+                    body: (
+                      <div className='ui-ab-f ui-c2'>
+                        <Field
+                          label='標頭名稱'
+                          placeholder='X-Example-Key'
+                          value={source.headerName}
+                          onChange={(event) =>
+                            editing.set({ headerName: event.target.value })
+                          }
+                        />
+                        <Secret
+                          label='標頭內容'
+                          value={source.headerValue || ''}
+                          onChange={(headerValue) =>
+                            editing.set({ headerValue })
+                          }
+                        />
+                      </div>
+                    ),
+                  },
+                ]}
+                onChange={(authMode) => editing.set({ authMode })}
+              />
+            </div>
+            <TestRow
+              result={
+                test.result?.ok
+                  ? { ...test.result, title: '已連上' }
+                  : test.result
+              }
+              busy={test.busy}
+              idleSub={source.url.trim() ? undefined : '填好網址再按'}
+              disabled={!source.url.trim()}
+              onTest={() =>
+                void test.run(() =>
+                  testBookSource(normalizeBookSource(source, 0))
+                )
+              }
+            />
+            <Fold title='進階' sub='語言、搜尋網址'>
+              <div className='ui-ab-f ui-c2'>
+                <Field
+                  label='書的語言'
+                  placeholder='zh'
+                  value={source.language}
+                  onChange={(event) =>
+                    editing.set({ language: event.target.value })
+                  }
+                />
+                <Field
+                  label='搜尋網址'
+                  hint='通常不用填，書庫沒說怎麼搜尋時才要。{searchTerms} 會換成搜尋的字'
+                  placeholder='https://example.com/search?q={searchTerms}'
+                  value={source.searchTemplate}
+                  onChange={(event) =>
+                    editing.set({ searchTemplate: event.target.value })
+                  }
+                />
+              </div>
+            </Fold>
+          </div>
+        </Sheet>
+      )}
+    </>
   );
 };
 
@@ -15575,243 +14037,184 @@ const XiaoyaConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [serverURL, setServerURL] = useState('');
-  const [token, setToken] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [disableVideoPreview, setDisableVideoPreview] = useState(false);
+  const saved = config?.XiaoyaConfig;
+  const { draft, set, changes, changed, reset, settle } = useDraft({
+    enabled: saved?.Enabled || false,
+    serverURL: saved?.ServerURL || '',
+    login: saved?.Token || !saved?.Username ? 'token' : 'account',
+    token: saved?.Token || '',
+    username: saved?.Username || '',
+    password: saved?.Password || '',
+    original: saved?.DisableVideoPreview || false,
+  });
+  const { busy, run } = useTask();
+  const login = {
+    ServerURL: draft.serverURL,
+    // 伺服器有金鑰就先用金鑰，選帳號密碼時要清掉
+    Token: draft.login === 'token' ? draft.token : '',
+    Username: draft.username,
+    Password: draft.password,
+  };
+  const test = useTest(JSON.stringify(login), '連不上', HOST_HINT);
 
-  useEffect(() => {
-    if (config?.XiaoyaConfig) {
-      setEnabled(config.XiaoyaConfig.Enabled || false);
-      setServerURL(config.XiaoyaConfig.ServerURL || '');
-      setToken(config.XiaoyaConfig.Token || '');
-      setUsername(config.XiaoyaConfig.Username || '');
-      setPassword(config.XiaoyaConfig.Password || '');
-      setDisableVideoPreview(config.XiaoyaConfig.DisableVideoPreview || false);
-    }
-  }, [config]);
+  const handleTest = () =>
+    test.run(async () => {
+      await sendJson('/api/admin/xiaoya', { action: 'test', ...login });
+      return { title: '已連上', sub: '讀得到資料夾，可以開放了' };
+    });
 
   const handleSave = async () => {
-    await withLoading('saveXiaoya', async () => {
-      try {
-        const response = await fetch('/api/admin/xiaoya', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'save',
-            Enabled: enabled,
-            ServerURL: serverURL,
-            Token: token,
-            Username: username,
-            Password: password,
-            DisableVideoPreview: disableVideoPreview,
-          }),
-        });
-
-        if (!response.ok) {
-          const data = await response.json();
-          throw new Error(data.error || '保存失败');
-        }
-
-        showSuccess('保存成功', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
-  };
-
-  const handleTest = async () => {
-    await withLoading('testXiaoya', async () => {
-      try {
-        const response = await fetch('/api/admin/xiaoya', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'test',
-            ServerURL: serverURL,
-            Token: token,
-            Username: username,
-            Password: password,
-          }),
-        });
-
-        const data = await response.json();
-        if (data.success) {
-          showSuccess('连接成功', showAlert);
-        } else {
-          showError(data.message || '连接失败', showAlert);
-        }
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '连接失败',
-          showAlert
-        );
-        throw error;
-      }
+    if (draft.enabled && !draft.serverURL.trim()) {
+      toast('要開放小雅，先填它的網址', { bad: true });
+      return;
+    }
+    if (
+      !(await okToSave(changed('serverURL') && !!draft.serverURL, test.result))
+    ) {
+      return;
+    }
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/xiaoya', {
+        action: 'save',
+        Enabled: draft.enabled,
+        ...login,
+        DisableVideoPreview: draft.original,
+      });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
   return (
-    <div className='space-y-6'>
-      <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
-        <h3 className='text-sm font-medium text-blue-900 dark:text-blue-100 mb-2'>
-          关于小雅
-        </h3>
-        <div className='text-sm text-blue-800 dark:text-blue-200 space-y-1'>
-          <p>• 小雅是基于 Alist 的网盘资源聚合服务</p>
-          <p>
-            • 支持文件夹名自动识别 TMDb ID（格式：标题 (年份) {'{tmdb-id}'}）
-          </p>
-          <p>• 支持 NFO 文件元数据（poster.jpg、background.jpg）</p>
-          <p>• 按需加载，无需全量扫描</p>
-        </div>
-      </div>
-
-      <div className='space-y-4'>
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              启用小雅功能
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              关闭后将不显示小雅入口
-            </p>
-          </div>
-          <button
-            onClick={() => setEnabled(!enabled)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                enabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            Alist 服务器地址
-          </label>
-          <input
-            type='text'
-            value={serverURL}
-            onChange={(e) => setServerURL(e.target.value)}
-            placeholder='http://localhost:5244'
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-          />
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            小雅 Alist 服务器的完整地址
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            Token（推荐）
-          </label>
-          <input
-            type='password'
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder='可选，使用 Token 认证'
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-          />
-        </div>
-
-        <div className='grid grid-cols-2 gap-4'>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              用户名
-            </label>
-            <input
-              type='text'
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder='可选，用户名密码认证'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              密码
-            </label>
-            <input
-              type='password'
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder='可选'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-        </div>
-
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              禁用预览视频
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              开启后将直接返回直连链接，不使用视频预览流
-            </p>
-          </div>
-          <button
-            onClick={() => setDisableVideoPreview(!disableVideoPreview)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              disableVideoPreview
-                ? 'bg-blue-600'
-                : 'bg-gray-200 dark:bg-gray-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                disableVideoPreview ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div className='flex gap-3'>
-          <button
-            onClick={handleTest}
-            disabled={!serverURL || isLoading('testXiaoya')}
-            className={buttonStyles.primary}
-          >
-            {isLoading('testXiaoya') ? '测试中...' : '测试连接'}
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={isLoading('saveXiaoya')}
-            className={buttonStyles.success}
-          >
-            {isLoading('saveXiaoya') ? '保存中...' : '保存配置'}
-          </button>
-        </div>
-      </div>
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+    <>
+      <AdminHead
+        sub={
+          !saved?.ServerURL
+            ? '還沒設定'
+            : saved.Enabled
+            ? '在私人影庫裡看小雅的影片'
+            : '設定好了，還沒開放'
+        }
       />
-    </div>
+      <Cols
+        side={
+          <>
+            <Steps title='要準備什麼'>
+              {[
+                '一台已經架好的小雅。',
+                '它的網址，還有金鑰或帳號密碼。',
+              ]}
+            </Steps>
+            <h3 className='ui-lt'>海報從哪裡來</h3>
+            <p className='ui-dim'>
+              資料夾名稱裡有 TMDB 編號，例如「夜航燈塔 (2026)
+              {' {tmdb-000000}'}」，就會自動對到海報和簡介。資料夾裡有 NFO
+              檔和圖片時，直接用裡面的。
+            </p>
+          </>
+        }
+      >
+        <p>
+          小雅是別人整理好的影片目錄。接上後，私人影庫會多一個「小雅」，點開哪個資料夾才讀哪個，不用先掃描。
+        </p>
+        <ol className='ui-ab-st'>
+          <li>
+            <h3>填小雅的網址</h3>
+            <Field
+              aria-label='小雅的網址'
+              type='url'
+              hint='你架的小雅 Alist 網址，連接埠也要寫'
+              placeholder='https://xiaoya.example.com'
+              value={draft.serverURL}
+              onChange={(event) => set({ serverURL: event.target.value })}
+            />
+          </li>
+          <li>
+            <h3>選登入方式</h3>
+            <Pick
+              label='小雅怎麼登入'
+              hideLabel
+              value={draft.login}
+              options={[
+                {
+                  value: 'token',
+                  label: '金鑰（建議）',
+                  body: (
+                    <Secret
+                      label='金鑰'
+                      hint='在小雅的 Alist 後台「設定」裡複製'
+                      value={draft.token}
+                      onChange={(token) => set({ token })}
+                    />
+                  ),
+                },
+                {
+                  value: 'account',
+                  label: '帳號密碼',
+                  body: (
+                    <div className='ui-ab-f ui-c2'>
+                      <Field
+                        label='帳號'
+                        autoComplete='off'
+                        placeholder='還沒填'
+                        value={draft.username}
+                        onChange={(event) =>
+                          set({ username: event.target.value })
+                        }
+                      />
+                      <Secret
+                        label='密碼'
+                        hint='沒設密碼就留空'
+                        value={draft.password}
+                        onChange={(password) => set({ password })}
+                      />
+                    </div>
+                  ),
+                },
+              ]}
+              onChange={(value) => set({ login: value })}
+            />
+          </li>
+          <li>
+            <h3>測試看看</h3>
+            <TestRow
+              result={test.result}
+              busy={test.busy}
+              idleSub={draft.serverURL ? undefined : '填好網址再按'}
+              disabled={!draft.serverURL}
+              onTest={() => void handleTest()}
+            />
+          </li>
+        </ol>
+        <List>
+          <Sw
+            name='開放小雅'
+            sub='測試連得上，再打開'
+            checked={draft.enabled}
+            onChange={(enabled) => set({ enabled })}
+          />
+        </List>
+        <Fold title='進階' sub='畫質'>
+          <List>
+            <Sw
+              name='直接播原始檔'
+              sub='不用小雅的預覽畫質。畫質最好，也最吃網路'
+              checked={draft.original}
+              onChange={(original) => set({ original })}
+            />
+          </List>
+        </Fold>
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+    </>
   );
 };
-
 
 // Telegram Bot 配置组件
 const TelegramConfigComponent = ({
@@ -15821,237 +14224,271 @@ const TelegramConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [botToken, setBotToken] = useState('');
-  const [botUsername, setBotUsername] = useState('');
-  const [webhookSecret, setWebhookSecret] = useState('');
-  const [apiProxy, setApiProxy] = useState('');
-  const [apiBaseUrl, setApiBaseUrl] = useState('');
-  const [loginEnabled, setLoginEnabled] = useState(true);
-  const [bindingEnabled, setBindingEnabled] = useState(true);
-  const [registrationEnabled, setRegistrationEnabled] = useState(false);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [defaultNotifications, setDefaultNotifications] = useState(true);
-  const [testChatId, setTestChatId] = useState('');
-
-  useEffect(() => {
-    const telegram = config?.TelegramConfig;
-    if (telegram) {
-      setEnabled(Boolean(telegram.enabled));
-      setBotToken(telegram.botToken || '');
-      setBotUsername(telegram.botUsername || '');
-      setWebhookSecret(telegram.webhookSecret || '');
-      setApiProxy(telegram.apiProxy || '');
-      setApiBaseUrl(telegram.apiBaseUrl || '');
-      setLoginEnabled(telegram.loginEnabled !== false);
-      setBindingEnabled(telegram.bindingEnabled !== false);
-      setRegistrationEnabled(telegram.registrationEnabled === true);
-      setNotificationsEnabled(telegram.notificationsEnabled !== false);
-      setDefaultNotifications(telegram.defaultNotifications !== false);
-    }
-  }, [config]);
-
-  const buildConfig = (): AdminConfig['TelegramConfig'] => ({
-    enabled,
-    botToken,
-    botUsername: botUsername.replace(/^@/, ''),
-    webhookSecret,
-    apiProxy,
-    apiBaseUrl,
-    loginEnabled,
-    bindingEnabled,
-    registrationEnabled,
-    notificationsEnabled,
-    defaultNotifications,
+  const saved = config?.TelegramConfig;
+  const { draft, set, changes, reset, settle } = useDraft({
+    enabled: Boolean(saved?.enabled),
+    botToken: saved?.botToken || '',
+    botUsername: saved?.botUsername || '',
+    webhookSecret: saved?.webhookSecret || '',
+    apiProxy: saved?.apiProxy || '',
+    apiBaseUrl: saved?.apiBaseUrl || '',
+    loginEnabled: saved?.loginEnabled !== false,
+    bindingEnabled: saved?.bindingEnabled !== false,
+    registrationEnabled: saved?.registrationEnabled === true,
+    notificationsEnabled: saved?.notificationsEnabled !== false,
+    defaultNotifications: saved?.defaultNotifications !== false,
   });
+  const { busy, run } = useTask();
+  const [chatId, setChatId] = useState('');
+  const { enabled, botToken, botUsername, webhookSecret } = draft;
+  const { apiProxy, apiBaseUrl } = draft;
+  const next = { ...draft, botUsername: botUsername.trim().replace(/^@/, '') };
+  const origin = window.location.origin;
+  const webhook = `${origin}/api/telegram/webhook/`;
+  const hook = useTest(
+    JSON.stringify([botToken, webhookSecret, apiProxy, apiBaseUrl]),
+    '沒有設定成功'
+  );
+  const test = useTest(
+    JSON.stringify([chatId, botToken, apiProxy, apiBaseUrl]),
+    '沒有傳出去',
+    '先檢查金鑰和 Chat ID。對方要先傳過訊息給機器人，它才傳得過去'
+  );
 
   const handleSave = async () => {
-    await withLoading('saveTelegram', async () => {
-      try {
-        const response = await fetch('/api/admin/telegram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'save', config: buildConfig() }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || '保存失败');
-        showSuccess('Telegram 配置保存成功', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(error instanceof Error ? error.message : '保存失败', showAlert);
-        throw error;
-      }
-    });
-  };
-
-  const handleSetWebhook = async () => {
-    await withLoading('setTelegramWebhook', async () => {
-      try {
-        if (!enabled) {
-          throw new Error('请先开启 Telegram Bot');
-        }
-        if (!botToken.trim() || !botUsername.trim() || !webhookSecret.trim()) {
-          throw new Error('请先填写 Bot Token、Bot 用户名 和 Webhook Secret');
-        }
-
-        const webhookUrlValue = webhookSecret === '******'
-          ? ''
-          : `${window.location.origin}/api/telegram/webhook/${webhookSecret}`;
-        const response = await fetch('/api/admin/telegram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'set_webhook',
-            config: buildConfig(),
-            webhookUrl: webhookUrlValue,
-            origin: window.location.origin,
-          }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          const telegramDetail = data.telegram
-            ? `（HTTP ${data.telegram.status || '-'}，响应：${data.telegram.body || data.telegram.statusText || '-'}）`
-            : '';
-          throw new Error(`${data.error || 'Webhook 设置失败'}${telegramDetail}`);
-        }
-        showSuccess('Webhook 设置成功', showAlert);
-      } catch (error) {
-        showError(error instanceof Error ? error.message : 'Webhook 设置失败', showAlert);
-        throw error;
-      }
-    });
-  };
-
-  const handleTest = async () => {
-    if (!testChatId.trim()) {
-      showError('请输入测试 Chat ID', showAlert);
+    if (enabled && (!botToken.trim() || !next.botUsername)) {
+      toast('要開放 Telegram，先填機器人的帳號和金鑰', { bad: true });
       return;
     }
-
-    await withLoading('testTelegram', async () => {
-      try {
-        const response = await fetch('/api/admin/telegram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'test', config: buildConfig(), testChatId: testChatId.trim() }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || '发送失败');
-        showSuccess('测试消息发送成功', showAlert);
-      } catch (error) {
-        showError(error instanceof Error ? error.message : '发送失败', showAlert);
-        throw error;
-      }
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/telegram', { action: 'save', config: next });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
-  const webhookUrl = webhookSecret
-    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/api/telegram/webhook/${webhookSecret === '******' ? '<secret>' : webhookSecret}`
-    : '';
+  const handleSetWebhook = () =>
+    hook.run(async () => {
+      if (!enabled) throw new Error('先打開「開放 Telegram」再按');
+      if (!botToken.trim() || !next.botUsername || !webhookSecret.trim()) {
+        throw new Error('先填好下面的帳號、金鑰和接收暗號再按');
+      }
+      return sendJson('/api/admin/telegram', {
+        action: 'set_webhook',
+        config: next,
+        webhookUrl: `${webhook}${webhookSecret}`,
+        origin,
+      }).then(
+        () => ({ title: '設定好了' }),
+        (error) => {
+          const { status, body, statusText } = error.data?.telegram ?? {};
+          return {
+            ok: false,
+            title: '沒有設定成功',
+            sub: '先檢查金鑰對不對。Telegram 只收 https 開頭的網址；主機連不到 Telegram 的話，要填「進階」裡的代理伺服器',
+            raw: status
+              ? `${error.message}（Telegram 回應 ${status}：${
+                  body || statusText || '沒有說明'
+                }）`
+              : error.message,
+          };
+        }
+      );
+    });
+
+  const handleTest = () =>
+    test.run(async () => {
+      await sendJson('/api/admin/telegram', {
+        action: 'test',
+        config: next,
+        testChatId: chatId.trim(),
+      });
+      return { title: '傳出去了', sub: '到 Telegram 看看有沒有收到' };
+    });
+
+  const copyWebhook = async () => {
+    try {
+      await navigator.clipboard.writeText(`${webhook}${webhookSecret}`);
+      toast('已經複製');
+    } catch {
+      toast('沒有複製成功，瀏覽器不讓這個網站複製', { bad: true });
+    }
+  };
+
+  const hookButton = (
+    <Btn sm busy={hook.busy} onClick={() => void handleSetWebhook()}>
+      一鍵設定
+    </Btn>
+  );
 
   return (
-    <div className='space-y-6'>
-      <div className='bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800 rounded-lg p-4'>
-        <h3 className='text-sm font-medium text-sky-900 dark:text-sky-100 mb-2'>
-          关于 Telegram Bot
-        </h3>
-        <div className='text-sm text-sky-800 dark:text-sky-200 space-y-1'>
-          <p>• 支持用户绑定 Telegram、快捷确认登录和站内通知推送</p>
-          <p>• 开启 Telegram 注册后，用户可在 Bot 中发送 /register 用户名 密码 注册账号</p>
-          <p>• Webhook 地址需在 Telegram Bot API 中手动设置</p>
-          <p>• Bot Token 和 Webhook Secret 仅服务端保存，不会暴露给前端</p>
-        </div>
-      </div>
-
-      <div className='space-y-4'>
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>启用 Telegram Bot</h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>开启后显示绑定与 Telegram 登录入口</p>
-          </div>
-          <button
-            onClick={() => setEnabled(!enabled)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'}`}
+    <>
+      <AdminHead sub='用 Telegram 登入、收通知' />
+      <Cols
+        side={
+          <>
+            <List title='使用者可以做什麼'>
+              <Sw
+                name='可以綁定帳號'
+                checked={draft.bindingEnabled}
+                onChange={(bindingEnabled) => set({ bindingEnabled })}
+              />
+              <Sw
+                name='可以用 Telegram 登入'
+                checked={draft.loginEnabled}
+                onChange={(loginEnabled) => set({ loginEnabled })}
+              />
+              <Sw
+                name='可以用 Telegram 註冊'
+                sub='傳「/register 帳號 密碼」給機器人就能註冊'
+                checked={draft.registrationEnabled}
+                onChange={(registrationEnabled) => set({ registrationEnabled })}
+              />
+              <Sw
+                name='傳送通知'
+                checked={draft.notificationsEnabled}
+                onChange={(notificationsEnabled) =>
+                  set({ notificationsEnabled })
+                }
+              />
+              <Sw
+                name='新綁定的人預設收通知'
+                checked={draft.defaultNotifications}
+                onChange={(defaultNotifications) =>
+                  set({ defaultNotifications })
+                }
+              />
+            </List>
+            <Fold title='進階' sub='主機連不到 Telegram 時才需要'>
+              <div className='ui-ab-f'>
+                <Field
+                  label='代理伺服器'
+                  hint='主機連不到 Telegram 時用。架在 Cloudflare 上時沒有作用'
+                  placeholder='http://proxy.example.com:7890'
+                  value={apiProxy}
+                  onChange={(event) => set({ apiProxy: event.target.value })}
+                />
+                <Field
+                  label='改用別的 API 網址'
+                  type='url'
+                  hint='不填就用 Telegram 官方的'
+                  placeholder='https://telegram-api.example.com'
+                  value={apiBaseUrl}
+                  onChange={(event) => set({ apiBaseUrl: event.target.value })}
+                />
+              </div>
+            </Fold>
+            <Steps title='要準備什麼'>
+              {[
+                '在 Telegram 找 BotFather，傳 /newbot。',
+                '把它給你的帳號和金鑰貼過來。',
+                '填一個接收暗號，按「一鍵設定」。',
+              ]}
+            </Steps>
+          </>
+        }
+      >
+        <List>
+          <Sw
+            name='開放 Telegram'
+            sub='打開後，登入頁和帳號頁會多出 Telegram'
+            checked={enabled}
+            onChange={(value) => set({ enabled: value })}
+          />
+        </List>
+        {!hook.result ? (
+          <Note
+            kind='warn'
+            title='第一次用，要按一次「一鍵設定」'
+            acts={hookButton}
           >
-            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${enabled ? 'translate-x-6' : 'translate-x-1'}`} />
-          </button>
+            告訴 Telegram
+            把訊息送到這個網站。先填好下面三格再按。之後換了網址、金鑰或暗號，要再按一次。
+          </Note>
+        ) : (
+          <Note
+            kind={hook.result.ok ? 'ok' : 'bad'}
+            title={hook.result.title}
+            acts={
+              !hook.result.ok && (
+                <>
+                  {hookButton}
+                  {hook.result.raw && <Detail>{hook.result.raw}</Detail>}
+                </>
+              )
+            }
+          >
+            {hook.result.ok
+              ? `Telegram 會把訊息送到這個網站。${
+                  changes ? '記得按「儲存」，不然收不到。' : ''
+                }`
+              : hook.result.sub}
+          </Note>
+        )}
+        <h3 className='ui-lt'>機器人</h3>
+        <div className='ui-ab-f ui-c2'>
+          <Field
+            label='帳號'
+            hint='不用加 @'
+            placeholder='example_bot'
+            value={botUsername}
+            onChange={(event) => set({ botUsername: event.target.value })}
+          />
+          <Secret
+            label='金鑰（Bot Token）'
+            hint='在 Telegram 找 BotFather 拿'
+            value={botToken}
+            onChange={(value) => set({ botToken: value })}
+          />
+          <Secret
+            label='接收暗號（Webhook Secret）'
+            hint='自己打一長串亂碼，別人才不能冒充'
+            value={webhookSecret}
+            onChange={(value) => set({ webhookSecret: value })}
+          />
         </div>
-
-        <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>Bot Token *</label>
-            <input type='password' value={botToken} onChange={(e) => setBotToken(e.target.value)} placeholder='123456:ABC...' className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white' />
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>Bot 用户名 *</label>
-            <input type='text' value={botUsername} onChange={(e) => setBotUsername(e.target.value)} placeholder='your_bot' className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white' />
-          </div>
+        <div className='ui-ab-cp'>
+          <span>
+            <b>接收網址</b>
+            <small>{webhookSecret ? `${webhook}暗號` : '填好暗號才有'}</small>
+          </span>
+          <Btn
+            sm
+            icon={Copy}
+            disabled={!webhookSecret}
+            onClick={() => void copyWebhook()}
+          >
+            複製
+          </Btn>
         </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>Webhook Secret</label>
-          <input type='password' value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} placeholder='建议填写随机长字符串' className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white' />
-          {webhookUrl && <p className='mt-2 break-all text-xs text-gray-500 dark:text-gray-400'>Webhook URL：{webhookUrl}</p>}
-          <div className='mt-3 flex flex-col gap-2 sm:flex-row'>
-            <button onClick={handleSetWebhook} disabled={isLoading('setTelegramWebhook')} className={`w-full sm:w-auto ${buttonStyles.primary}`}>{isLoading('setTelegramWebhook') ? '设置中...' : '一键设置 Webhook'}</button>
-          </div>
-        </div>
-
-        <div className='grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700'>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>系统代理</label>
-            <input type='text' value={apiProxy} onChange={(e) => setApiProxy(e.target.value)} placeholder='http://127.0.0.1:7890' className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white' />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>Node 部署可用；Cloudflare/Edge 环境会忽略。</p>
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>反代 Base URL</label>
-            <input type='text' value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder='https://telegram-api.example.com' className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white' />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>用于替换 https://api.telegram.org。</p>
-          </div>
-        </div>
-
-        <div className='grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700'>
-          {[
-            ['允许绑定', bindingEnabled, setBindingEnabled],
-            ['允许 Telegram 注册', registrationEnabled, setRegistrationEnabled],
-            ['允许 Telegram 登录', loginEnabled, setLoginEnabled],
-            ['启用 Telegram 通知', notificationsEnabled, setNotificationsEnabled],
-            ['新绑定默认开启通知', defaultNotifications, setDefaultNotifications],
-          ].map(([label, value, setter]) => (
-            <label key={label as string} className='flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300'>
-              <input type='checkbox' checked={value as boolean} onChange={(e) => (setter as (value: boolean) => void)(e.target.checked)} />
-              {label as string}
-            </label>
-          ))}
-        </div>
-
-        <div className='rounded-lg border border-gray-200 p-4 dark:border-gray-700'>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>测试 Chat ID</label>
-          <div className='flex flex-col gap-2 sm:flex-row'>
-            <input type='text' value={testChatId} onChange={(e) => setTestChatId(e.target.value)} placeholder='用户或群组 chat_id' className='min-w-0 flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white' />
-            <button onClick={handleTest} disabled={isLoading('testTelegram')} className={`w-full shrink-0 sm:w-auto ${buttonStyles.primary}`}>{isLoading('testTelegram') ? '发送中...' : '测试'}</button>
-          </div>
-        </div>
-
-        <div className='flex justify-end'>
-          <button onClick={handleSave} disabled={isLoading('saveTelegram')} className={buttonStyles.success}>
-            {isLoading('saveTelegram') ? '保存中...' : '保存配置'}
-          </button>
-        </div>
-      </div>
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
-      />
-    </div>
+        <h3 className='ui-lt'>傳一則試試看</h3>
+        <Field
+          label='傳給誰（Chat ID）'
+          hint='個人或群組的編號'
+          placeholder='000000000'
+          value={chatId}
+          onChange={(event) => setChatId(event.target.value)}
+        />
+        <TestRow
+          label='傳測試訊息'
+          idle='還沒傳過'
+          idleSub={
+            botToken && chatId.trim() ? undefined : '填好金鑰和 Chat ID 再傳'
+          }
+          result={test.result}
+          busy={test.busy}
+          disabled={!botToken || !chatId.trim()}
+          onTest={() => void handleTest()}
+        />
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+    </>
   );
 };
 
@@ -16063,410 +14500,271 @@ const EmailConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [provider, setProvider] = useState<'smtp' | 'resend'>('smtp');
-
-  // SMTP配置
-  const [smtpHost, setSmtpHost] = useState('');
-  const [smtpPort, setSmtpPort] = useState(587);
-  const [smtpSecure, setSmtpSecure] = useState(false);
-  const [smtpUser, setSmtpUser] = useState('');
-  const [smtpPassword, setSmtpPassword] = useState('');
-  const [smtpFrom, setSmtpFrom] = useState('');
-
-  // Resend配置
-  const [resendApiKey, setResendApiKey] = useState('');
-  const [resendFrom, setResendFrom] = useState('');
-
-  // 测试邮件
+  const saved = config?.EmailConfig;
+  const { draft, set, changes, reset, settle } = useDraft({
+    enabled: saved?.enabled || false,
+    provider: saved?.provider || 'smtp',
+    host: saved?.smtp?.host || '',
+    port: String(saved?.smtp?.port || 587),
+    secure: saved?.smtp?.secure || false,
+    user: saved?.smtp?.user || '',
+    password: saved?.smtp?.password || '',
+    from: saved?.smtp?.from || '',
+    apiKey: saved?.resend?.apiKey || '',
+    resendFrom: saved?.resend?.from || '',
+  });
+  const { busy, run } = useTask();
   const [testEmail, setTestEmail] = useState('');
 
-  useEffect(() => {
-    if (config?.EmailConfig) {
-      setEnabled(config.EmailConfig.enabled || false);
-      setProvider(config.EmailConfig.provider || 'smtp');
+  const buildConfig = (value: typeof draft): AdminConfig['EmailConfig'] => ({
+    enabled: value.enabled,
+    provider: value.provider,
+    smtp:
+      value.provider === 'smtp'
+        ? {
+            host: value.host.trim(),
+            port: parseInt(value.port),
+            secure: value.secure,
+            user: value.user.trim(),
+            password: value.password,
+            from: value.from.trim(),
+          }
+        : undefined,
+    resend:
+      value.provider === 'resend'
+        ? { apiKey: value.apiKey.trim(), from: value.resendFrom.trim() }
+        : undefined,
+  });
+  // 有沒有開放不影響寄得出去寄不出去
+  const testBody = (value: typeof draft) => ({
+    action: 'test',
+    config: { ...buildConfig(value), enabled: true },
+    testEmail,
+  });
+  const test = useTest(
+    JSON.stringify(testBody(draft)),
+    '寄不出去',
+    draft.provider === 'smtp'
+      ? '先檢查主機、連接埠、帳號和密碼'
+      : '先檢查 API 金鑰和寄件人'
+  );
+  const filled =
+    draft.provider === 'smtp'
+      ? draft.host && parseInt(draft.port) && draft.user && draft.from
+      : draft.apiKey && draft.resendFrom;
 
-      if (config.EmailConfig.smtp) {
-        setSmtpHost(config.EmailConfig.smtp.host || '');
-        setSmtpPort(config.EmailConfig.smtp.port || 587);
-        setSmtpSecure(config.EmailConfig.smtp.secure || false);
-        setSmtpUser(config.EmailConfig.smtp.user || '');
-        setSmtpPassword(config.EmailConfig.smtp.password || '');
-        setSmtpFrom(config.EmailConfig.smtp.from || '');
-      }
-
-      if (config.EmailConfig.resend) {
-        setResendApiKey(config.EmailConfig.resend.apiKey || '');
-        setResendFrom(config.EmailConfig.resend.from || '');
-      }
-    }
-  }, [config]);
-
-  const handleSave = async () => {
-    await withLoading('saveEmail', async () => {
-      try {
-        const emailConfig: AdminConfig['EmailConfig'] = {
-          enabled,
-          provider,
-          smtp:
-            provider === 'smtp'
-              ? {
-                  host: smtpHost,
-                  port: smtpPort,
-                  secure: smtpSecure,
-                  user: smtpUser,
-                  password: smtpPassword,
-                  from: smtpFrom,
-                }
-              : undefined,
-          resend:
-            provider === 'resend'
-              ? {
-                  apiKey: resendApiKey,
-                  from: resendFrom,
-                }
-              : undefined,
-        };
-
-        const response = await fetch('/api/admin/email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'save',
-            config: emailConfig,
-          }),
-        });
-
-        if (!response.ok) {
-          const data = await response.json();
-          throw new Error(data.error || '保存失败');
-        }
-
-        showSuccess('保存成功', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
-    });
+  const sendTest = (value: typeof draft) => {
+    const body = testBody(value);
+    return test.run(async () => {
+      await sendJson('/api/admin/email', body);
+      return { title: '寄出去了', sub: '去收信看看，沒看到就找垃圾信' };
+    }, JSON.stringify(body));
   };
 
-  const handleTest = async () => {
-    if (!testEmail) {
-      showError('请输入测试邮箱地址', showAlert);
+  const handleSave = async () => {
+    if (draft.enabled && !filled) {
+      toast(
+        draft.provider === 'smtp'
+          ? '要開放郵件通知，先填主機、連接埠、帳號和寄件人'
+          : '要開放郵件通知，先填 API 金鑰和寄件人',
+        { bad: true }
+      );
       return;
     }
-
-    await withLoading('testEmail', async () => {
-      try {
-        const emailConfig: AdminConfig['EmailConfig'] = {
-          enabled: true,
-          provider,
-          smtp:
-            provider === 'smtp'
-              ? {
-                  host: smtpHost,
-                  port: smtpPort,
-                  secure: smtpSecure,
-                  user: smtpUser,
-                  password: smtpPassword,
-                  from: smtpFrom,
-                }
-              : undefined,
-          resend:
-            provider === 'resend'
-              ? {
-                  apiKey: resendApiKey,
-                  from: resendFrom,
-                }
-              : undefined,
-        };
-
-        const response = await fetch('/api/admin/email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'test',
-            config: emailConfig,
-            testEmail,
-          }),
-        });
-
-        const data = await response.json();
-        if (data.success) {
-          showSuccess('测试邮件发送成功，请检查收件箱', showAlert);
-        } else {
-          showError(data.error || '发送失败', showAlert);
-        }
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '发送失败',
-          showAlert
-        );
-        throw error;
-      }
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/email', {
+        action: 'save',
+        config: buildConfig(draft),
+      });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
   return (
-    <div className='space-y-6'>
-      <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
-        <h3 className='text-sm font-medium text-blue-900 dark:text-blue-100 mb-2'>
-          关于邮件通知
-        </h3>
-        <div className='text-sm text-blue-800 dark:text-blue-200 space-y-1'>
-          <p>• 当用户收藏的影片有更新时，自动发送邮件通知</p>
-          <p>• 支持 SMTP 和 Resend 两种发送方式</p>
-          <p>• 用户可在个人设置中配置邮箱和通知偏好</p>
-        </div>
-      </div>
-
-      <div className='space-y-4'>
-        {/* 启用开关 */}
-        <div className='flex items-center justify-between py-3 border-b border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-white'>
-              启用邮件通知
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              开启后用户可以接收收藏更新的邮件通知
-            </p>
-          </div>
-          <button
-            onClick={() => setEnabled(!enabled)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                enabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        {/* 发送方式选择 */}
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            发送方式
-          </label>
-          <div className='flex gap-4'>
-            <label className='flex items-center'>
-              <input
-                type='radio'
-                value='smtp'
-                checked={provider === 'smtp'}
-                onChange={(e) => setProvider(e.target.value as 'smtp')}
-                className='mr-2'
-              />
-              <span className='text-sm text-gray-700 dark:text-gray-300'>
-                SMTP
-              </span>
-            </label>
-            <label className='flex items-center'>
-              <input
-                type='radio'
-                value='resend'
-                checked={provider === 'resend'}
-                onChange={(e) => setProvider(e.target.value as 'resend')}
-                className='mr-2'
-              />
-              <span className='text-sm text-gray-700 dark:text-gray-300'>
-                Resend
-              </span>
-            </label>
-          </div>
-        </div>
-
-        {/* SMTP配置 */}
-        {provider === 'smtp' && (
-          <div className='space-y-4 p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700'>
-            <h4 className='text-sm font-medium text-gray-900 dark:text-white'>
-              SMTP 配置
-            </h4>
-
-            <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                  SMTP 主机 *
-                </label>
-                <input
-                  type='text'
-                  value={smtpHost}
-                  onChange={(e) => setSmtpHost(e.target.value)}
-                  placeholder='smtp.gmail.com'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-                />
-              </div>
-
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                  SMTP 端口 *
-                </label>
-                <input
-                  type='number'
-                  value={smtpPort}
-                  onChange={(e) => setSmtpPort(parseInt(e.target.value))}
-                  placeholder='587'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-                />
-              </div>
-            </div>
-
-            <div className='flex items-center'>
-              <input
-                type='checkbox'
-                checked={smtpSecure}
-                onChange={(e) => setSmtpSecure(e.target.checked)}
-                className='mr-2'
-              />
-              <label className='text-sm text-gray-700 dark:text-gray-300'>
-                使用 SSL/TLS（端口 465 时启用）
-              </label>
-            </div>
-
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                SMTP 用户名 *
-              </label>
-              <input
-                type='text'
-                value={smtpUser}
-                onChange={(e) => setSmtpUser(e.target.value)}
-                placeholder='your-email@gmail.com'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-              />
-            </div>
-
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                SMTP 密码 *
-              </label>
-              <input
-                type='password'
-                value={smtpPassword}
-                onChange={(e) => setSmtpPassword(e.target.value)}
-                placeholder='应用专用密码'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-              />
-            </div>
-
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                发件人邮箱 *
-              </label>
-              <input
-                type='email'
-                value={smtpFrom}
-                onChange={(e) => setSmtpFrom(e.target.value)}
-                placeholder='noreply@yourdomain.com'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Resend配置 */}
-        {provider === 'resend' && (
-          <div className='space-y-4 p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700'>
-            <h4 className='text-sm font-medium text-gray-900 dark:text-white'>
-              Resend 配置
-            </h4>
-
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                Resend API Key *
-              </label>
-              <input
-                type='password'
-                value={resendApiKey}
-                onChange={(e) => setResendApiKey(e.target.value)}
-                placeholder='re_xxxxx'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-              />
-              <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                在{' '}
-                <a
-                  href='https://resend.com/api-keys'
-                  target='_blank'
-                  rel='noopener noreferrer'
-                  className='text-blue-600 hover:underline'
-                >
-                  Resend 控制台
-                </a>{' '}
-                获取
-              </p>
-            </div>
-
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                发件人邮箱 *
-              </label>
-              <input
-                type='email'
-                value={resendFrom}
-                onChange={(e) => setResendFrom(e.target.value)}
-                placeholder='noreply@yourdomain.com'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white'
-              />
-              <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                需要先在 Resend 中验证域名
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* 测试邮件 */}
-        <div className='p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg'>
-          <h4 className='text-sm font-medium text-blue-900 dark:text-blue-100 mb-2'>
-            发送测试邮件
-          </h4>
-          <div className='flex flex-col sm:flex-row gap-2'>
-            <input
-              type='email'
-              value={testEmail}
-              onChange={(e) => setTestEmail(e.target.value)}
-              placeholder='输入测试邮箱地址'
-              className='flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm'
-            />
-            <button
-              onClick={handleTest}
-              disabled={isLoading('testEmail') || !testEmail}
-              className={`${buttonStyles.primary} whitespace-nowrap`}
-            >
-              {isLoading('testEmail') ? '发送中...' : '发送测试'}
-            </button>
-          </div>
-        </div>
-
-        {/* 保存按钮 */}
-        <div className='flex gap-3'>
-          <button
-            onClick={handleSave}
-            disabled={isLoading('saveEmail')}
-            className={buttonStyles.success}
-          >
-            {isLoading('saveEmail') ? '保存中...' : '保存配置'}
-          </button>
-        </div>
-      </div>
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+    <>
+      <AdminHead
+        sub={
+          saved?.enabled
+            ? '收藏的片更新時，寄信通知使用者'
+            : saved?.smtp?.host || saved?.resend?.apiKey
+            ? '現在關著，家人收不到更新通知'
+            : '還沒設定，家人收不到更新通知'
+        }
       />
-    </div>
+      <Cols
+        side={
+          <>
+            <Steps title='要準備什麼'>
+              {[
+                '一個能用來寄信的信箱，或 Resend 帳號。',
+                '打開「開放郵件通知」，填好寄信的資料。',
+                '寄一封測試信，收到了再儲存。',
+              ]}
+            </Steps>
+            <h3 className='ui-lt'>什麼時候會寄</h3>
+            <p className='ui-dim'>
+              使用者收藏的片有新的一集時。要不要收，每個人在自己的設定裡決定。
+            </p>
+            <List title='相關'>
+              <Li icon={Mail} name='使用者看到的設定' href='/settings/mail' />
+            </List>
+          </>
+        }
+      >
+        <List>
+          <Sw
+            name='開放郵件通知'
+            sub='打開後，使用者可以在設定裡填信箱'
+            checked={draft.enabled}
+            onChange={(enabled) => set({ enabled })}
+          />
+        </List>
+        <Pick
+          label='從哪裡寄'
+          value={draft.provider}
+          options={[
+            {
+              value: 'smtp',
+              label: '自己的信箱（SMTP）',
+              body: (
+                <>
+                  <div className='ui-ab-f ui-c2'>
+                    <Field
+                      label='主機'
+                      placeholder='smtp.example.com'
+                      value={draft.host}
+                      onChange={(event) => set({ host: event.target.value })}
+                    />
+                    <Field
+                      label='連接埠'
+                      type='number'
+                      hint='多半是 465 或 587'
+                      placeholder='587'
+                      value={draft.port}
+                      onChange={(event) => set({ port: event.target.value })}
+                    />
+                    <Field
+                      label='帳號'
+                      autoComplete='off'
+                      placeholder='通常就是信箱'
+                      value={draft.user}
+                      onChange={(event) => set({ user: event.target.value })}
+                    />
+                    <Secret
+                      label='密碼'
+                      hint='很多信箱要另外申請「應用程式密碼」'
+                      value={draft.password}
+                      onChange={(password) => set({ password })}
+                    />
+                    <Field
+                      label='寄件人'
+                      type='email'
+                      placeholder='noreply@example.com'
+                      value={draft.from}
+                      onChange={(event) => set({ from: event.target.value })}
+                    />
+                  </div>
+                  <List>
+                    <Sw
+                      name='加密連線（SSL/TLS）'
+                      sub='連接埠是 465 時要打開'
+                      checked={draft.secure}
+                      onChange={(secure) => set({ secure })}
+                    />
+                  </List>
+                </>
+              ),
+            },
+            {
+              value: 'resend',
+              label: 'Resend',
+              body: (
+                <div className='ui-ab-f ui-c2'>
+                  <Secret
+                    label='API 金鑰'
+                    hint={
+                      <>
+                        在 Resend 的「
+                        <a
+                          className='ui-ab-l'
+                          href='https://resend.com/api-keys'
+                          target='_blank'
+                          rel='noopener noreferrer'
+                        >
+                          API Keys
+                        </a>
+                        」建立
+                      </>
+                    }
+                    value={draft.apiKey}
+                    onChange={(apiKey) => set({ apiKey })}
+                  />
+                  <Field
+                    label='寄件人'
+                    type='email'
+                    hint='要先在 Resend 驗證這個網域'
+                    placeholder='noreply@example.com'
+                    value={draft.resendFrom}
+                    onChange={(event) =>
+                      set({ resendFrom: event.target.value })
+                    }
+                  />
+                </div>
+              ),
+            },
+          ]}
+          onChange={(provider) => set({ provider })}
+        />
+        <h3 className='ui-lt'>寄一封試試看</h3>
+        <Field
+          label='寄到哪個信箱'
+          type='email'
+          placeholder='demo@example.com'
+          value={testEmail}
+          onChange={(event) => setTestEmail(event.target.value)}
+        />
+        <TestRow
+          label='寄測試信'
+          icon={Mail}
+          idle='還沒寄過'
+          idleSub={filled && testEmail ? undefined : '上面填好再寄'}
+          result={test.result}
+          busy={test.busy}
+          disabled={!filled || !testEmail}
+          onTest={() => void sendTest(draft)}
+        />
+        {test.result?.ok === false &&
+          draft.provider === 'smtp' &&
+          parseInt(draft.port) === 465 &&
+          !draft.secure && (
+            <Note
+              kind='warn'
+              title='連接埠 465 要打開「加密連線」'
+              acts={
+                <Btn
+                  sm
+                  onClick={() => {
+                    set({ secure: true });
+                    void sendTest({ ...draft, secure: true });
+                  }}
+                >
+                  打開並重寄
+                </Btn>
+              }
+            >
+              現在是關的，所以主機沒有回應。打開後再寄一次。
+            </Note>
+          )}
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+    </>
   );
 };
 
@@ -16478,295 +14776,316 @@ const MovieRequestsComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [requests, setRequests] = useState<any[]>([]);
-  const [filter, setFilter] = useState<'pending' | 'fulfilled'>('pending');
-  const [pendingCount, setPendingCount] = useState(0);
-  const [fulfilledCount, setFulfilledCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-
-  // 求片功能设置
-  const [enableMovieRequest, setEnableMovieRequest] = useState(
-    config?.SiteConfig?.EnableMovieRequest ?? true
-  );
-  const [movieRequestCooldown, setMovieRequestCooldown] = useState(
-    config?.SiteConfig?.MovieRequestCooldown ?? 3600
-  );
-  const [savingSettings, setSavingSettings] = useState(false);
-
-  useEffect(() => {
-    loadRequests();
-    loadCounts();
-  }, [filter]);
-
-  const loadCounts = async () => {
-    try {
-      const response = await fetch('/api/movie-requests');
-      const data = await response.json();
-      const allRequests = data.requests || [];
-      setPendingCount(
-        allRequests.filter((r: any) => r.status === 'pending').length
-      );
-      setFulfilledCount(
-        allRequests.filter((r: any) => r.status === 'fulfilled').length
-      );
-    } catch (error) {
-      console.error('加载求片数量失败:', error);
-    }
-  };
+  const site = config?.SiteConfig;
+  const cooldown = site?.MovieRequestCooldown ?? 3600;
+  const { draft, set, changes, reset, settle } = useDraft({
+    enabled: site?.EnableMovieRequest ?? true,
+    minutes: String(cooldown / 60),
+  });
+  const { busy, run } = useTask();
+  const [requests, setRequests] = useState<MovieRequest[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [filter, setFilter] = useState<MovieRequest['status']>('pending');
 
   const loadRequests = async () => {
-    setLoading(true);
     try {
-      const response = await fetch(
-        `/api/movie-requests?status=${filter}&detail=true`
-      );
-      const data = await response.json();
-      setRequests(data.requests || []);
-    } catch (error) {
-      console.error('加载求片列表失败:', error);
-    } finally {
-      setLoading(false);
+      const response = await fetch('/api/movie-requests');
+      if (!response.ok) throw new Error();
+      setRequests((await response.json()).requests || []);
+      setFailed(false);
+    } catch {
+      setFailed(true);
     }
   };
+  useEffect(() => {
+    void loadRequests();
+  }, []);
 
-  const handleFulfill = async (id: string) => {
-    await withLoading(`fulfill_${id}`, async () => {
-      try {
-        const response = await fetch(`/api/movie-requests/${id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'fulfilled' }),
+  const mark = (item: MovieRequest, status: MovieRequest['status']) =>
+    run(item.id, '沒有改成功', async () => {
+      await sendJson(`/api/movie-requests/${item.id}`, { status }, 'PATCH');
+      await loadRequests();
+      if (status === 'fulfilled') {
+        toast(`「${item.title}」標記好了，會通知求片的人`, {
+          act: '復原',
+          onAct: () => void mark(item, 'pending'),
         });
-        if (!response.ok) throw new Error('操作失败');
-        showSuccess('已标记为已上架', showAlert);
-        await loadRequests();
-      } catch (err) {
-        showError(err instanceof Error ? err.message : '操作失败', showAlert);
+      } else {
+        toast(`「${item.title}」放回等你處理`);
       }
+    });
+
+  const remove = async (item: MovieRequest) => {
+    const yes = await confirmBox({
+      title: `刪除「${item.title}」的求片？`,
+      text:
+        item.status === 'pending'
+          ? `${item.requestCount} 個人在等這一部，刪除後他們的清單裡也會不見。片子已經有了的話，改按「標記已上架」。`
+          : '求過的人，清單裡也會不見。影片本身不會動。',
+      yes: '刪除求片',
+      no: '先不要',
+      danger: true,
+    });
+    if (!yes) return;
+    await run(item.id, '沒有刪除成功', async () => {
+      await sendJson(
+        `/api/movie-requests/${item.id}`,
+        undefined,
+        'DELETE'
+      );
+      await loadRequests();
+      toast('已經刪除求片');
     });
   };
 
-  const handleDelete = async (id: string) => {
-    await withLoading(`delete_${id}`, async () => {
-      try {
-        const response = await fetch(`/api/movie-requests/${id}`, {
-          method: 'DELETE',
-        });
-        if (!response.ok) throw new Error('删除失败');
-        showSuccess('删除成功', showAlert);
-        await loadRequests();
-      } catch (err) {
-        showError(err instanceof Error ? err.message : '删除失败', showAlert);
-      }
-    });
-  };
-
-  const handleSaveSettings = async () => {
-    setSavingSettings(true);
-    try {
-      if (!config) throw new Error('配置未加载');
-
-      const updatedConfig = {
+  const handleSave = async () => {
+    const minutes = Number(draft.minutes);
+    if (!draft.minutes || minutes < 0) {
+      toast('隔多久要填 0 以上的數字', { bad: true });
+      return;
+    }
+    await run('save', '沒有儲存成功', async () => {
+      if (!config) return;
+      await sendJson('/api/admin/config', {
         ...config,
         SiteConfig: {
           ...config.SiteConfig,
-          EnableMovieRequest: enableMovieRequest,
-          MovieRequestCooldown: movieRequestCooldown,
+          EnableMovieRequest: draft.enabled,
+          MovieRequestCooldown: Math.round(minutes * 60),
         },
-      };
-
-      const response = await fetch('/api/admin/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedConfig),
       });
-
-      if (!response.ok) throw new Error('保存失败');
-
-      showSuccess('求片设置已保存', showAlert);
+      settle();
+      toast('已經儲存');
       await refreshConfig();
-    } catch (err) {
-      showError(err instanceof Error ? err.message : '保存失败', showAlert);
-    } finally {
-      setSavingSettings(false);
-    }
+    });
   };
 
+  const of = (status: MovieRequest['status']) =>
+    (requests ?? []).filter((item) => item.status === status);
+  const pending = of('pending');
+  const list = of(filter);
+
   return (
-    <div className='space-y-4'>
-      {/* 求片功能设置 */}
-      <div className='p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
-        <h3 className='text-lg font-medium text-gray-900 dark:text-gray-100 mb-4'>
-          求片功能设置
-        </h3>
-        <div className='space-y-4'>
-          <div className='flex items-center justify-between'>
-            <div>
-              <label className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                启用求片功能
-              </label>
-              <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                关闭后用户将无法访问求片页面
-              </p>
-            </div>
-            <label className='relative inline-flex items-center cursor-pointer'>
-              <input
-                type='checkbox'
-                checked={enableMovieRequest}
-                onChange={(e) => setEnableMovieRequest(e.target.checked)}
-                className='sr-only peer'
-              />
-              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-            </label>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              求片冷却时间（秒）
-            </label>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mb-2'>
-              用户两次求片之间的最小间隔时间，默认3600秒（1小时）
-            </p>
-            <input
-              type='number'
-              min='0'
-              value={movieRequestCooldown}
-              onChange={(e) =>
-                setMovieRequestCooldown(parseInt(e.target.value) || 0)
-              }
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              {movieRequestCooldown >= 3600
-                ? `约 ${Math.floor(
-                    movieRequestCooldown / 3600
-                  )} 小时 ${Math.floor(
-                    (movieRequestCooldown % 3600) / 60
-                  )} 分钟`
-                : movieRequestCooldown >= 60
-                ? `约 ${Math.floor(movieRequestCooldown / 60)} 分钟`
-                : `${movieRequestCooldown} 秒`}
-            </p>
-          </div>
-
-          <button
-            onClick={handleSaveSettings}
-            disabled={savingSettings}
-            className={buttonStyles.primary}
-          >
-            {savingSettings ? '保存中...' : '保存设置'}
-          </button>
-        </div>
-      </div>
-
-      {/* 求片列表 */}
-      <div className='p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
-        <h3 className='text-lg font-medium text-gray-900 dark:text-gray-100 mb-4'>
-          求片列表
-        </h3>
-        <div className='flex gap-2 mb-4'>
-          <button
-            onClick={() => setFilter('pending')}
-            className={`px-4 py-2 rounded-lg ${
-              filter === 'pending'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-            }`}
-          >
-            待处理 ({pendingCount})
-          </button>
-          <button
-            onClick={() => setFilter('fulfilled')}
-            className={`px-4 py-2 rounded-lg ${
-              filter === 'fulfilled'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-            }`}
-          >
-            已上架 ({fulfilledCount})
-          </button>
-        </div>
-
-        {loading ? (
-          <div className='flex justify-center py-8'>
-            <div className='w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin' />
-          </div>
-        ) : requests.length === 0 ? (
-          <div className='text-center py-8 text-gray-500 dark:text-gray-400'>
-            暂无求片
-          </div>
-        ) : (
-          <div className='space-y-3'>
-            {requests.map((req) => (
-              <div
-                key={req.id}
-                className='p-4 bg-gray-50 dark:bg-gray-800 rounded-lg'
-              >
-                <div className='flex gap-4'>
-                  {req.poster && (
-                    <img
-                      src={req.poster}
-                      alt={req.title}
-                      className='w-16 h-24 object-cover rounded'
-                    />
-                  )}
-                  <div className='flex-1'>
-                    <h3 className='font-medium text-gray-900 dark:text-gray-100'>
-                      {req.title} {req.year && `(${req.year})`}
-                    </h3>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mt-1'>
-                      求片人数: {req.requestCount} 人
-                    </p>
-                    <p className='text-xs text-gray-500 dark:text-gray-500 mt-1'>
-                      {new Date(req.createdAt).toLocaleString('zh-CN')}
-                    </p>
-                    {req.requestedBy && (
-                      <p className='text-xs text-gray-500 dark:text-gray-500 mt-1'>
-                        求片用户: {req.requestedBy.join(', ')}
-                      </p>
-                    )}
-                  </div>
-                  <div className='flex flex-col gap-2'>
-                    {filter === 'pending' && (
-                      <button
-                        onClick={() => handleFulfill(req.id)}
-                        disabled={isLoading(`fulfill_${req.id}`)}
-                        className={buttonStyles.successSmall}
-                      >
-                        {isLoading(`fulfill_${req.id}`)
-                          ? '处理中...'
-                          : '标记已上架'}
-                      </button>
-                    )}
-                    <button
-                      onClick={() => handleDelete(req.id)}
-                      disabled={isLoading(`delete_${req.id}`)}
-                      className={buttonStyles.dangerSmall}
-                    >
-                      {isLoading(`delete_${req.id}`) ? '删除中...' : '删除'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+    <>
+      <AdminHead
+        sub={
+          !requests
+            ? '使用者想看、站上還沒有的片'
+            : pending.length
+            ? `有 ${pending.length} 部等你處理`
+            : '都處理完了'
+        }
       />
-    </div>
+      <div className='ui-ab-b'>
+        <List>
+          <Sw
+            name='開放求片'
+            sub='關掉後不能再求片，求過的還看得到'
+            checked={draft.enabled}
+            onChange={(enabled) => set({ enabled })}
+          />
+        </List>
+        {failed && !requests ? (
+          <Empty
+            icon={WifiOff}
+            title='讀不到求片清單'
+            acts={<Btn onClick={() => void loadRequests()}>再試一次</Btn>}
+          >
+            可能是網路斷了，或網站正在重新啟動。
+          </Empty>
+        ) : !requests ? (
+          <RowsSkel count={4} />
+        ) : !requests.length ? (
+          <Empty
+            icon={MessageSquarePlus}
+            title='沒有人在等片'
+            acts={<Btn href='/movie-request'>看求片頁長什麼樣子</Btn>}
+          >
+            使用者求的片會出現在這裡。
+          </Empty>
+        ) : (
+          <>
+            <Tabs
+              label='求片的狀態'
+              value={filter}
+              onChange={setFilter}
+              items={[
+                {
+                  value: 'pending',
+                  label: (
+                    <>
+                      等你處理<span className='ui-num'>{pending.length}</span>
+                    </>
+                  ),
+                },
+                {
+                  value: 'fulfilled',
+                  label: (
+                    <>
+                      已上架
+                      <span className='ui-num'>{of('fulfilled').length}</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
+            {!list.length ? (
+              <Empty
+                icon={MessageSquarePlus}
+                title={
+                  filter === 'pending' ? '都處理完了' : '還沒有標記已上架的片'
+                }
+              >
+                {filter === 'pending'
+                  ? '有人再求片時，會出現在這裡。'
+                  : '在「等你處理」按「標記已上架」，就會移到這裡。'}
+              </Empty>
+            ) : (
+              <Tbl
+                head={['片名', '想看的人', '誰求的', '什麼時候', '']}
+                rows={list.map((item) => ({
+                  id: item.id,
+                  label: item.title,
+                  cells: [
+                    <span key='title' className='ui-ab-po'>
+                      <Pic src={item.poster} kind='p' alt='' />
+                      <span>
+                        {item.title}
+                        <small>
+                          {[
+                            item.year && (
+                              <span key='year' className='ui-num'>
+                                {item.year}
+                              </span>
+                            ),
+                            item.mediaType === 'movie' ? '電影' : '劇集',
+                            item.season && `第 ${item.season} 季`,
+                          ]
+                            .filter(Boolean)
+                            .map((part, index) => (
+                              <Fragment key={index}>
+                                {index > 0 && '　'}
+                                {part}
+                              </Fragment>
+                            ))}
+                        </small>
+                      </span>
+                    </span>,
+                    <span key='count' className='ui-num ui-hide-m'>
+                      {item.requestCount} 人
+                    </span>,
+                    item.requestedBy.join('、'),
+                    <span key='when' className='ui-num'>
+                      {whenText(item.createdAt)}
+                    </span>,
+                    <>
+                      {item.status === 'pending' && (
+                        <Btn
+                          sm
+                          busy={busy === item.id}
+                          disabled={!!busy}
+                          aria-label={`把${item.title}標記已上架`}
+                          onClick={() => void mark(item, 'fulfilled')}
+                        >
+                          標記已上架
+                        </Btn>
+                      )}
+                      <Btn
+                        sm
+                        kind='dt'
+                        disabled={!!busy}
+                        aria-label={`刪除${item.title}的求片`}
+                        onClick={() => void remove(item)}
+                      >
+                        刪除…
+                      </Btn>
+                    </>,
+                  ],
+                }))}
+              />
+            )}
+          </>
+        )}
+        <Fold
+          title='進階'
+          sub={
+            !cooldown
+              ? '想求多少部都可以'
+              : `每人每 ${
+                  cooldown % 3600
+                    ? `${Math.round(cooldown / 6) / 10} 分鐘`
+                    : `${cooldown / 3600} 小時`
+                }可以求一部`
+          }
+        >
+          <div className='ui-ab-f ui-c2'>
+            <Unit
+              label='同一個人隔多久才能再求一部'
+              unit='分鐘'
+              hint='填 0 就不限制'
+              min={0}
+              value={draft.minutes}
+              onChange={(minutes) => set({ minutes })}
+            />
+          </div>
+        </Fold>
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </div>
+    </>
   );
 };
+
+interface AICreds {
+  url: string;
+  model: string;
+  key: string;
+}
+
+/** 一組模型：網址、名稱、金鑰 */
+const AIModelFields = ({
+  name = '',
+  hint,
+  url,
+  model,
+  value,
+  onChange,
+}: {
+  name?: string;
+  hint: string;
+  /** 還沒填時，框裡的示範 */
+  url: string;
+  model: string;
+  value: AICreds;
+  onChange: (value: AICreds) => void;
+}) => (
+  <div className='ui-ab-f ui-c2'>
+    <Field
+      label='服務網址'
+      type='url'
+      hint={hint}
+      placeholder={url}
+      value={value.url}
+      onChange={(event) => onChange({ ...value, url: event.target.value })}
+    />
+    <Field
+      label='模型名稱'
+      spellCheck={false}
+      placeholder={model}
+      value={value.model}
+      onChange={(event) => onChange({ ...value, model: event.target.value })}
+    />
+    <Secret
+      label={`${name}API 金鑰`}
+      value={value.key}
+      onChange={(key) => onChange({ ...value, key })}
+    />
+  </div>
+);
 
 // AI配置组件
 const AIConfigComponent = ({
@@ -16776,866 +15095,453 @@ const AIConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
+  const ai = config?.AIConfig;
+  const saved = {
+    enabled: ai?.Enabled || false,
+    mode: ai?.EnableNewMode ?? true ? 'agent' : 'classic',
+    protocol: ai?.NewProtocol || 'openai-completions',
+    openai: {
+      url: ai?.OpenAIBaseURL || '',
+      model: ai?.OpenAIModel || '',
+      key: ai?.OpenAIApiKey || '',
+    },
+    claude: {
+      url: ai?.ClaudeBaseURL || '',
+      model: ai?.ClaudeModel || '',
+      key: ai?.ClaudeApiKey || '',
+    },
+    custom: {
+      url: ai?.CustomBaseURL || '',
+      model: ai?.CustomModel || '',
+      key: ai?.CustomApiKey || '',
+    },
+    decisionModel: ai?.DecisionCustomModel || '',
+    webSearch: ai?.EnableWebSearch || false,
+    provider: ai ? getWebSearchProvider(ai) : ('parallel' as const),
+    tavily: ai?.TavilyApiKey || '',
+    serper: ai?.SerperApiKey || '',
+    serpapi: ai?.SerpApiKey || '',
+    maxContext: String(ai?.MaxContext ?? 131072),
+    compress: String(ai?.CompressThreshold ?? 90),
+    menuEntry: ai?.EnableHomepageEntry !== false,
+    cardEntry: ai?.EnableVideoCardEntry !== false,
+    playEntry: ai?.EnablePlayPageEntry !== false,
+    comments: ai?.EnableAIComments || false,
+    commentsLookup: ai?.EnableAICommentsToolMode || false,
+    temperature: ai?.Temperature ?? null,
+    maxTokens: String(ai?.MaxTokens ?? ''),
+    prompt: ai?.SystemPrompt || '',
+    streaming: ai?.EnableStreaming !== false,
+    hello: ai?.DefaultMessageNoVideo || '',
+    helloVideo: ai?.DefaultMessageWithVideo || '',
+  };
+  const { draft, set, changes, reset, settle } = useDraft(saved);
+  const { busy, run } = useTask();
 
-  // 状态管理
-  const [enabled, setEnabled] = useState(false);
+  const group =
+    draft.mode === 'classic'
+      ? 'custom'
+      : draft.protocol === 'claude'
+      ? 'claude'
+      : 'openai';
+  const creds = draft[group];
+  // 和伺服器一樣：OpenAI 沒填的格子用「先查好再回答」那一組，Claude 沒填網址就用官方的
+  const borrow = group === 'openai';
+  const used: AICreds = {
+    key: creds.key || (borrow ? draft.custom.key : ''),
+    url:
+      creds.url ||
+      (borrow ? draft.custom.url : '') ||
+      (group === 'claude' ? 'https://api.anthropic.com' : ''),
+    model: creds.model || (borrow ? draft.custom.model : ''),
+  };
+  const ready = !!used.key.trim() && !!used.url.trim() && !!used.model.trim();
+  const testBody = {
+    Protocol:
+      draft.mode === 'classic' ? 'openai-completions' : draft.protocol,
+    ApiKey: used.key,
+    BaseURL: used.url,
+    Model: used.model,
+  };
+  const test = useTest(JSON.stringify(testBody));
 
-  // 自定义配置
-  const [customApiKey, setCustomApiKey] = useState('');
-  const [customBaseURL, setCustomBaseURL] = useState('');
-  const [customModel, setCustomModel] = useState('');
-
-  // 决策模型配置
-  const [decisionCustomModel, setDecisionCustomModel] = useState('');
-
-  // 联网搜索配置
-  const [enableWebSearch, setEnableWebSearch] = useState(false);
-  const [webSearchProvider, setWebSearchProvider] = useState<
-    'parallel' | 'tavily' | 'serper' | 'serpapi' | 'bing'
-  >('parallel');
-  const [tavilyApiKey, setTavilyApiKey] = useState('');
-  const [serperApiKey, setSerperApiKey] = useState('');
-  const [serpApiKey, setSerpApiKey] = useState('');
-
-  // 新版工具式调用配置
-  const [enableNewMode, setEnableNewMode] = useState(true);
-  const [newProtocol, setNewProtocol] = useState<
-    'openai-completions' | 'openai-responses' | 'claude'
-  >('openai-completions');
-  const [openaiApiKey, setOpenaiApiKey] = useState('');
-  const [openaiBaseURL, setOpenaiBaseURL] = useState('');
-  const [openaiModel, setOpenaiModel] = useState('');
-  const [claudeApiKey, setClaudeApiKey] = useState('');
-  const [claudeBaseURL, setClaudeBaseURL] = useState('');
-  const [claudeModel, setClaudeModel] = useState('');
-
-  // 新版上下文压缩配置
-  const [maxContext, setMaxContext] = useState(131072);
-  const [compressThreshold, setCompressThreshold] = useState(90);
-
-  // 功能开关
-  const [enableHomepageEntry, setEnableHomepageEntry] = useState(true);
-  const [enableVideoCardEntry, setEnableVideoCardEntry] = useState(true);
-  const [enablePlayPageEntry, setEnablePlayPageEntry] = useState(true);
-  const [enableAIComments, setEnableAIComments] = useState(false);
-  const [enableAICommentsToolMode, setEnableAICommentsToolMode] =
-    useState(false);
-
-  // 高级设置（Temperature / MaxTokens 未设置时留空，实际调用由代码兜底默认值）
-  const [temperature, setTemperature] = useState<number | ''>('');
-  const [maxTokens, setMaxTokens] = useState<number | ''>('');
-  const [systemPrompt, setSystemPrompt] = useState('');
-  const [enableStreaming, setEnableStreaming] = useState(true);
-
-  // AI默认消息配置
-  const [defaultMessageNoVideo, setDefaultMessageNoVideo] = useState('');
-  const [defaultMessageWithVideo, setDefaultMessageWithVideo] = useState('');
-
-  // 从配置加载数据
-  useEffect(() => {
-    if (config?.AIConfig) {
-      setEnabled(config.AIConfig.Enabled || false);
-      setCustomApiKey(config.AIConfig.CustomApiKey || '');
-      setCustomBaseURL(config.AIConfig.CustomBaseURL || '');
-      setCustomModel(config.AIConfig.CustomModel || '');
-      setDecisionCustomModel(config.AIConfig.DecisionCustomModel || '');
-      setEnableWebSearch(config.AIConfig.EnableWebSearch || false);
-      setWebSearchProvider(getWebSearchProvider(config.AIConfig));
-      setTavilyApiKey(config.AIConfig.TavilyApiKey || '');
-      setSerperApiKey(config.AIConfig.SerperApiKey || '');
-      setSerpApiKey(config.AIConfig.SerpApiKey || '');
-      setEnableNewMode(config.AIConfig.EnableNewMode ?? true);
-      setNewProtocol(config.AIConfig.NewProtocol || 'openai-completions');
-      setOpenaiApiKey(config.AIConfig.OpenAIApiKey || '');
-      setOpenaiBaseURL(config.AIConfig.OpenAIBaseURL || '');
-      setOpenaiModel(config.AIConfig.OpenAIModel || '');
-      setClaudeApiKey(config.AIConfig.ClaudeApiKey || '');
-      setClaudeBaseURL(config.AIConfig.ClaudeBaseURL || '');
-      setClaudeModel(config.AIConfig.ClaudeModel || '');
-      setMaxContext(config.AIConfig.MaxContext ?? 131072);
-      setCompressThreshold(config.AIConfig.CompressThreshold ?? 90);
-      setEnableHomepageEntry(config.AIConfig.EnableHomepageEntry !== false);
-      setEnableVideoCardEntry(config.AIConfig.EnableVideoCardEntry !== false);
-      setEnablePlayPageEntry(config.AIConfig.EnablePlayPageEntry !== false);
-      setEnableAIComments(config.AIConfig.EnableAIComments || false);
-      setEnableAICommentsToolMode(
-        config.AIConfig.EnableAICommentsToolMode || false
-      );
-      setTemperature(config.AIConfig.Temperature ?? '');
-      setMaxTokens(config.AIConfig.MaxTokens ?? '');
-      setSystemPrompt(config.AIConfig.SystemPrompt || '');
-      setEnableStreaming(config.AIConfig.EnableStreaming !== false);
-      setDefaultMessageNoVideo(config.AIConfig.DefaultMessageNoVideo || '');
-      setDefaultMessageWithVideo(config.AIConfig.DefaultMessageWithVideo || '');
-    }
-  }, [config]);
+  const handleTest = () =>
+    test.run(async () => {
+      await sendJson('/api/admin/ai/test', testBody);
+      return { title: '已連上', sub: '模型有回答' };
+    });
 
   const handleSave = async () => {
-    await withLoading('saveAIConfig', async () => {
-      try {
-        const response = await fetch('/api/admin/ai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            Enabled: enabled,
-            Provider: 'custom',
-            CustomApiKey: customApiKey,
-            CustomBaseURL: customBaseURL,
-            CustomModel: customModel,
-            EnableDecisionModel: true,
-            DecisionProvider: 'custom',
-            DecisionCustomModel: decisionCustomModel,
-            EnableWebSearch: enableWebSearch,
-            WebSearchProvider: webSearchProvider,
-            TavilyApiKey: tavilyApiKey,
-            SerperApiKey: serperApiKey,
-            SerpApiKey: serpApiKey,
-            EnableNewMode: enableNewMode,
-            NewProtocol: newProtocol,
-            MaxContext: maxContext,
-            CompressThreshold: compressThreshold,
-            OpenAIApiKey: openaiApiKey,
-            OpenAIBaseURL: openaiBaseURL,
-            OpenAIModel: openaiModel,
-            ClaudeApiKey: claudeApiKey,
-            ClaudeBaseURL: claudeBaseURL,
-            ClaudeModel: claudeModel,
-            EnableHomepageEntry: enableHomepageEntry,
-            EnableVideoCardEntry: enableVideoCardEntry,
-            EnablePlayPageEntry: enablePlayPageEntry,
-            EnableAIComments: enableAIComments,
-            EnableAICommentsToolMode: enableAICommentsToolMode,
-            Temperature: temperature === '' ? undefined : temperature,
-            MaxTokens: maxTokens === '' ? undefined : maxTokens,
-            SystemPrompt: systemPrompt,
-            EnableStreaming: enableStreaming,
-            DefaultMessageNoVideo: defaultMessageNoVideo,
-            DefaultMessageWithVideo: defaultMessageWithVideo,
-          }),
-        });
-
-        if (!response.ok) {
-          const data = await response.json();
-          throw new Error(data.error || '保存失败');
-        }
-
-        showSuccess('AI配置保存成功', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
+    if (draft.enabled && !ready) {
+      toast('要開放 AI 問片，先填服務網址、模型名稱和金鑰', { bad: true });
+      return;
+    }
+    const maxContext = Number(draft.maxContext);
+    const compress = Number(draft.compress);
+    if (!(maxContext > 0) || !draft.compress || compress < 0 || compress > 100) {
+      toast('「進階」裡，一次最多記住多少要大於 0，記到幾成要填 0 到 100', {
+        bad: true,
+      });
+      return;
+    }
+    if (!(await okToSave(creds.url !== saved[group].url, test.result))) return;
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/ai', {
+        Enabled: draft.enabled,
+        Provider: 'custom',
+        CustomApiKey: draft.custom.key,
+        CustomBaseURL: draft.custom.url,
+        CustomModel: draft.custom.model,
+        EnableDecisionModel: true,
+        DecisionProvider: 'custom',
+        DecisionCustomModel: draft.decisionModel,
+        EnableWebSearch: draft.webSearch,
+        WebSearchProvider: draft.provider,
+        TavilyApiKey: draft.tavily,
+        SerperApiKey: draft.serper,
+        SerpApiKey: draft.serpapi,
+        EnableNewMode: draft.mode === 'agent',
+        NewProtocol: draft.protocol,
+        MaxContext: maxContext,
+        CompressThreshold: compress,
+        OpenAIApiKey: draft.openai.key,
+        OpenAIBaseURL: draft.openai.url,
+        OpenAIModel: draft.openai.model,
+        ClaudeApiKey: draft.claude.key,
+        ClaudeBaseURL: draft.claude.url,
+        ClaudeModel: draft.claude.model,
+        EnableHomepageEntry: draft.menuEntry,
+        EnableVideoCardEntry: draft.cardEntry,
+        EnablePlayPageEntry: draft.playEntry,
+        EnableAIComments: draft.comments,
+        EnableAICommentsToolMode: draft.commentsLookup,
+        Temperature: draft.temperature ?? undefined,
+        MaxTokens: draft.maxTokens ? Number(draft.maxTokens) : undefined,
+        SystemPrompt: draft.prompt,
+        EnableStreaming: draft.streaming,
+        DefaultMessageNoVideo: draft.hello,
+        DefaultMessageWithVideo: draft.helloVideo,
+      });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
-  return (
-    <div className='space-y-6'>
-      {/* 使用说明 */}
-      <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
-        <div className='flex items-center gap-2 mb-2'>
-          <svg
-            className='w-5 h-5 text-blue-600 dark:text-blue-400'
-            fill='none'
-            stroke='currentColor'
-            viewBox='0 0 24 24'
-          >
-            <path
-              strokeLinecap='round'
-              strokeLinejoin='round'
-              strokeWidth={2}
-              d='M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-            />
-          </svg>
-          <span className='text-sm font-medium text-blue-800 dark:text-blue-300'>
-            使用说明
-          </span>
-        </div>
-        <div className='text-sm text-blue-700 dark:text-blue-400 space-y-1'>
-          <p>• AI问片功能可以让用户通过AI对话获取影视推荐和信息查询</p>
-          <p>• 支持 OpenAI、Claude 和自定义兼容 OpenAI 格式的 API</p>
-          <p>• 启用决策模型后,AI会智能判断是否需要联网搜索/豆瓣/TMDB数据</p>
-          <p>• 开启联网搜索后,AI可以获取最新的影视资讯和信息</p>
-          <p>• 配置后可在首页、视频卡片和播放页启用AI问片入口</p>
-        </div>
-      </div>
-
-      {/* 功能开关 */}
-      <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
-        <div>
-          <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-            启用AI问片功能
-          </h3>
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            关闭后所有AI问片入口将不可用
-          </p>
-        </div>
-        <label className='relative inline-flex items-center cursor-pointer'>
-          <input
-            type='checkbox'
-            checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-            className='sr-only peer'
-          />
-          <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
-        </label>
-      </div>
-
-      {/* 调用模式切换（旧版/新版卡片） */}
-      <div className='space-y-4'>
-        <h3 className='text-base font-semibold text-gray-900 dark:text-gray-100'>
-          调用模式
-        </h3>
-        <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
-          {/* 旧版卡片 */}
-          <button
-            type='button'
-            onClick={() => setEnableNewMode(false)}
-            className={`p-4 rounded-lg border-2 text-left transition-colors ${
-              !enableNewMode
-                ? 'border-green-500 bg-green-50/50 dark:bg-green-900/10'
-                : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-600'
-            }`}
-          >
-            <div className='flex items-center justify-between'>
-              <span className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
-                旧版
-              </span>
-              {!enableNewMode && <Check className='w-5 h-5 text-green-600' />}
-            </div>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              预先分析意图并抓取 联网搜索/豆瓣/TMDB 数据后回答
-            </p>
-          </button>
-
-          {/* 新版卡片 */}
-          <button
-            type='button'
-            onClick={() => setEnableNewMode(true)}
-            className={`p-4 rounded-lg border-2 text-left transition-colors ${
-              enableNewMode
-                ? 'border-green-500 bg-green-50/50 dark:bg-green-900/10'
-                : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-gray-300 dark:hover:border-gray-600'
-            }`}
-          >
-            <div className='flex items-center justify-between'>
-              <span className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
-                新版（工具式调用）
-              </span>
-              {enableNewMode && <Check className='w-5 h-5 text-green-600' />}
-            </div>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              由模型自主决定是否调用相关工具
-            </p>
-          </button>
-        </div>
-      </div>
-
-      {/* 旧版 AI模型配置（仅旧版显示） */}
-      {!enableNewMode && (
-        <>
-      <div className='space-y-4'>
-        <h3 className='text-base font-semibold text-gray-900 dark:text-gray-100'>
-          AI模型配置
-        </h3>
-        <p className='text-sm text-gray-500 dark:text-gray-400'>
-          请配置兼容OpenAI格式的API
-        </p>
-        <div className='space-y-4 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg'>
-          <h4 className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
-            自定义 API 配置
-          </h4>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              API Key <span className='text-red-500'>*</span>
-            </label>
-            <input
-              type='password'
-              value={customApiKey}
-              onChange={(e) => setCustomApiKey(e.target.value)}
-              placeholder='your-api-key'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              Base URL <span className='text-red-500'>*</span>
-            </label>
-            <input
-              type='text'
-              value={customBaseURL}
-              onChange={(e) => setCustomBaseURL(e.target.value)}
-              placeholder='https://your-api.example.com/v1'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              模型名称 <span className='text-red-500'>*</span>
-            </label>
-            <input
-              type='text'
-              value={customModel}
-              onChange={(e) => setCustomModel(e.target.value)}
-              placeholder='model-name'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* 旧版 决策模型配置（仅旧版显示） */}
-      <div className='space-y-4 p-4 border border-gray-200 dark:border-gray-700 rounded-lg'>
-        <div>
-          <h4 className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
-            AI决策模型配置
-          </h4>
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            使用AI智能判断是否需要联网搜索、豆瓣或TMDB数据,并优化搜索关键词(复用主模型的API配置)
-          </p>
-        </div>
-
-        <div className='space-y-3 p-3 bg-purple-50/50 dark:bg-purple-900/10 rounded-lg'>
-          <div>
-            <label className='block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1'>
-              决策模型名称
-            </label>
-            <input
-              type='text'
-              value={decisionCustomModel}
-              onChange={(e) => setDecisionCustomModel(e.target.value)}
-              placeholder='gpt-4o-mini (建议使用成本较低的小模型)'
-              className='w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              留空则使用传统关键词匹配方式,不进行AI决策
-            </p>
-          </div>
-        </div>
-
-        <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3'>
-          <p className='text-xs text-blue-700 dark:text-blue-400'>
-            💡 <strong>提示:</strong>{' '}
-            决策模型用于智能判断是否需要调用各个数据源,建议使用成本较低的小模型(如
-            gpt-4o-mini)。会复用主模型的API Key和Base URL配置。
-          </p>
-        </div>
-      </div>
-      </>
-      )}
-
-      {/* 新版 调用配置（仅新版显示） */}
-      {enableNewMode && (
-      <div className='space-y-4 p-4 border border-gray-200 dark:border-gray-700 rounded-lg'>
-        <div>
-          <h4 className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
-            新版调用配置
-          </h4>
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            由模型自主决定是否调用相关工具
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            调用协议
-          </label>
-          <select
-            value={newProtocol}
-            onChange={(e) => setNewProtocol(e.target.value as any)}
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-          >
-            <option value='openai-completions'>OpenAI 普通协议 (chat/completions)</option>
-            <option value='openai-responses'>OpenAI Response 协议 (/responses)</option>
-            <option value='claude'>Claude Messages 协议 (/v1/messages)</option>
-          </select>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            最大上下文Token数
-          </label>
-          <input
-            type='number'
-            min='1024'
-            step='1024'
-            value={maxContext}
-            onChange={(e) => setMaxContext(parseInt(e.target.value) || 131072)}
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-          />
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            上下文窗口 token 上限，默认 131072（128k）
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            上下文压缩触发阈值 (%)
-          </label>
-          <input
-            type='number'
-            min='0'
-            max='100'
-            step='1'
-            value={compressThreshold}
-            onChange={(e) => setCompressThreshold(parseInt(e.target.value) || 0)}
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-          />
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            超出后调用 LLM 将较早的工具调用摘要化并丢弃工具消息；0=关闭压缩
-          </p>
-        </div>
-
-        {(newProtocol === 'openai-completions' || newProtocol === 'openai-responses') && (
-          <div className='space-y-3 p-3 bg-purple-50/50 dark:bg-purple-900/10 rounded-lg'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                OpenAI API Key
-              </label>
-              <input
-                type='password'
-                value={openaiApiKey}
-                onChange={(e) => setOpenaiApiKey(e.target.value)}
-                placeholder='sk-...'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                OpenAI Base URL
-              </label>
-              <input
-                type='text'
-                value={openaiBaseURL}
-                onChange={(e) => setOpenaiBaseURL(e.target.value)}
-                placeholder='https://api.openai.com'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                OpenAI 模型
-              </label>
-              <input
-                type='text'
-                value={openaiModel}
-                onChange={(e) => setOpenaiModel(e.target.value)}
-                placeholder='gpt-4o-mini'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-          </div>
-        )}
-
-        {newProtocol === 'claude' && (
-          <div className='space-y-3 p-3 bg-purple-50/50 dark:bg-purple-900/10 rounded-lg'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                Claude API Key
-              </label>
-              <input
-                type='password'
-                value={claudeApiKey}
-                onChange={(e) => setClaudeApiKey(e.target.value)}
-                placeholder='sk-ant-...'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                Claude Base URL
-              </label>
-              <input
-                type='text'
-                value={claudeBaseURL}
-                onChange={(e) => setClaudeBaseURL(e.target.value)}
-                placeholder='https://api.anthropic.com'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                Claude 模型
-              </label>
-              <input
-                type='text'
-                value={claudeModel}
-                onChange={(e) => setClaudeModel(e.target.value)}
-                placeholder='claude-sonnet-4-6'
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              />
-            </div>
-          </div>
-        )}
-
-        <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3'>
-          <p className='text-xs text-blue-700 dark:text-blue-400'>
-            💡 <strong>提示:</strong> 由模型自主决定是否调用相关工具。
-            需在站点设置中配置 TMDB API Key（TMDB 工具）、
-            在下方「启用联网搜索」中配置对应搜索服务 API Key（联网搜索工具）。豆瓣工具始终可用。
-          </p>
-        </div>
-      </div>
-      )}
-
-      {/* 联网搜索配置 */}
-      <div className='space-y-4 p-4 border border-gray-200 dark:border-gray-700 rounded-lg'>
-        <div className='flex items-center justify-between'>
-          <div>
-            <h4 className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
-              启用联网搜索
-            </h4>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              AI可以搜索最新的影视资讯和信息
-            </p>
-          </div>
-          <label className='relative inline-flex items-center cursor-pointer'>
-            <input
-              type='checkbox'
-              checked={enableWebSearch}
-              onChange={(e) => setEnableWebSearch(e.target.checked)}
-              className='sr-only peer'
-            />
-            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-          </label>
-        </div>
-
-        {enableWebSearch && (
-          <div className='space-y-4 mt-4'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                搜索服务提供商
-              </label>
-              <select
-                value={webSearchProvider}
-                onChange={(e) => setWebSearchProvider(e.target.value as any)}
-                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-              >
-                <option value='parallel'>Parallel Search MCP（免费，无需 API Key）</option>
-                <option value='tavily'>Tavily</option>
-                <option value='serper'>Serper.dev</option>
-                <option value='serpapi'>SerpAPI</option>
-                <option value='bing'>Bing RSS（免费，无需 API Key）</option>
-              </select>
-            </div>
-
-            {webSearchProvider === 'parallel' && (
-              <p className='text-xs text-gray-500 dark:text-gray-400'>
-                使用 Parallel Search MCP 搜索（Fast 模式）并提取网页内容，无需注册或 API Key。搜索词和抓取链接会发送至 Parallel。
-              </p>
-            )}
-
-            {webSearchProvider === 'tavily' && (
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  Tavily API Key
-                </label>
-                <input
-                  type='password'
-                  value={tavilyApiKey}
-                  onChange={(e) => setTavilyApiKey(e.target.value)}
-                  placeholder='tvly-...'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-                />
-                <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                  在{' '}
-                  <a
-                    href='https://tavily.com'
-                    target='_blank'
-                    className='text-blue-600 hover:underline'
-                  >
-                    tavily.com
-                  </a>{' '}
-                  注册获取
-                </p>
-              </div>
-            )}
-
-            {webSearchProvider === 'serper' && (
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  Serper API Key
-                </label>
-                <input
-                  type='password'
-                  value={serperApiKey}
-                  onChange={(e) => setSerperApiKey(e.target.value)}
-                  placeholder='your-serper-key'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-                />
-                <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                  在{' '}
-                  <a
-                    href='https://serper.dev'
-                    target='_blank'
-                    className='text-blue-600 hover:underline'
-                  >
-                    serper.dev
-                  </a>{' '}
-                  注册获取
-                </p>
-              </div>
-            )}
-
-            {webSearchProvider === 'serpapi' && (
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  SerpAPI Key
-                </label>
-                <input
-                  type='password'
-                  value={serpApiKey}
-                  onChange={(e) => setSerpApiKey(e.target.value)}
-                  placeholder='your-serpapi-key'
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-                />
-                <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                  在{' '}
-                  <a
-                    href='https://serpapi.com'
-                    target='_blank'
-                    className='text-blue-600 hover:underline'
-                  >
-                    serpapi.com
-                  </a>{' '}
-                  注册获取
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 入口开关 */}
-      <div className='space-y-3 p-4 border border-gray-200 dark:border-gray-700 rounded-lg'>
-        <h4 className='text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3'>
-          功能入口设置
-        </h4>
-
-        {[
-          {
-            key: 'homepage',
-            label: '首页入口',
-            desc: '在首页显示AI问片入口',
-            state: enableHomepageEntry,
-            setState: setEnableHomepageEntry,
-          },
-          {
-            key: 'videocard',
-            label: '视频卡片入口',
-            desc: '在视频卡片菜单中显示AI问片选项',
-            state: enableVideoCardEntry,
-            setState: setEnableVideoCardEntry,
-          },
-          {
-            key: 'playpage',
-            label: '播放页入口',
-            desc: '在视频播放页显示AI问片功能',
-            state: enablePlayPageEntry,
-            setState: setEnablePlayPageEntry,
-          },
-          {
-            key: 'aicomments',
-            label: 'AI评论功能',
-            desc: '在播放页生成AI评论（独立于豆瓣评论）',
-            state: enableAIComments,
-            setState: setEnableAIComments,
-          },
-          {
-            key: 'aicommentstoolmode',
-            label: 'AI评论工具式调用',
-            desc: '开启后评论生成走工具式调用，模型自主联网/查豆瓣/TMDB 获取真实评价（需模型支持 function calling；关闭则单轮直调，联网仅预抓取参考）',
-            state: enableAICommentsToolMode,
-            setState: setEnableAICommentsToolMode,
-          },
-        ].map((item) => (
-          <div
-            key={item.key}
-            className='flex items-center justify-between py-2'
-          >
-            <div>
-              <div className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-                {item.label}
-              </div>
-              <div className='text-xs text-gray-500 dark:text-gray-400'>
-                {item.desc}
-              </div>
-            </div>
-            <label className='relative inline-flex items-center cursor-pointer'>
-              <input
-                type='checkbox'
-                checked={item.state}
-                onChange={(e) => item.setState(e.target.checked)}
-                className='sr-only peer'
-              />
-              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
-            </label>
-          </div>
-        ))}
-      </div>
-
-      {/* 高级设置 */}
-      <details className='p-4 border border-gray-200 dark:border-gray-700 rounded-lg'>
-        <summary className='text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer'>
-          高级设置 (可选)
-        </summary>
-        <div className='mt-4 space-y-4'>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              Temperature ({temperature === '' ? '未设置' : temperature})
-            </label>
-            <input
-              type='range'
-              min='-0.1'
-              max='2'
-              step='0.1'
-              value={temperature === '' ? -0.1 : temperature}
-              onChange={(e) => {
-                const v = parseFloat(e.target.value);
-                // 滑到最左（-0.1）视为「不设置」，保留 0 为可选真实值
-                setTemperature(v < 0 ? '' : v);
-              }}
-              className='w-full'
-            />
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              控制回复的创造性，0=保守，2=创造；滑到最左则不设置
-            </p>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              最大回复Token数
-            </label>
-            <input
-              type='number'
-              min='1'
-              value={maxTokens}
-              placeholder='留空则不设置'
-              onChange={(e) => {
-                const v = e.target.value;
-                const n = parseInt(v, 10);
-                setMaxTokens(v === '' || Number.isNaN(n) ? '' : n);
-              }}
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              留空则不设置
-            </p>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              自定义系统提示词
-            </label>
-            <textarea
-              value={systemPrompt}
-              onChange={(e) => setSystemPrompt(e.target.value)}
-              rows={4}
-              placeholder='可自定义AI的角色和行为规则...'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-          </div>
-
-          {/* 流式响应开关 */}
-          <div className='flex items-center justify-between py-3 border-t border-gray-200 dark:border-gray-700'>
-            <div className='flex-1'>
-              <label className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                流式响应
-              </label>
-              <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                启用后AI消息将实时流式显示，关闭后将等待完整响应后一次性显示
-              </p>
-            </div>
-            <button
-              onClick={() => setEnableStreaming(!enableStreaming)}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                enableStreaming ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                  enableStreaming ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-        </div>
-      </details>
-
-      {/* AI默认消息配置 */}
-      <details className='p-4 border border-gray-200 dark:border-gray-700 rounded-lg'>
-        <summary className='text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer'>
-          默认消息配置 (可选)
-        </summary>
-        <div className='mt-4 space-y-4'>
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              无视频时的默认消息
-            </label>
-            <textarea
-              value={defaultMessageNoVideo}
-              onChange={(e) => setDefaultMessageNoVideo(e.target.value)}
-              rows={3}
-              placeholder='例如：你好！我是MoonTVPlus的AI影视助手。想看什么电影或剧集？需要推荐吗？'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-            <p className='mt-2 text-sm text-gray-600 dark:text-gray-400'>
-              当用户在首页或没有视频上下文时打开AI问片，将显示此默认消息
-            </p>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              有视频时的默认消息
-            </label>
-            <textarea
-              value={defaultMessageWithVideo}
-              onChange={(e) => setDefaultMessageWithVideo(e.target.value)}
-              rows={3}
-              placeholder='例如：你好！我看到你正在浏览《{title}》，有什么想了解的吗？'
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-            />
-            <p className='mt-2 text-sm text-gray-600 dark:text-gray-400'>
-              当用户在视频卡片或播放页打开AI问片时，将显示此默认消息。支持使用{' '}
-              <code className='px-1.5 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs font-mono'>
-                {'{title}'}
-              </code>{' '}
-              替换符来显示片名
-            </p>
-          </div>
-        </div>
-      </details>
-
-      {/* 保存按钮 */}
-      <div className='flex justify-end'>
-        <button
-          onClick={handleSave}
-          disabled={isLoading('saveAIConfig')}
-          className={
-            isLoading('saveAIConfig')
-              ? buttonStyles.disabled
-              : buttonStyles.success
-          }
-        >
-          {isLoading('saveAIConfig') ? '保存中...' : '保存配置'}
-        </button>
-      </div>
-
-      {/* 通用弹窗组件 */}
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+  const openaiFields = (
+    <>
+      <AIModelFields
+        hint='官方的填 https://api.openai.com/v1'
+        url='https://api.example.com/v1'
+        model='gpt-4o-mini'
+        value={draft.openai}
+        onChange={(openai) => set({ openai })}
       />
-    </div>
+      {draft.custom.key &&
+        !(draft.openai.key && draft.openai.url && draft.openai.model) && (
+          <p className='ui-dim'>
+            沒填的格子，會用「先查好再回答」填的那一組。
+          </p>
+        )}
+    </>
+  );
+  const searchKey = (
+    site: string,
+    href: string,
+    key: 'tavily' | 'serper' | 'serpapi'
+  ) => (
+    <Secret
+      label='搜尋服務的金鑰'
+      hint={
+        <>
+          到{' '}
+          <a
+            className='ui-ab-l'
+            href={href}
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            {site} 官網
+          </a>
+          註冊後拿
+        </>
+      }
+      value={draft[key]}
+      onChange={(value) => set({ [key]: value })}
+    />
+  );
+
+  return (
+    <>
+      <AdminHead sub='用聊天找片、問劇情' />
+      <Cols
+        side={
+          <>
+            <List title='在哪裡看得到 AI 問片'>
+              <Sw
+                name='主選單'
+                sub='手機在最下面的「更多」裡，電腦在左邊的「更多功能」裡。關掉就都不見'
+                checked={draft.menuEntry}
+                onChange={(menuEntry) => set({ menuEntry })}
+              />
+              <Sw
+                name='海報的選單'
+                sub='長按海報跳出來的那一項'
+                checked={draft.cardEntry}
+                onChange={(cardEntry) => set({ cardEntry })}
+              />
+              <Sw
+                name='播放頁'
+                sub='播放器旁邊的「AI 問片」'
+                checked={draft.playEntry}
+                onChange={(playEntry) => set({ playEntry })}
+              />
+            </List>
+            <List title='短評'>
+              <Sw
+                name='AI 短評'
+                sub='播放頁多一區 AI 寫的評論，和豆瓣評論分開'
+                checked={draft.comments}
+                onChange={(comments) => set({ comments })}
+              />
+              <Sw
+                name='寫短評前先查資料'
+                sub='比較像真的看過，也比較慢。模型要能自己查資料'
+                checked={draft.commentsLookup}
+                onChange={(commentsLookup) => set({ commentsLookup })}
+              />
+            </List>
+            <h3 className='ui-lt'>少用的</h3>
+            <Fold title='開場白' sub='打開 AI 問片時的第一句話'>
+              <div className='ui-ab-f'>
+                <Area
+                  label='從主選單打開時'
+                  placeholder='你好，今天想看什麼？'
+                  value={draft.hello}
+                  onChange={(event) => set({ hello: event.target.value })}
+                />
+                <Area
+                  label='從某部片打開時'
+                  hint='{title} 會換成片名'
+                  placeholder='你好，想知道《{title}》的什麼？'
+                  value={draft.helloVideo}
+                  onChange={(event) => set({ helloVideo: event.target.value })}
+                />
+              </div>
+            </Fold>
+            <Fold title='進階' sub='語氣、長度、記憶'>
+              <div className='ui-ab-f'>
+                <List>
+                  <Sw
+                    name='邊想邊顯示'
+                    sub='關掉就等整段想完才出現'
+                    checked={draft.streaming}
+                    onChange={(streaming) => set({ streaming })}
+                  />
+                </List>
+                <Range
+                  label='回答的自由度'
+                  hint='左邊照實回答，右邊比較有創意。拉到最左就不設定'
+                  min={-0.1}
+                  max={2}
+                  step={0.1}
+                  value={draft.temperature ?? -0.1}
+                  show={draft.temperature ?? '沒設定'}
+                  onChange={(value) =>
+                    set({ temperature: value < 0 ? null : value })
+                  }
+                />
+                <Unit
+                  label='一次最多回多長'
+                  unit='token'
+                  hint='不填就由模型決定'
+                  min={1}
+                  value={draft.maxTokens}
+                  onChange={(maxTokens) => set({ maxTokens })}
+                />
+                <Area
+                  label='給 AI 的交代'
+                  placeholder='例如：用台灣用語，不要劇透'
+                  value={draft.prompt}
+                  onChange={(event) => set({ prompt: event.target.value })}
+                />
+                <Unit
+                  label='一次最多記住多少'
+                  unit='token'
+                  hint='聊天內容的上限，最少 1024'
+                  min={1024}
+                  step={1024}
+                  value={draft.maxContext}
+                  onChange={(maxContext) => set({ maxContext })}
+                />
+                <Unit
+                  label='記到幾成就整理成摘要'
+                  unit='%'
+                  hint='填 0 就不整理'
+                  min={0}
+                  max={100}
+                  value={draft.compress}
+                  onChange={(compress) => set({ compress })}
+                />
+              </div>
+            </Fold>
+          </>
+        }
+      >
+        <List>
+          <Sw
+            name='開放 AI 問片'
+            sub='關掉後，所有入口都看不到'
+            checked={draft.enabled}
+            onChange={(enabled) => set({ enabled })}
+          />
+        </List>
+        <h3 className='ui-lt'>用哪個模型</h3>
+        <Pick
+          label='回答的方式'
+          value={draft.mode}
+          options={[
+            {
+              value: 'agent',
+              label: '自己查資料',
+              body: (
+                <>
+                  <p className='ui-dim'>
+                    建議用這個。AI 自己決定要不要查豆瓣、TMDB 或上網。查 TMDB
+                    要先在
+                    <Link className='ui-ab-l' href='/admin?s=site'>
+                      網站設定
+                    </Link>
+                    填金鑰。
+                  </p>
+                  <Pick
+                    label='模型用哪種格式'
+                    value={draft.protocol}
+                    options={[
+                      {
+                        value: 'openai-completions',
+                        label: 'OpenAI',
+                        body: openaiFields,
+                      },
+                      {
+                        value: 'openai-responses',
+                        label: 'OpenAI 新版',
+                        body: openaiFields,
+                      },
+                      {
+                        value: 'claude',
+                        label: 'Claude',
+                        body: (
+                          <AIModelFields
+                            name='Claude '
+                            hint='用官方的就不用填'
+                            url='https://api.anthropic.com'
+                            model='claude-sonnet-4-6'
+                            value={draft.claude}
+                            onChange={(claude) => set({ claude })}
+                          />
+                        ),
+                      },
+                    ]}
+                    onChange={(protocol) => set({ protocol })}
+                  />
+                </>
+              ),
+            },
+            {
+              value: 'classic',
+              label: '先查好再回答',
+              body: (
+                <>
+                  <p className='ui-dim'>
+                    舊的方式。先猜你要問什麼，查好資料再交給 AI。
+                  </p>
+                  <AIModelFields
+                    hint='要是 OpenAI 格式的服務，網址多半以 /v1 結尾'
+                    url='https://api.example.com/v1'
+                    model='example-model'
+                    value={draft.custom}
+                    onChange={(custom) => set({ custom })}
+                  />
+                  <Field
+                    label='判斷要查什麼的小模型（可不填）'
+                    hint='共用上面的網址和金鑰。不填就看關鍵字判斷'
+                    placeholder='選便宜的小模型就好'
+                    value={draft.decisionModel}
+                    onChange={(event) =>
+                      set({ decisionModel: event.target.value })
+                    }
+                  />
+                </>
+              ),
+            },
+          ]}
+          onChange={(mode) => set({ mode })}
+        />
+        <TestRow
+          result={test.result}
+          busy={test.busy}
+          idleSub={
+            ready ? '會請模型回一句話，用掉一點點額度' : '上面三格填好再按'
+          }
+          disabled={!ready}
+          onTest={() => void handleTest()}
+        />
+        <List title='上網'>
+          <Sw
+            name='可以上網查'
+            sub='問到新片或最近的消息時用'
+            checked={draft.webSearch}
+            onChange={(webSearch) => set({ webSearch })}
+          />
+        </List>
+        {draft.webSearch && (
+          <Pick
+            label='用哪個搜尋服務'
+            wrap
+            value={draft.provider}
+            options={[
+              {
+                value: 'parallel',
+                label: 'Parallel',
+                body: (
+                  <p className='ui-dim'>
+                    免費，不用金鑰。搜尋的字會傳給 Parallel。
+                  </p>
+                ),
+              },
+              {
+                value: 'bing',
+                label: 'Bing',
+                body: <p className='ui-dim'>免費，不用金鑰。</p>,
+              },
+              {
+                value: 'tavily',
+                label: 'Tavily',
+                body: searchKey('Tavily', 'https://tavily.com', 'tavily'),
+              },
+              {
+                value: 'serper',
+                label: 'Serper',
+                body: searchKey('Serper', 'https://serper.dev', 'serper'),
+              },
+              {
+                value: 'serpapi',
+                label: 'SerpAPI',
+                body: searchKey('SerpAPI', 'https://serpapi.com', 'serpapi'),
+              },
+            ]}
+            onChange={(provider) => set({ provider })}
+          />
+        )}
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+    </>
   );
 };
 
@@ -17647,273 +15553,139 @@ const MusicConfigComponent = ({
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
-  const [enabled, setEnabled] = useState(false);
-  const [baseUrl, setBaseUrl] = useState('');
-  const [token, setToken] = useState('');
-  const [proxyEnabled, setProxyEnabled] = useState(true);
-  const [showMusicDisclaimer, setShowMusicDisclaimer] = useState(false);
-  const [musicCountdown, setMusicCountdown] = useState(10);
+  const { draft, set, changes, changed, reset, settle } = useDraft({
+    enabled: config?.MusicConfig?.Enabled || false,
+    baseUrl: config?.MusicConfig?.BaseUrl || '',
+    token: config?.MusicConfig?.Token || '',
+    proxyEnabled: config?.MusicConfig?.ProxyEnabled ?? true,
+  });
+  const { busy, run } = useTask();
+  const test = useTest(JSON.stringify([draft.baseUrl, draft.token]));
+  const [agreeing, setAgreeing] = useState(false);
 
-  useEffect(() => {
-    if (config?.MusicConfig) {
-      setEnabled(config.MusicConfig.Enabled || false);
-      setBaseUrl(config.MusicConfig.BaseUrl || '');
-      setToken(config.MusicConfig.Token || '');
-      setProxyEnabled(config.MusicConfig.ProxyEnabled ?? true);
-    }
-  }, [config]);
-
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (showMusicDisclaimer && musicCountdown > 0) {
-      timer = setTimeout(() => setMusicCountdown(musicCountdown - 1), 1000);
-    }
-    return () => clearTimeout(timer);
-  }, [showMusicDisclaimer, musicCountdown]);
+  const handleTest = () =>
+    test.run(async () => {
+      const { boards } = await sendJson<{ boards: number }>(
+        '/api/admin/music/test',
+        { BaseUrl: draft.baseUrl, Token: draft.token }
+      );
+      return {
+        title: '已連上',
+        sub: (
+          <>
+            拿得到 <span className='ui-num'>{boards}</span> 個排行榜
+          </>
+        ),
+      };
+    });
 
   const handleSave = async () => {
-    await withLoading('saveMusicConfig', async () => {
-      try {
-        const normalizedBaseUrl = baseUrl.trim().replace(/\/$/, '');
-
-        if (enabled && !normalizedBaseUrl) {
-          throw new Error('启用音乐功能时必须填写 lxserver 地址');
-        }
-
-        const response = await fetch('/api/admin/music', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            Enabled: enabled,
-            BaseUrl: normalizedBaseUrl,
-            Token: token.trim(),
-            ProxyEnabled: proxyEnabled,
-          }),
-        });
-
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || '保存失败');
-        }
-
-        showSuccess('音乐配置保存成功', showAlert);
-        await refreshConfig();
-      } catch (error) {
-        showError(
-          error instanceof Error ? error.message : '保存失败',
-          showAlert
-        );
-        throw error;
-      }
+    const baseUrl = draft.baseUrl.trim().replace(/\/$/, '');
+    if (draft.enabled && !baseUrl) {
+      toast('要開放音樂，先填伺服器網址', { bad: true });
+      return;
+    }
+    if (!(await okToSave(changed('baseUrl') && !!baseUrl, test.result))) return;
+    await run('save', '沒有儲存成功', async () => {
+      await sendJson('/api/admin/music', {
+        Enabled: draft.enabled,
+        BaseUrl: baseUrl,
+        Token: draft.token.trim(),
+        ProxyEnabled: draft.proxyEnabled,
+      });
+      settle();
+      toast('已經儲存');
+      await refreshConfig();
     });
   };
 
   return (
-    <div className='space-y-6'>
-      <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
-        <div className='flex items-center gap-2 mb-2'>
-          <svg
-            className='w-5 h-5 text-blue-600 dark:text-blue-400'
-            fill='none'
-            stroke='currentColor'
-            viewBox='0 0 24 24'
-          >
-            <path
-              strokeLinecap='round'
-              strokeLinejoin='round'
-              strokeWidth={2}
-              d='M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3'
-            />
-          </svg>
-          <span className='text-sm font-medium text-blue-800 dark:text-blue-300'>
-            使用说明
-          </span>
-        </div>
-        <div className='text-sm text-blue-700 dark:text-blue-400 space-y-1'>
-          <p>
-            • 音乐功能基于 lxserver 提供搜索、热搜、榜单、歌词与播放解析能力
-          </p>
-          <p>
-            • 建议填写服务端 Base URL 与持久 Token，由 MoonTV 服务端代为访问
-            lxserver
-          </p>
-          <p>
-            • 项目地址：
-            <a
-              href='https://github.com/XCQ0607/lxserver'
-              target='_blank'
-              rel='noreferrer'
-              className='underline hover:text-blue-500'
-            >
-              https://github.com/XCQ0607/lxserver
-            </a>
-          </p>
-        </div>
-      </div>
-
-      <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
-        <div>
-          <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-            启用音乐功能
-          </h3>
-          <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            关闭后不显示音乐入口，前端音乐页与接口将不可用
-          </p>
-        </div>
-        <label className='relative inline-flex items-center cursor-pointer'>
-          <input
-            type='checkbox'
-            checked={enabled}
-            onChange={(e) => {
-              if (e.target.checked) {
-                setShowMusicDisclaimer(true);
-                setMusicCountdown(10);
-              } else {
-                setEnabled(false);
-              }
-            }}
-            className='sr-only peer'
+    <>
+      <AdminHead sub='歌曲、排行榜和歌詞從哪一台伺服器來' />
+      <Cols
+        side={
+          <>
+            <Steps title='要準備什麼'>
+              {[
+                '架一台 lxserver，歌曲和歌詞都由它提供。',
+                '把它的網址貼到「伺服器網址」。',
+                '按「測試連線」，看到「已連上」就可以開放。',
+              ]}
+            </Steps>
+            <List title='相關'>
+              <Li
+                icon={ExternalLink}
+                name='lxserver 怎麼架'
+                sub='開新分頁看說明'
+                href='https://github.com/XCQ0607/lxserver'
+                newTab
+              />
+              <Li
+                icon={ScrollText}
+                name='開放前的使用說明'
+                sub='第一次打開時要先看完'
+                onClick={() => setAgreeing(true)}
+              />
+              <Li icon={Music} name='看看音樂首頁' href='/music' />
+            </List>
+          </>
+        }
+      >
+        <List>
+          <Sw
+            name='開放音樂'
+            sub='關掉後，全站都看不到音樂'
+            checked={draft.enabled}
+            onChange={(enabled) =>
+              enabled ? setAgreeing(true) : set({ enabled })
+            }
           />
-          <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
-        </label>
-      </div>
-
-      {/* 音乐免责声明弹窗 */}
-      {showMusicDisclaimer &&
-        createPortal(
-          <div className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'>
-            <div className='bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full border border-red-200 dark:border-red-800'>
-              <div className='p-6'>
-                <div className='flex justify-center mb-4'>
-                  <AlertTriangle className='w-12 h-12 text-red-500' />
-                </div>
-
-                <h3 className='text-xl font-bold text-gray-900 dark:text-gray-100 mb-4 text-center'>
-                  免责声明
-                </h3>
-
-                <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6'>
-                  <p className='text-sm text-gray-700 dark:text-gray-300 leading-relaxed'>
-                    本功能仅供个人学习和技术研究使用，请勿将其部署在公网环境中，更不得用于任何违法违规行为。
-                    使用本功能所产生的一切法律责任由使用者自行承担，与开发者无关。
-                    启用此功能即表示您已充分理解并同意承担相应风险。
-                  </p>
-                </div>
-
-                <div className='flex gap-3 justify-center'>
-                  <button
-                    onClick={() => {
-                      setShowMusicDisclaimer(false);
-                      setMusicCountdown(10);
-                    }}
-                    className={buttonStyles.secondary}
-                  >
-                    取消
-                  </button>
-                  <button
-                    onClick={() => {
-                      setEnabled(true);
-                      setShowMusicDisclaimer(false);
-                      setMusicCountdown(10);
-                    }}
-                    disabled={musicCountdown > 0}
-                    className={
-                      musicCountdown > 0
-                        ? buttonStyles.disabled
-                        : buttonStyles.danger
-                    }
-                  >
-                    {musicCountdown > 0
-                      ? `确认 (${musicCountdown}s)`
-                      : '确认启用'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      <div className='space-y-4'>
-        <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
-          <div>
-            <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-              启用播放代理
-            </h3>
-            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              开启后走服务器代理并设置浏览器永久缓存，关闭后将每次都解析播放链接
-            </p>
-          </div>
-          <label className='relative inline-flex items-center cursor-pointer'>
-            <input
-              type='checkbox'
-              checked={proxyEnabled}
-              onChange={(e) => setProxyEnabled(e.target.checked)}
-              className='sr-only peer'
-            />
-            <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
-          </label>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            lxserver Base URL
-          </label>
-          <input
-            type='text'
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder='http://127.0.0.1:9527'
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
+        </List>
+        <div className='ui-ab-f ui-c2'>
+          <Field
+            label='伺服器網址'
+            type='url'
+            hint='你架的 lxserver 網址'
+            placeholder='https://music.example.com'
+            value={draft.baseUrl}
+            onChange={(event) => set({ baseUrl: event.target.value })}
           />
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            例如： http://127.0.0.1:9527 或 https://music.example.com
-          </p>
-        </div>
-
-        <div>
-          <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-            x-user-token
-          </label>
-          <input
-            type='password'
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder='lx_tk_xxx'
-            className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
+          <Secret
+            label='存取金鑰（可不填）'
+            hint='沒設金鑰的伺服器留空就好'
+            value={draft.token}
+            onChange={(token) => set({ token })}
           />
-          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-            推荐填写 lxserver 持久 Token；留空则按匿名访问处理
-          </p>
         </div>
-      </div>
-
-      <div className='flex justify-end'>
-        <button
-          onClick={handleSave}
-          disabled={isLoading('saveMusicConfig')}
-          className={
-            isLoading('saveMusicConfig')
-              ? buttonStyles.disabled
-              : buttonStyles.success
-          }
-        >
-          {isLoading('saveMusicConfig') ? '保存中...' : '保存音乐配置'}
-        </button>
-      </div>
-
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+        <TestRow
+          result={test.result}
+          busy={test.busy}
+          idleSub={draft.baseUrl.trim() ? undefined : '填好網址再按'}
+          disabled={!draft.baseUrl.trim()}
+          onTest={() => void handleTest()}
+        />
+        <List title='播放'>
+          <Sw
+            name='歌曲先經過這個網站再播'
+            sub='開著比較穩，聽過的歌會留一份。關掉就每次重新找播放網址'
+            checked={draft.proxyEnabled}
+            onChange={(proxyEnabled) => set({ proxyEnabled })}
+          />
+        </List>
+        <SaveBar
+          changes={changes}
+          busy={busy === 'save'}
+          onSave={handleSave}
+          onReset={reset}
+        />
+      </Cols>
+      <Agree
+        name='音樂'
+        open={agreeing}
+        onClose={() => setAgreeing(false)}
+        onAgree={() => set({ enabled: true })}
       />
-    </div>
+    </>
   );
 };
 
@@ -19203,6 +16975,8 @@ const WebLiveConfig = ({
 
 function AdminPageClient() {
   const active = useAdminSection();
+  /** 有些項目底下還有一頁：漫畫的來源、OpenList 的影片清單 */
+  const page = useSearchParams().get('p');
   const [config, setConfig] = useState<AdminConfig | null>(null);
   const [role, setRole] = useState<'owner' | 'admin' | null>(null);
   const [failed, setFailed] = useState<'denied' | 'error' | null>(null);
@@ -19289,7 +17063,7 @@ function AdminPageClient() {
     document.body.scrollTop = 0;
     if (active === 'user') void fetchUsersV2();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [active, page]);
 
   if (failed === 'denied') {
     return (
@@ -19340,11 +17114,21 @@ function AdminPageClient() {
       />
     ),
     music: () => <MusicConfigComponent {...shared} />,
-    manga: () => <SuwayomiConfigComponent {...shared} />,
+    manga: () =>
+      page === 'sources' ? (
+        <MangaSourceManagerPanel />
+      ) : (
+        <SuwayomiConfigComponent {...shared} />
+      ),
     books: () => <OPDSConfigComponent {...shared} />,
     weblive: () => <WebLiveConfig {...shared} />,
-    openlist: () => <OpenListConfigComponent {...shared} />,
-    emby: () => <EmbyConfigComponent {...shared} />,
+    openlist: () =>
+      page === 'list' ? (
+        <OpenListVideos {...shared} />
+      ) : (
+        <OpenListConfigComponent {...shared} />
+      ),
+    emby: () => <EmbyConfigComponent {...shared} owner={owner} />,
     xiaoya: () => <XiaoyaConfigComponent {...shared} />,
     request: () => <MovieRequestsComponent {...shared} />,
     anime: () => <AnimeSubscriptionComponent {...shared} />,
@@ -19388,7 +17172,15 @@ function AdminPageClient() {
         </>
       );
   }
-  return <AdminFrame owner={owner}>{body}</AdminFrame>;
+  const titles: Record<string, string> = {
+    'manga/sources': '管理漫畫來源',
+    'openlist/list': '影片清單',
+  };
+  return (
+    <AdminFrame owner={owner} title={titles[`${active}/${page}`]}>
+      {body}
+    </AdminFrame>
+  );
 }
 
 export default function AdminPage() {

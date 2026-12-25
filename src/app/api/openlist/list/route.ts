@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
-import { requireFeaturePermission } from '@/lib/permissions';
 import { db } from '@/lib/db';
 import {
   getCachedMetaInfo,
@@ -16,6 +15,7 @@ import {
   resolvePathMetaForSource,
 } from '@/lib/openlist-path-meta';
 import { resolveSourcePath } from '@/lib/openlist-sources';
+import { requireFeaturePermission } from '@/lib/permissions';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 
 export const runtime = 'nodejs';
@@ -24,6 +24,7 @@ export const runtime = 'nodejs';
  * GET /api/openlist/list?page=1&pageSize=20&includeFailed=false&noCache=false&category=
  * 获取私人影库视频列表
  * category: 分类名；__none__ 表示未分类
+ * failed: true 時只列認不出來的（要配 includeFailed=true）
  */
 export async function GET(request: NextRequest) {
   try {
@@ -39,6 +40,7 @@ export async function GET(request: NextRequest) {
     const pageSize = parseInt(searchParams.get('pageSize') || '20');
     const includeFailed = searchParams.get('includeFailed') === 'true';
     const noCache = searchParams.get('noCache') === 'true';
+    const onlyFailed = searchParams.get('failed') === 'true';
     const categoryFilter = (searchParams.get('category') || '').trim();
 
     const config = await getConfig();
@@ -166,6 +168,11 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // 後台的分頁要寫各有幾部；清單一次只給一頁，不能用清單去數
+    const allTotal = allVideos.length;
+    const failedVideos = allVideos.filter((v) => v.failed);
+    if (onlyFailed) allVideos = failedVideos;
+
     // 按更新时间倒序排序
     allVideos.sort((a, b) => b.lastUpdated - a.lastUpdated);
 
@@ -181,6 +188,8 @@ export async function GET(request: NextRequest) {
       page,
       pageSize,
       totalPages: Math.ceil(total / pageSize),
+      allTotal,
+      failedTotal: failedVideos.length,
       categories,
     });
   } catch (error) {

@@ -713,7 +713,8 @@
   width: 18px;
   height: 18px;
 }
-.ui-ab-tb {
+.ui-ab-tb,
+.ui-ab-tb .ui-tbl-w {
   overflow: visible;
 }
 .ui-ab-sw {
@@ -732,11 +733,16 @@
   gap: 8px;
   margin-left: auto;
 }
+/* 句子裡的連結：上下留白讓手指按得到，負邊距讓行高不變 */
 .ui-ab-l {
   display: inline-block;
-  padding: 0 3px;
+  padding: 11px 3px;
+  margin: -11px 0;
   color: var(--accentText);
   font-weight: 600;
+}
+.ui-ab-ol .ui-ab-l:first-child {
+  margin-left: -3px;
 }
 .ui-ab-pf {
   display: grid;
@@ -747,6 +753,9 @@
 .ui-ab-pf .ui-fd,
 .ui-ab-pf.ui-one .ui-sel {
   grid-column: 1/-1;
+}
+.ui-ab-pf .ui-sel b + .ui-ic {
+  margin-left: auto;
 }
 .ui-ab-sr {
   position: absolute;
@@ -900,6 +909,9 @@
   margin-top: 4px;
   flex-basis: 100%;
 }
+.ui-acts > .ui-ab-d {
+  margin: -8px 0 -10px;
+}
 .ui-ab-d summary {
   display: inline-flex;
   align-items: center;
@@ -923,6 +935,14 @@
 .ui-dlg .ui-kv {
   margin-top: 8px;
 }
+/* Tailwind forms 會在點過的勾選框外面加藍框，鍵盤焦點已經有自己的外框 */
+:is(.ui-ab-tb, .ui-mg-at) .ui-ck input:focus {
+  box-shadow: none;
+}
+.ui-ab-net .ui-kv :is(dt, dd) {
+  flex: 1 1 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 899px) {
   .ui-ab-row {
     flex-wrap: wrap;
@@ -932,6 +952,15 @@
   }
   .ui-ab-tb .ui-tbl tr:has(.ui-ab-mo[open]) {
     z-index: 12;
+  }
+  /* 勾選框看起來 20px，按得到的範圍要有 44px */
+  :is(.ui-ab-tb, .ui-mg-at) td.ui-ck input {
+    position: relative;
+  }
+  :is(.ui-ab-tb, .ui-mg-at) td.ui-ck input::after {
+    content: '';
+    position: absolute;
+    inset: -12px;
   }
 }
 @media (min-width: 900px) {

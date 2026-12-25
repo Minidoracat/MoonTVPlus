@@ -14,6 +14,7 @@ import '@/styles/ui/music.css';
 
 import { playMusicList } from '@/lib/music/actions';
 import {
+  addPage,
   canFindAll,
   getMusic,
   nextSource,
@@ -46,6 +47,7 @@ type Kind = 'song' | 'singer' | 'album';
 /** 歌曲、歌手、專輯共用的欄位；歌曲另外交給 mapSong 整理 */
 interface Found {
   id: string | number;
+  songId?: string;
   name: string;
   picUrl?: string;
   source?: string;
@@ -124,9 +126,8 @@ function useResults(source: MusicSource, kind: Kind, q: string) {
         if (turn.current !== mine) return;
         setState((old) => ({
           path,
-          items: [...(old?.items ?? []), ...(data.list ?? [])],
           page,
-          more: data.hasMore,
+          ...addPage(old?.items ?? [], data.list ?? [], data.hasMore),
         }));
       } catch {
         if (turn.current !== mine) return;
@@ -268,22 +269,28 @@ export default function MusicSearchPage() {
   const [text, setText] = useState(q);
   const [picking, setPicking] = useState(false);
   const { results, load } = useResults(source, kind, q);
-  const end = useRef<HTMLParagraphElement>(null);
+  const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => setText(q), [q]);
 
   const waiting = !!results?.more && !results.busy && !results.error;
   const page = results?.page ?? 0;
+  // 有捲動才接著讀：大螢幕一頁放得下時，不要沒人動就一直跟來源要
   useEffect(() => {
-    if (!waiting || !end.current) return;
-    const watch = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) void load(page + 1);
-      },
-      { rootMargin: '0px 0px 80px' }
-    );
-    watch.observe(end.current);
-    return () => watch.disconnect();
+    if (!waiting) return;
+    const moves = ['scroll', 'wheel', 'touchmove'];
+    const more = () => {
+      const top = end.current?.getBoundingClientRect().top ?? Infinity;
+      if (top > window.innerHeight + 80) return;
+      stop();
+      void load(page + 1);
+    };
+    // 捲動的是 body，scroll 不會往上傳，要用 capture 才收得到
+    const how = { capture: true, passive: true };
+    const stop = () =>
+      moves.forEach((name) => window.removeEventListener(name, more, how));
+    moves.forEach((name) => window.addEventListener(name, more, how));
+    return stop;
   }, [waiting, page, load]);
 
   // 打了字還沒按搜尋就換找法、換來源，也照新打的字找
@@ -334,22 +341,26 @@ export default function MusicSearchPage() {
         ) : (
           <Albums items={items} source={source} />
         )}
-        {results?.error ? (
-          <div className='ui-mu-end' role='status'>
-            <p className='ui-dim'>{label}暫時連不上，後面的讀不到。</p>
-            <Btn icon={RefreshCw} onClick={() => void load(page + 1)}>
-              再試一次
-            </Btn>
-          </div>
-        ) : (
-          <p ref={end} className='ui-dim ui-mu-end' role='status'>
-            {results?.busy
-              ? '正在載入…'
-              : results?.more
-                ? '往下滑會繼續載入'
-                : '都列出來了'}
+        <div ref={end} className='ui-mu-end'>
+          <p className='ui-dim' role='status'>
+            {results?.error
+              ? `${label}暫時連不上，後面的讀不到。`
+              : results?.busy
+                ? '正在載入…'
+                : results?.more
+                  ? '往下滑會繼續載入'
+                  : '都列出來了'}
           </p>
-        )}
+          {results?.more && (
+            <Btn
+              icon={results.error ? RefreshCw : undefined}
+              busy={results.busy}
+              onClick={() => void load(page + 1)}
+            >
+              {results.error ? '再試一次' : '載入更多'}
+            </Btn>
+          )}
+        </div>
       </>
     );
   } else if (results?.error) {

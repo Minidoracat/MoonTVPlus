@@ -54,6 +54,7 @@ function Mine({
   onGone: () => void;
 }) {
   const [menu, setMenu] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const path = `playlists/${playlist.id}/songs`;
   const { data, error, reload } = usePlaylistSongs(playlist.id);
   // 首數以裡面實際讀到的為準
@@ -100,11 +101,13 @@ function Mine({
       danger: true,
     });
     if (!sure) return;
+    setDeleting(true);
     try {
-      onGone();
       await changePlaylists('DELETE', `playlists/${playlist.id}`);
+      onGone();
       toast(`已刪除「${playlist.name}」`);
     } catch (reason) {
+      setDeleting(false);
       toast(`「${playlist.name}」沒有刪掉：${(reason as Error).message}`, {
         bad: true,
       });
@@ -141,6 +144,7 @@ function Mine({
         act={
           <Btn
             icon={Ellipsis}
+            busy={deleting}
             aria-haspopup='dialog'
             onClick={() => setMenu(true)}
           >
@@ -212,8 +216,12 @@ function Mine({
 
 export default function MusicMyPlaylistsPage() {
   const router = useRouter();
-  const id = useSearchParams().get('id');
-  const { data, error, reload } = usePlaylists();
+  const asked = useSearchParams().get('id');
+  const { data: all, error, reload } = usePlaylists();
+  // 剛刪掉的：清單重讀、網址換掉都要一點時間，先當它不在，才不會閃「找不到」
+  const [gone, setGone] = useState<string>();
+  const id = asked === gone ? null : asked;
+  const data = all?.filter((playlist) => playlist.id !== gone);
   const [making, setMaking] = useState(false);
   // 兩欄並排時右邊不能空著，沒挑就先開第一個
   const [wide, setWide] = useState(false);
@@ -224,6 +232,13 @@ export default function MusicMyPlaylistsPage() {
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
+
+  const leave = (playlist: UserPlaylist) => {
+    setGone(playlist.id);
+    // 等刪除的時候可能已經去別頁了，不要把人拉回來
+    const now = new URLSearchParams(window.location.search).get('id');
+    if (now === playlist.id) router.replace(PATH);
+  };
 
   const picked = id
     ? data?.find((playlist) => playlist.id === id)
@@ -298,7 +313,7 @@ export default function MusicMyPlaylistsPage() {
             <Mine
               key={picked.id}
               playlist={picked}
-              onGone={() => router.replace(PATH)}
+              onGone={() => leave(picked)}
             />
           ) : data ? (
             id && (

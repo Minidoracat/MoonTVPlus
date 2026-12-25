@@ -27,12 +27,13 @@ export function useMusicData<T, Raw>(
 ) {
   const { cache, always } = options;
   const [state, setState] = useState<State<T>>({});
-  const wanted = useRef(path);
+  const turn = useRef(0);
 
   /** 重新讀，讀到了回 true */
   const load = useCallback(
     async (force: boolean) => {
-      wanted.current = path;
+      // 同一份也可能連讀兩次，只收最後一次的，先問的晚到就不要了
+      const mine = (turn.current += 1);
       if (!path) return false;
       const kept = cache && !force ? readCache<T>(cache) : null;
       const done = !!kept?.fresh && !always;
@@ -45,10 +46,10 @@ export function useMusicData<T, Raw>(
       try {
         const data = pick(await getMusic<Raw>(path));
         if (cache) writeCache(cache, data);
-        if (wanted.current === path) setState({ path, data });
+        if (turn.current === mine) setState({ path, data });
         return true;
       } catch {
-        if (wanted.current === path) {
+        if (turn.current === mine) {
           setState((old) => ({ path, data: old.data, error: true }));
         }
         return false;

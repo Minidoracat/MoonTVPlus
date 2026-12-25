@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import {
+  addPage,
   chartKind,
   getMusic,
   groupBoards,
@@ -71,6 +72,24 @@ describe('總頁數', () => {
     expect(pageCount(99999, 30, 30)).toBeNull();
     expect(pageCount(30, 30, 30)).toBeNull();
     expect(pageCount(30, 0, 30)).toBeNull();
+  });
+});
+
+describe('接上下一頁', () => {
+  const songs = (...ids: string[]) => ids.map((songId) => ({ songId }));
+
+  it('重疊的歌不重複列，後面還有就繼續', () => {
+    expect(addPage(songs('甲', '乙'), songs('乙', '丙'), true)).toEqual({
+      items: songs('甲', '乙', '丙'),
+      more: true,
+    });
+  });
+
+  it('來源一直回同一批還說有下一頁，就停下來', () => {
+    expect(addPage(songs('甲', '乙'), songs('甲', '乙'), true)).toEqual({
+      items: songs('甲', '乙'),
+      more: false,
+    });
   });
 });
 

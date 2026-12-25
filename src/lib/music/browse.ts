@@ -70,6 +70,15 @@ export function nextSource(source: MusicSource, findAll = false): MusicSource {
   return keys[(keys.indexOf(source) + 1) % keys.length];
 }
 
+/**
+ * 網址帶過來的封面誰都能改，只收音樂來源自己的圖片網域，
+ * 別人給的連結才不能讓瀏覽器去開站內的網址或外站。
+ */
+const COVER_HOST =
+  /^https?:\/\/([\w-]+\.)+(126\.net|gtimg\.cn|qpic\.cn|qlogo\.cn|qq\.com|kugou\.com|kgimg\.com|kuwo\.cn|migu\.cn)\//i;
+export const linkedCover = (url: string | null) =>
+  url && COVER_HOST.test(url) ? url : undefined;
+
 /* ── 時間、頁數 ── */
 
 export const clock = (seconds: number) =>
@@ -96,6 +105,19 @@ export function pageCount(total = 0, limit = 0, count = 0): number | null {
   if (!total || !limit || total === 99999) return null;
   if (total <= count && count >= limit) return null;
   return Math.ceil(total / limit);
+}
+
+/** 接上下一頁。來源到底了可能一直回同一批，整頁都列過就當作沒有了 */
+export function addPage<T extends { id?: string | number; songId?: string }>(
+  items: T[],
+  list: T[],
+  hasMore: boolean
+) {
+  // 找歌曲時 API 給的是 songId，沒有 id
+  const key = (item: T) => item.songId ?? item.id;
+  const seen = new Set(items.map(key));
+  const fresh = list.filter((item) => !seen.has(key(item)));
+  return { items: [...items, ...fresh], more: hasMore && fresh.length > 0 };
 }
 
 /* ── 排行榜 ── */

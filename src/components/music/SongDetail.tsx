@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 import { goBack } from '@/lib/layers';
 import { playMusicList } from '@/lib/music/actions';
-import { sourceName, TONES } from '@/lib/music/browse';
+import { linkedCover, sourceName, TONES } from '@/lib/music/browse';
 import { mapSong, normalizeSource } from '@/lib/music/shared';
 import type { Song } from '@/lib/music/types';
 import { useMusicData } from '@/lib/music/use-music-data';
@@ -111,7 +111,10 @@ const pickDetail = (data: {
   info: data.info ?? {},
 });
 
-/** 來源給的一整份歌。名稱、封面、作者由上一頁放在網址帶過來，重新整理還在 */
+/**
+ * 來源給的一整份歌。名稱、封面、作者以來源給的為準；
+ * 還沒讀到、或來源沒給（歌手、專輯、榜單），才用上一頁放在網址帶過來的。
+ */
 export default function SourceSongs({ kind }: { kind: keyof typeof KINDS }) {
   const { title, back, api, key, what } = KINDS[kind];
   const params = useParams<{ source: string; playlistId: string }>();
@@ -124,9 +127,9 @@ export default function SourceSongs({ kind }: { kind: keyof typeof KINDS }) {
     pickDetail
   );
   const songs = data?.songs ?? [];
-  const name = query.get('name') || data?.info.name || what;
-  const cover = query.get('pic') || data?.info.img;
-  const by = query.get('by') || data?.info.author;
+  const name = data?.info.name || query.get('name') || what;
+  const cover = data?.info.img || linkedCover(query.get('pic'));
+  const by = data?.info.author || query.get('by');
   const date = query.get('date');
   const label = sourceName(source);
   // 有的來源一次只給前面幾十首，咪咕的總數 99999 是假的

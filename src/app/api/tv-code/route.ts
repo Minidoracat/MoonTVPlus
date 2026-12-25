@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { claimQrLoginCode } from '@/lib/qr-login/store';
+import { claimQrLoginCode, qrLoginUser } from '@/lib/qr-login/store';
 
 export const runtime = 'nodejs';
 
@@ -14,12 +14,11 @@ export async function POST(request: NextRequest) {
   if (!auth) {
     return NextResponse.json({ error: '請先登入' }, { status: 401 });
   }
-  const { code } = await request.json();
+  const code = (await request.json().catch(() => null))?.code;
   if (typeof code !== 'string' || !/^\d{6}$/.test(code)) {
     return NextResponse.json({ error: '號碼要六位數字' }, { status: 400 });
   }
-  // 只用密碼的站台沒有帳號名稱，全站共用一份次數
-  const result = await claimQrLoginCode(code, auth.username || 'default');
+  const result = await claimQrLoginCode(code, qrLoginUser(auth));
   if ('token' in result) return NextResponse.json(result);
   if ('left' in result) return NextResponse.json(result, { status: 404 });
   return NextResponse.json(

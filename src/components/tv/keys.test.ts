@@ -1,4 +1,4 @@
-import { pickNext } from './keys';
+import { nameOf, pickNext } from './keys';
 
 jest.mock('next/navigation', () => ({
   usePathname: jest.fn(),
@@ -11,6 +11,26 @@ const box = (left: number, top: number, width: number, height: number) => ({
   top,
   right: left + width,
   bottom: top + height,
+});
+
+describe('按的是哪一顆', () => {
+  it.each([
+    ['Enter', 13, 'ok'],
+    ['Select', 0, 'ok'],
+    ['Unidentified', 23, 'ok'],
+    ['GoBack', 461, 'back'],
+    ['Unidentified', 461, 'back'],
+    ['Unidentified', 10009, 'back'],
+    ['', 4, 'back'],
+    ['ContextMenu', 93, 'menu'],
+    ['Unidentified', 82, 'menu'],
+    ['', 82, 'menu'],
+    ['r', 82, 'r'],
+    [']', 93, ']'],
+    ['PageDown', 34, 'PageDown'],
+  ])('%p（代號 %d）是 %s', (key, keyCode, name) => {
+    expect(nameOf(new KeyboardEvent('keydown', { key, keyCode }))).toBe(name);
+  });
 });
 
 describe('方向鍵要去哪一格', () => {

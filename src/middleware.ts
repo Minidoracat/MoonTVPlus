@@ -177,16 +177,19 @@ function shouldSkipAuth(pathname: string): boolean {
     '/screenshot.png',
   ];
 
+  // 電視還沒登入就要拿 QR 碼；只有 confirm 是手機拿自己的登入去換，要先驗過
+  if (/^\/api\/auth\/qr\/(?!confirm)/.test(pathname)) return true;
+
   return skipPaths.some((path) => pathname.startsWith(path));
 }
 
 function isTVModePath(pathname: string): boolean {
-  return pathname === '/tv' || pathname.startsWith('/tv/') || pathname.startsWith('/api/tv-remote/');
+  return /^\/(tv|tv-code|api\/tv-code|api\/tv-remote|api\/auth\/qr)(\/|$)/.test(pathname);
 }
 
 // 配置middleware匹配规则
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|login|register|oidc-register|qr-login|warning|offline|tv/login|api/login|api/register|api/logout|api/auth/oidc|api/auth/qr|api/auth/refresh|api/telegram/login|api/telegram/config|api/telegram/webhook|api/cron/|api/server-config|api/proxy-m3u8|api/cms-proxy|api/tvbox/subscribe|api/theme/css|api/openlist/cms-proxy|api/openlist/play|api/openlist/proxy|api/emby/cms-proxy|api/emby/play|api/emby/subtitle|api/emby/sources|tvbox/).*)',
+    '/((?!_next/static|_next/image|favicon.ico|login|register|oidc-register|qr-login|warning|offline|tv/login|api/login|api/register|api/logout|api/auth/oidc|api/auth/refresh|api/telegram/login|api/telegram/config|api/telegram/webhook|api/cron/|api/server-config|api/proxy-m3u8|api/cms-proxy|api/tvbox/subscribe|api/theme/css|api/openlist/cms-proxy|api/openlist/play|api/openlist/proxy|api/emby/cms-proxy|api/emby/play|api/emby/subtitle|api/emby/sources|tvbox/).*)',
   ],
 };

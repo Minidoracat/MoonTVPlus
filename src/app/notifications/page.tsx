@@ -39,20 +39,24 @@ import {
 
 const API = '/api/notifications';
 
-let last: Promise<unknown> = Promise.resolve();
-/** 一個一個送：伺服器是整份讀出來改完再存，同時送會互相蓋掉 */
-const post = (action: string, notificationId?: string[]) => {
-  const run = last.then(async () => {
-    const response = await fetch(API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, notificationId }),
-      // 離開這一頁時才送的刪除，換頁或關掉分頁也要送完
-      keepalive: true,
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    void refreshUnread();
+let counting: Promise<void> = Promise.resolve();
+const send = async (action: string, notificationId?: string[]) => {
+  const response = await fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, notificationId }),
+    // 關掉分頁時才送的刪除也要送完
+    keepalive: true,
   });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  // 上一次數完再數，舊的數字才不會晚到、蓋掉新的
+  counting = counting.then(refreshUnread);
+};
+
+let last: Promise<void> = Promise.resolve();
+/** 一個一個送：伺服器是整份讀出來改完再存，同時送會互相蓋掉 */
+const post: typeof send = (action, notificationId) => {
+  const run = last.then(() => send(action, notificationId));
   last = run.catch(() => undefined);
   return run;
 };
@@ -174,8 +178,8 @@ export default function NotificationsPage() {
   /** 手機按「更多」的那一則 */
   const [more, setMore] = useState<Notification>();
   const [busy, setBusy] = useState(false);
-  /** 從畫面拿掉、還可以復原的；離開這一頁才真的刪 */
-  const removed = useRef<string[]>([]);
+  /** 從畫面拿掉、還可以復原的；「復原」的提示不見了才真的刪 */
+  const removed = useRef(new Set<Notification>());
 
   const favorites = useFavorites();
   const { data: wished } = useLoad<{ requests: MovieRequest[] }>(
@@ -200,31 +204,43 @@ export default function NotificationsPage() {
   const change = (next: (old: Notification[]) => Notification[]) =>
     setData((old) => old && { notifications: next(old.notifications) });
 
+  const putBack = (items: Notification[]) =>
+    change((old) =>
+      [...old, ...items].sort((a, b) => b.timestamp - a.timestamp)
+    );
+  const reallyRemove = (items: Notification[], request: typeof send) =>
+    request(
+      'delete',
+      items.map(({ id }) => id)
+    ).catch(() => {
+      putBack(items);
+      toast('通知沒有刪掉，連不上伺服器，先放回清單', { bad: true });
+    });
+
   useEffect(() => {
+    // 關掉分頁或去別的網站。不排隊：等前一個送完，這一頁可能已經不在了
     const flush = () => {
-      const ids = removed.current.splice(0);
-      if (!ids.length) return;
-      post('delete', ids).catch(() =>
-        toast('剛才刪的通知沒有刪掉，連不上伺服器', { bad: true })
-      );
+      const items = Array.from(removed.current);
+      if (!items.length) return;
+      removed.current.clear();
+      void reallyRemove(items, send);
+      // 按上一頁回來時畫面還是原樣，把已經沒用的「復原」換掉
+      toast('刪掉了');
     };
     window.addEventListener('pagehide', flush);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      flush();
-    };
-  }, []);
+    return () => window.removeEventListener('pagehide', flush);
+  });
 
   const remove = (item: Notification) => {
-    removed.current.push(item.id);
+    removed.current.add(item);
     change((old) => old.filter(({ id }) => id !== item.id));
     toast('刪掉了', {
       act: '復原',
       onAct: () => {
-        removed.current = removed.current.filter((id) => id !== item.id);
-        change((old) =>
-          [...old, item].sort((a, b) => b.timestamp - a.timestamp)
-        );
+        if (removed.current.delete(item)) putBack([item]);
+      },
+      onClose: () => {
+        if (removed.current.delete(item)) void reallyRemove([item], post);
       },
     });
   };
@@ -262,7 +278,7 @@ export default function NotificationsPage() {
     setBusy(true);
     try {
       await post('clear_all');
-      removed.current = [];
+      removed.current.clear();
       change(() => []);
       toast('通知清空了');
     } catch {

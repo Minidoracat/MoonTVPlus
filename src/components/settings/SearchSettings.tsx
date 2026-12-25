@@ -1,3 +1,5 @@
+import { settingsBackupMode } from '@/lib/local-settings-cloud.client';
+
 import { Fold, List, Sw } from '@/components/ui';
 
 import { useSwitch } from './settings';
@@ -13,7 +15,9 @@ export default function SearchSettings() {
         />
         <Sw
           name='各地的片名一起找'
-          sub='同一部片在台灣、香港和中國名字不同，打其中一個就找得到'
+          sub={`同一部片在台灣、香港和中國名字不同，打其中一個就找得到${
+            settingsBackupMode() === 'auto' ? '。這一項只改這台裝置' : ''
+          }`}
           {...useSwitch('crossRegionTitleSearch')}
         />
         <Sw

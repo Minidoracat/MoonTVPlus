@@ -8,6 +8,7 @@ import {
   forwardRef,
   useEffect,
   useRef,
+  useState,
 } from 'react';
 
 import { useLayer } from '@/lib/layers';
@@ -15,7 +16,7 @@ import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 
 import { type ActProps, Act } from '@/components/ui';
 
-import { focusTV } from './keys';
+import { focusTV, useTVKeys } from './keys';
 
 /** 電視版的按鈕。焦點那顆才是實心主色，不分主要、次要 */
 export const TVBtn = forwardRef<
@@ -105,7 +106,21 @@ export function TVHead({
 
 /** 返回鍵關、關掉後焦點回原處；先停在 data-tv-first，沒有就是第一顆 */
 const usePanel = (panel: RefObject<HTMLElement>, onClose: () => void) => {
-  useLayer(true, onClose);
+  const [layered, setLayered] = useState(true);
+  // 瀏覽器自己的返回（遙控器的返回鍵走下面那段）
+  useLayer(layered, () => {
+    setLayered(false);
+    onClose();
+  });
+  // 還在忙、onClose 不給關的話，那一筆返回已經用掉了，要再補一筆
+  useEffect(() => {
+    if (!layered) setLayered(true);
+  }, [layered]);
+  useTVKeys((key) => {
+    if (key !== 'back') return false;
+    onClose();
+    return true;
+  });
   useOverlayFocus(true, panel);
   useEffect(() => {
     const first = panel.current?.querySelector<HTMLElement>('[data-tv-first]');

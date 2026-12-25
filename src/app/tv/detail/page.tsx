@@ -17,7 +17,6 @@ import {
   deleteFavorites,
   generateStorageKey,
   saveFavorite,
-  savePlayRecord,
 } from '@/lib/db.client';
 import { goBack } from '@/lib/layers';
 import { recordProgress } from '@/lib/play-link';
@@ -194,10 +193,14 @@ function TVDetail() {
   /** 電影只有一個檔案，不用選集 */
   const solo = film && episodes.length < 2;
   const first = current?.initialEpisodeIndex ?? 0;
-  // 影庫裡點的是某一個檔案，就播那一個，不管上次看到哪
-  const start = record && !asked.fileName ? record.index - 1 : first;
-  const resume = record?.index === start + 1;
   const watched = record ? record.index - 1 : -1;
+  // 影庫裡點的是某一個檔案，就播那一個，不管上次看到哪
+  const wanted = record && !asked.fileName ? watched : first;
+  // 換到的來源集數可能比較少
+  const start = episodes.length
+    ? Math.min(wanted, episodes.length - 1)
+    : wanted;
+  const resume = watched === start;
   const shown = segment ?? Math.floor(Math.max(0, start) / SEGMENT);
 
   const openLines = async (item: SearchResult) => {
@@ -232,18 +235,9 @@ function TVDetail() {
     setPane(false);
   };
 
-  /** 沒給 index 就由播放頁照紀錄接著播 */
-  const play = async (index?: number) => {
+  /** 沒給 index 就是接著看 */
+  const play = (index?: number) => {
     if (!current) return;
-    if (index === undefined && record && savedKey(current) !== record.key) {
-      // 換了來源：把看到哪裡帶過去，播放頁才接得下去
-      await savePlayRecord(current.source, current.id, {
-        ...record,
-        source_name: current.source_name,
-        total_episodes: episodes.length || record.total_episodes,
-        line: line?.name,
-      }).catch(() => undefined);
-    }
     const params = new URLSearchParams({
       source: current.source,
       id: current.id,
@@ -253,6 +247,11 @@ function TVDetail() {
     });
     if (asked.searchQuery) params.set('q', asked.searchQuery);
     if (index !== undefined) params.set('index', String(index));
+    else if (record && savedKey(current) !== record.key) {
+      // 換了來源，播放頁找不到它的紀錄。先寫一筆的話，來源是壞的也會留下來，所以帶在網址上
+      params.set('index', String(watched));
+      params.set('t', String(Math.floor(record.play_time)));
+    }
     if (line) params.set('line', line.name);
     if (
       asked.fileName &&

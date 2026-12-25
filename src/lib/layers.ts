@@ -172,6 +172,9 @@ export const finishNavigation = (pageChanged: boolean) => {
       .splice(0)
       .reverse()
       .forEach((layer) => layer.close());
+  } else if (!depth) {
+    // 同一頁換條件：前一筆還留著舊代號，返回時會被當成只是關面板
+    pageId = '';
   }
   schedule();
 };

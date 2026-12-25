@@ -103,7 +103,7 @@ export function TraditionalChineseProvider() {
         const written = lastWrittenAttrs.get(el);
         if (written?.get(attr) === value) continue;
         const converted = (convert as OpenCCConverter)(value);
-        if (converted !== value) {
+        if (converted !== value && !el.closest('[translate="no"]')) {
           if (written) written.set(attr, converted);
           else lastWrittenAttrs.set(el, new Map([[attr, converted]]));
           el.setAttribute(attr, converted);

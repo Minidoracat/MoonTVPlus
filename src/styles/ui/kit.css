@@ -908,7 +908,8 @@ html.dark .ui-when-l {
   width: 16px;
   height: 16px;
 }
-.ui-sel .ui-ic:last-child {
+.ui-sel .ui-ic:last-child,
+.ui-sel b + .ui-ic {
   margin-left: auto;
 }
 .ui-fd {
@@ -1720,7 +1721,7 @@ html.dark .ui-when-l {
   color: var(--ink2);
   transition: rotate 0.15s;
 }
-.ui-fold[open] summary > .ui-ic {
+.ui-fold[open] > summary > .ui-ic {
   rotate: 180deg;
 }
 .ui-fold-b {
@@ -1940,14 +1941,18 @@ html.dark .ui-when-l {
     text-align: start;
     font-weight: 600;
     font-size: 1rem;
-    padding-right: 40px;
+    padding-right: 44px;
   }
   .ui-tbl td.ui-ck {
     position: absolute;
-    right: 14px;
-    top: 14px;
+    right: 12px;
+    top: 12px;
     width: auto;
     padding: 0;
+  }
+  .ui-ck input {
+    width: 28px;
+    height: 28px;
   }
   .ui-tbl td[data-l=''] {
     justify-content: flex-end;

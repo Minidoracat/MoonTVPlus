@@ -81,6 +81,20 @@ it('面板開著時網址變了，關掉面板後留在新的網址', async () =
   expect(window.location.search).toBe('?type=new');
 });
 
+it('開過面板再換條件，按一次返回就回到前一個條件', async () => {
+  await start();
+  await open('篩選');
+  act(() => set['篩選'](false));
+  await wait();
+  window.history.pushState({}, '', '/movie?type=new');
+  finishNavigation(false);
+  await wait();
+
+  window.history.back();
+  await wait();
+  expect(window.location.search).toBe('?type=hot');
+});
+
 it('在面板裡換頁：用取代的，返回直接回到原本那頁', async () => {
   await start();
   await open('篩選');

@@ -147,6 +147,8 @@ interface ToastOptions {
   href?: string;
   /** 出錯：留到自己關掉為止 */
   bad?: boolean;
+  /** 提示不見時叫一次，不管是按了右邊的按鈕、關掉、被下一則蓋掉還是換頁 */
+  onClose?: () => void;
 }
 type ToastState = ToastOptions & { text: string; key: number };
 
@@ -207,6 +209,8 @@ export function UiHost() {
   useEffect(() => {
     setCurrent((toastNow) => (toastNow?.onAct ? null : toastNow));
   }, [pathname]);
+
+  useEffect(() => () => current?.onClose?.(), [current]);
 
   useEffect(() => {
     if (!current || current.bad || current.onAct) return undefined;

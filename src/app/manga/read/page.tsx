@@ -1,21 +1,8 @@
 'use client';
 
-import {
-  Bookmark,
-  BookmarkCheck,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  List,
-  Minimize2,
-  RefreshCw,
-  Settings2,
-  X,
-} from 'lucide-react';
-import Link from 'next/link';
+import { Replace } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  type CSSProperties,
   type MouseEvent,
   type TouchEvent,
   useCallback,
@@ -26,6 +13,8 @@ import {
   useState,
 } from 'react';
 
+import '@/styles/ui/manga.css';
+
 import {
   deleteMangaShelf,
   getAllMangaReadRecords,
@@ -35,6 +24,7 @@ import {
   saveMangaShelf,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { goBack } from '@/lib/layers';
 import type {
   MangaChapter,
   MangaDetail,
@@ -42,132 +32,82 @@ import type {
   MangaShelfItem,
 } from '@/lib/manga.types';
 import {
+  type MangaTapPoint,
   buildMangaDetailHref,
   buildMangaReadHref,
   buildMangaShelfItem,
   getHorizontalPageIndex,
   getHorizontalPageOffset,
+  getMangaChapterLabel,
+  getMangaTapZone,
+  getMangaTurn,
   getMangaVolumeSkipTarget,
   getNextMangaChapter,
   getPreviousMangaChapter,
-  getReaderProgress,
   getReaderStartPage,
   isMangaDoubleTap,
   isVerticalRestoreWindowSettled,
   MANGA_DOUBLE_TAP_MS,
-  type MangaTapPoint,
   orderMangaChapters,
   readMangaChapterNewestFirst,
   shouldEagerLoadVerticalRestorePage,
 } from '@/lib/manga-reader';
 import { processImageUrl } from '@/lib/utils';
-import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 
-import MangaChapterOrderToggle from '@/components/manga/MangaChapterOrderToggle';
-import MangaLoadingStatus from '@/components/manga/MangaLoadingStatus';
 import MangaPageImage from '@/components/manga/MangaPageImage';
-import { MANGA_SAFE_MODE_MESSAGE, MangaSafeModeOffButton } from '@/components/manga/MangaSafeMode';
+import { useMangaAdultView } from '@/components/manga/MangaSafeMode';
 import MangaZoomViewer, {
   type MangaZoomTarget,
 } from '@/components/manga/MangaZoomViewer';
+import { Btn, Sheet, toast } from '@/components/ui';
 
-type ReadMode = 'single' | 'double' | 'vertical' | 'horizontal';
-type ScaleMode = 'fit' | 'original';
+import MangaReaderBars from './MangaReaderBars';
+import {
+  type ReadMode,
+  type ScaleMode,
+  MangaChapterSheet,
+  MangaPreviousSheet,
+  MangaSettingsSheet,
+  MangaVolumeSheet,
+} from './MangaReaderSheets';
+import {
+  type MangaReadError,
+  MangaOtherSources,
+  MangaPageFail,
+  MangaReadEnd,
+  MangaReadFail,
+  MangaReadWait,
+} from './MangaReadStates';
 
 const READ_MODE_STORAGE_KEY = 'mangaReadMode';
+const READ_DIRECTION_STORAGE_KEY = 'mangaReadDirection';
 const SCALE_MODE_STORAGE_KEY = 'mangaScaleMode';
 const PAGE_GAP_STORAGE_KEY = 'mangaPageGap';
 /** 翻頁後最慢這麼久寫入閱讀紀錄；切到背景、離開頁面時另外立刻寫 */
 const SAVE_INTERVAL_MS = 2000;
 /** 章節開頭再往前拉（直式往下、水平往右）超過這個距離，就問要不要回上一話 */
 const EDGE_PULL_PX = 72;
+
+/** 左右滑：手指往右（dx > 0）或往左時，那一頁（原始大小時比畫面寬）或整排還有沒有得捲 */
+const canSwipe = (target: EventTarget | null, dx: number) =>
+  ['.ui-mg-f', '.ui-mg-h'].some((selector) => {
+    const box = (target as HTMLElement).closest(selector);
+    if (!box) return false;
+    const room = box.scrollWidth - box.clientWidth;
+    // 右到左的整排從 0 往負數捲
+    const left =
+      getComputedStyle(box).direction === 'rtl'
+        ? room + box.scrollLeft
+        : box.scrollLeft;
+    return dx > 0 ? left > 1 : left < room - 1;
+  });
 const PRELOAD_PAGE_COUNT = 5;
 const VERTICAL_RESTORE_TIMEOUT_MS = 4000;
 const SHELF_SYNC_RETRY_MS = 30_000;
 
-const READ_MODE_OPTIONS: Array<{ value: ReadMode; label: string }> = [
-  { value: 'single', label: '单页' },
-  { value: 'double', label: '双页' },
-  { value: 'vertical', label: '垂直滚动' },
-  { value: 'horizontal', label: '水平滚动' },
-];
+/** 瘦長的畫面（直放的手機）：一次兩頁改成上下疊。manga.css 的 .ui-mg-s 用同一個條件 */
+const TALL_SCREEN = '(max-aspect-ratio: 7/10)';
 
-const SCALE_MODE_OPTIONS: Array<{ value: ScaleMode; label: string }> = [
-  { value: 'fit', label: '适配屏幕' },
-  { value: 'original', label: '原始大小' },
-];
-
-function MangaReadSkeleton({
-  readMode,
-  pageGap,
-}: {
-  readMode: ReadMode;
-  pageGap: number;
-}) {
-  if (readMode === 'horizontal') {
-    return (
-      <div
-        className='flex min-h-[calc(100vh-8rem)] overflow-hidden'
-        style={{ gap: `${pageGap}px` }}
-      >
-        {Array.from({ length: 2 }).map((_, index) => (
-          <div
-            key={index}
-            className='flex min-w-full items-center justify-center px-1'
-          >
-            <div className='h-full min-h-[calc(100vh-8rem)] w-full animate-pulse bg-gray-100 dark:bg-gray-900' />
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (readMode === 'single' || readMode === 'double') {
-    return (
-      <div className='flex min-h-[calc(100vh-8rem)] items-center justify-center'>
-        <div
-          className={`grid w-full max-w-6xl ${
-            readMode === 'double' ? 'md:grid-cols-2' : 'grid-cols-1'
-          }`}
-          style={{ gap: `${pageGap}px` }}
-        >
-          {Array.from({ length: readMode === 'double' ? 2 : 1 }).map(
-            (_, index) => (
-              <div
-                key={index}
-                className='min-h-[calc(100vh-8rem)] animate-pulse bg-gray-100 dark:bg-gray-900'
-              />
-            )
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className='flex flex-col' style={{ gap: `${pageGap}px` }}>
-      {Array.from({ length: 4 }).map((_, index) => (
-        <div
-          key={index}
-          className='aspect-[3/4] animate-pulse bg-gray-100 dark:bg-gray-900'
-        />
-      ))}
-    </div>
-  );
-}
-
-/** MangaLayout 靠這個事件收起 header；事件名是兩邊共用的契約。 */
-function dispatchImmersiveChange(next: boolean) {
-  window.dispatchEvent(
-    new CustomEvent('manga-read-immersive-change', { detail: next })
-  );
-}
-
-function dispatchControlsChange(visible: boolean) {
-  window.dispatchEvent(
-    new CustomEvent('manga-read-controls-change', { detail: visible })
-  );
-}
 /**
  * 全站 CSS 讓某些 viewport 由 body 自己捲動（html 高度固定）。
  * 同時取兩者可讓 reader 在 desktop／mobile 與 fullscreen 使用同一套邊界。
@@ -198,16 +138,33 @@ const scrollReaderTo = (top: number, behavior: ScrollBehavior) => {
   window.scrollTo({ top, behavior });
 };
 
+/** 是從這部漫畫的介紹頁點進來的。不支援的瀏覽器當成不是，只是返回時會多一頁 */
+const cameFromDetail = (mangaId: string) => {
+  const { navigation } = window as {
+    navigation?: {
+      currentEntry: { index: number } | null;
+      entries: () => Array<{ url: string | null }>;
+    };
+  };
+  const index = navigation?.currentEntry?.index ?? 0;
+  const url = navigation?.entries()[index - 1]?.url;
+  if (!url) return false;
+  const { pathname, searchParams } = new URL(url);
+  return (
+    pathname === '/manga/detail' && searchParams.get('mangaId') === mangaId
+  );
+};
+
 export default function MangaReadPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const mangaId = searchParams.get('mangaId') || '';
   const sourceId = searchParams.get('sourceId') || '';
   const chapterId = searchParams.get('chapterId') || '';
-  const title = searchParams.get('title') || '漫画阅读';
+  const title = searchParams.get('title') || '漫畫閱讀';
   const cover = searchParams.get('cover') || '';
   const sourceName = searchParams.get('sourceName') || sourceId;
-  const chapterName = searchParams.get('chapterName') || '章节';
+  const chapterName = searchParams.get('chapterName') || '這一話';
   const returnTo = searchParams.get('returnTo') || '/manga';
   /**
    * 明確的起始頁優先於歷史續讀紀錄：章節列表／下一話帶 `startPage=1`，
@@ -215,57 +172,69 @@ export default function MangaReadPage() {
    */
   const startPageParam = searchParams.get('startPage');
   const startPageIntent =
-    startPageParam === '1' ? 'first' : startPageParam === 'last' ? 'last' : null;
+    startPageParam === '1'
+      ? 'first'
+      : startPageParam === 'last'
+      ? 'last'
+      : null;
   const chapterRestoreKey = `${sourceId}+${mangaId}+${chapterId}`;
-  const historyRestoreToken = `${chapterRestoreKey}:${startPageIntent ?? 'resume'}`;
+  const historyRestoreToken = `${chapterRestoreKey}:${
+    startPageIntent ?? 'resume'
+  }`;
   const mangaDetailRequestKey = `${sourceId}+${mangaId}`;
 
   const [pages, setPages] = useState<string[]>([]);
-  const [pagesLoading, setPagesLoading] = useState(() => Boolean(chapterId));
-  const [pagesError, setPagesError] = useState('');
-  /** 本話頁面清單載入失敗時按「重试」遞增，讓載入 effect 重跑 */
+  const [pagesError, setPagesError] = useState<MangaReadError | null>(null);
+  /** 本話頁面清單載入失敗時按「再試一次」遞增，讓載入 effect 重跑 */
   const [pagesRetryToken, setPagesRetryToken] = useState(0);
+  /** 等待和失敗畫面要說「上次的第 N 頁」；從 1 起算 */
+  const [savedPage, setSavedPage] = useState<number | null>(null);
   const [activePage, setActivePage] = useState(0);
-  const [progressDraft, setProgressDraft] = useState<number | null>(null);
+  /** 直式捲在最上面。其他模式看 activePage 就知道 */
+  const [atTop, setAtTop] = useState(true);
+  /** 已經看到「讀完了」那一塊；單頁、雙頁是最後一頁再按下一頁才會進來 */
+  const [atEnd, setAtEnd] = useState(false);
   const [readMode, setReadMode] = useState<ReadMode>('vertical');
+  /** 從右翻到左；只影響左右翻頁的三種模式 */
+  const [rtl, setRtl] = useState(false);
   const [scaleMode, setScaleMode] = useState<ScaleMode>('fit');
   const [pageGap, setPageGap] = useState(0);
-  const [controlsVisible, setControlsVisible] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [chapterListOpen, setChapterListOpen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(false);
+  /** 打開時畫面上只有漫畫，第一次要說選單在哪；換話不再說 */
+  const [tipVisible, setTipVisible] = useState(true);
+  const [sheet, setSheet] = useState<
+    'settings' | 'chapters' | 'previous' | 'volume' | 'sources' | null
+  >(null);
   const [chapterListDesc, setChapterListDesc] = useState(false);
   const [mangaDetail, setMangaDetail] = useState<MangaDetail | null>(null);
   const [mangaDetailError, setMangaDetailError] = useState('');
   const [mangaDetailLoading, setMangaDetailLoading] = useState(() =>
     Boolean(mangaId && sourceId)
   );
-  const [showChapterComplete, setShowChapterComplete] = useState(false);
+  /** 章節清單讀不到時按「再試一次」遞增 */
+  const [detailRetryToken, setDetailRetryToken] = useState(0);
   const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
   const [shelfSaving, setShelfSaving] = useState(false);
   const [shelfLoaded, setShelfLoaded] = useState(false);
-  /** CSS 沉浸模式永遠可用；瀏覽器 Fullscreen API 可用時再加上真正 fullscreen */
-  const [immersiveMode, setImmersiveMode] = useState(false);
   const [historyRestorePending, setHistoryRestorePending] = useState(() =>
     Boolean(chapterId)
   );
   const [verticalRestoreActive, setVerticalRestoreActive] = useState(false);
   /**
-   * 「重新载入当前页」用的 cache-busting token，key 是 page index。
+   * 「重載這頁」用的 cache-busting token，key 是 page index。
    * 只有被點過重載的頁會拿到 token，其餘頁維持原本的 URL 與快取行為。
    */
   const [pageReloadTokens, setPageReloadTokens] = useState<
     Record<number, number>
   >({});
-  /** 垂直模式載入失敗的頁；失敗頁改渲染重試 placeholder，不再佔滿一屏。 */
+  /** 載入失敗的頁；改畫重試的說明，不留一張破圖 */
   const [failedPages, setFailedPages] = useState<Set<number>>(new Set());
   /** 雙擊放大中的那一頁 */
   const [zoomTarget, setZoomTarget] = useState<MangaZoomTarget | null>(null);
-  /** 第一頁再往前時的「回到上一話？」 */
-  const [showPreviousChapterPrompt, setShowPreviousChapterPrompt] =
-    useState(false);
-  /** 下一話是夾在話中間的單行本時，先問要看單行本還是跳到後面那一話 */
-  const [showVolumePrompt, setShowVolumePrompt] = useState(false);
+  const namesHidden = useMangaAdultView() === 'hidden';
 
+  const topBarRef = useRef<HTMLDivElement>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
   const verticalPageRefs = useRef<Array<HTMLDivElement | null>>([]);
   const horizontalContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingRecordRef = useRef<MangaReadRecord | null>(null);
@@ -275,10 +244,7 @@ export default function MangaReadPage() {
   const previousReadModeRef = useRef<ReadMode>('vertical');
   const requestVerticalPageSyncRef = useRef<(() => void) | null>(null);
   const currentVerticalPageIndexRef = useRef(0);
-  const progressDraftRef = useRef<number | null>(null);
   const preloadedImageUrlsRef = useRef<Set<string>>(new Set());
-  const activeChapterRef = useRef<HTMLAnchorElement | null>(null);
-  const chapterScrollerRef = useRef<HTMLDivElement | null>(null);
   const mangaDetailOwnerRef = useRef('');
   const shelfSyncAttemptRef = useRef<{
     inflight: boolean;
@@ -299,7 +265,6 @@ export default function MangaReadPage() {
   const historyRestorePendingRef = useRef(Boolean(chapterId));
   const historyRestoreVersionRef = useRef(0);
   const verticalRestoreGenerationRef = useRef(0);
-  const immersiveDesiredRef = useRef(false);
   /** 圖上的上一次單擊；第二下落在雙擊時間窗內就放大 */
   const lastImageTapRef = useRef<MangaTapPoint | null>(null);
   const controlsTapTimerRef = useRef<number | null>(null);
@@ -313,11 +278,10 @@ export default function MangaReadPage() {
   const getCurrentVerticalPageIndex = () => {
     const pageNodes = verticalPageRefs.current;
     if (!pageNodes.length) return 0;
-    // 沉浸或控制列隱藏時沒有 header → 0。要比 scrollToPage 的落點（header 底緣 + 8）
-    // 再寬一點，否則 seek 後會被判成前一頁
-    const headerBottom =
-      document.querySelector('header.fixed')?.getBoundingClientRect().bottom ?? 0;
-    const topAnchor = Math.max(80, headerBottom + 16);
+    // 控制列收起來時是 0。要比 scrollToPage 的落點（上列底緣 + 8）再寬一點，
+    // 否則 seek 後會被判成前一頁
+    const barBottom = topBarRef.current?.getBoundingClientRect().bottom ?? 0;
+    const topAnchor = Math.max(80, barBottom + 16);
     let low = 0;
     let high = pageNodes.length - 1;
     let currentIndex = 0;
@@ -343,25 +307,29 @@ export default function MangaReadPage() {
         const node = verticalPageRefs.current[page];
         if (!node) return;
         // body 是捲動容器時 scroll-margin 實測對 scrollIntoView 無效，
-        // 自己量 fixed header 的實際底緣（含 safe-area）再留 8px 餘量。
-        const headerBottom =
-          document.querySelector('header.fixed')?.getBoundingClientRect().bottom ?? 0;
-        const headerOffset = headerBottom > 0 ? headerBottom + 8 : 0;
+        // 自己量上列的實際底緣（含 safe-area）再留 8px 餘量。
+        const barBottom =
+          topBarRef.current?.getBoundingClientRect().bottom ?? 0;
         scrollReaderTo(
-          getReaderScrollTop() + node.getBoundingClientRect().top - headerOffset,
+          getReaderScrollTop() +
+            node.getBoundingClientRect().top -
+            (barBottom > 0 ? barBottom + 8 : 0),
           behavior
         );
         return;
       }
       if (readMode === 'horizontal') {
         const container = horizontalContainerRef.current;
+        // 從右翻到左的容器，瀏覽器的 scrollLeft 是負的
         container?.scrollTo({
-          left: getHorizontalPageOffset(page, container.clientWidth, pageGap),
+          left:
+            getHorizontalPageOffset(page, container.clientWidth, pageGap) *
+            (rtl ? -1 : 1),
           behavior,
         });
       }
     },
-    [pageGap, readMode]
+    [pageGap, readMode, rtl]
   );
 
   const clearVerticalRestoreTimeout = useCallback(() => {
@@ -427,18 +395,21 @@ export default function MangaReadPage() {
     [cancelVerticalRestore, finishVerticalRestore]
   );
 
-  const handleVerticalImageSettled = (index: number, loaded: boolean) => {
-    settledVerticalPagesRef.current.add(index);
-    if (loaded) {
-      loadedVerticalPagesRef.current.add(index);
-      verticalPageRefs.current[index]?.style.removeProperty('min-height');
-    } else {
+  const handleImageSettled = (index: number, loaded: boolean) => {
+    if (!loaded) {
       setFailedPages((prev) => {
         if (prev.has(index)) return prev;
         const next = new Set(prev);
         next.add(index);
         return next;
       });
+    }
+    // 以下是直式量高度、還原位置用的
+    if (readMode !== 'vertical') return;
+    settledVerticalPagesRef.current.add(index);
+    if (loaded) {
+      loadedVerticalPagesRef.current.add(index);
+      verticalPageRefs.current[index]?.style.removeProperty('min-height');
     }
 
     const target = pendingVerticalRestorePageRef.current;
@@ -512,6 +483,7 @@ export default function MangaReadPage() {
     }
     // 失敗 placeholder 取代了 <img>，要連 failedPages 一起清，token 換了才會重新掛圖
     reloadIndexes.forEach(retryPage);
+    toast('這一頁重新載入了');
   };
 
   /** 失敗頁的重試：清掉失敗標記並換一個 token 重抓那一頁。 */
@@ -591,37 +563,6 @@ export default function MangaReadPage() {
     ]
   );
 
-  const applyImmersiveMode = useCallback((next: boolean) => {
-    immersiveDesiredRef.current = next;
-    setImmersiveMode(next);
-    setControlsVisible(true);
-    setSettingsOpen(false);
-    setChapterListOpen(false);
-    dispatchImmersiveChange(next);
-
-    if (next) {
-      // iOS Safari 沒有 documentElement.requestFullscreen；CSS 沉浸模式仍會生效
-      const request = document.documentElement.requestFullscreen?.();
-      if (request) {
-        void request
-          .then(() => {
-            // 使用者可能在 Promise settle 前已退出；不能讓晚到的成功重新進全螢幕
-            if (!immersiveDesiredRef.current && document.fullscreenElement) {
-              return document.exitFullscreen();
-            }
-            return undefined;
-          })
-          .catch(() => undefined);
-      }
-    } else if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => undefined);
-    }
-  }, []);
-
-  const toggleImmersiveMode = useCallback(() => {
-    applyImmersiveMode(!immersiveMode);
-  }, [applyImmersiveMode, immersiveMode]);
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const savedMode = window.localStorage.getItem(
@@ -629,17 +570,15 @@ export default function MangaReadPage() {
     ) as ReadMode | null;
     if (
       savedMode &&
-      READ_MODE_OPTIONS.some((item) => item.value === savedMode)
+      ['single', 'double', 'vertical', 'horizontal'].includes(savedMode)
     ) {
       setReadMode(savedMode);
     }
+    setRtl(window.localStorage.getItem(READ_DIRECTION_STORAGE_KEY) === 'rtl');
     const savedScaleMode = window.localStorage.getItem(
       SCALE_MODE_STORAGE_KEY
     ) as ScaleMode | null;
-    if (
-      savedScaleMode &&
-      SCALE_MODE_OPTIONS.some((item) => item.value === savedScaleMode)
-    ) {
+    if (savedScaleMode && ['fit', 'original'].includes(savedScaleMode)) {
       setScaleMode(savedScaleMode);
     }
     const savedGap = Number(
@@ -659,10 +598,6 @@ export default function MangaReadPage() {
   }, [pageGap, readMode, scaleMode]);
 
   useEffect(() => {
-    dispatchControlsChange(controlsVisible);
-  }, [controlsVisible]);
-
-  useEffect(() => {
     const unsubscribe = subscribeToDataUpdates<Record<string, MangaShelfItem>>(
       'mangaShelfUpdated',
       (nextShelf) => {
@@ -679,66 +614,9 @@ export default function MangaReadPage() {
     return unsubscribe;
   }, []);
 
-  useEffect(() => {
-    const handleToggleSettings = () => {
-      setSettingsOpen((prev) => !prev);
-      setChapterListOpen(false);
-    };
-
-    window.addEventListener('manga-read-toggle-settings', handleToggleSettings);
-    return () => {
-      window.removeEventListener(
-        'manga-read-toggle-settings',
-        handleToggleSettings
-      );
-    };
-  }, []);
-
-  useEffect(() => {
-    const handleToggleChapters = () => {
-      setChapterListOpen((prev) => !prev);
-      setSettingsOpen(false);
-    };
-
-    window.addEventListener('manga-read-toggle-chapters', handleToggleChapters);
-    return () => {
-      window.removeEventListener(
-        'manga-read-toggle-chapters',
-        handleToggleChapters
-      );
-    };
-  }, []);
-
-  useEffect(() => {
-    window.addEventListener('manga-read-toggle-immersive', toggleImmersiveMode);
-    return () => {
-      window.removeEventListener(
-        'manga-read-toggle-immersive',
-        toggleImmersiveMode
-      );
-    };
-  }, [toggleImmersiveMode]);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement && immersiveMode) {
-        immersiveDesiredRef.current = false;
-        setImmersiveMode(false);
-        setControlsVisible(true);
-        dispatchImmersiveChange(false);
-      }
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, [immersiveMode]);
-
-  /** 離開閱讀頁時同步退出 CSS 與 browser fullscreen，避免詳情頁仍卡全螢幕。 */
+  /** 離開閱讀頁時一起離開全螢幕，避免介紹頁仍卡在全螢幕。 */
   useEffect(
     () => () => {
-      immersiveDesiredRef.current = false;
-      dispatchControlsChange(true);
       if (verticalRestoreTimeoutRef.current !== null) {
         window.clearTimeout(verticalRestoreTimeoutRef.current);
       }
@@ -750,7 +628,6 @@ export default function MangaReadPage() {
         window.clearTimeout(shelfSyncTimer);
       }
       shelfSyncAttemptRef.current = null;
-      dispatchImmersiveChange(false);
       if (document.fullscreenElement) {
         void document.exitFullscreen?.().catch(() => undefined);
       }
@@ -765,12 +642,12 @@ export default function MangaReadPage() {
     historyRestoreVersionRef.current += 1;
     historyRestorePendingRef.current = hasReaderContext;
     setHistoryRestorePending(hasReaderContext);
-    // 章底完讀彈窗會收起控制列，換話後必須把 header／控制列還給使用者。
-    setControlsVisible(true);
+    // 每次打開都是滿版的漫畫，點一下才出現控制列
+    setControlsVisible(false);
     setActivePage(0);
+    setAtTop(true);
+    setAtEnd(false);
     setZoomTarget(null);
-    progressDraftRef.current = null;
-    setProgressDraft(null);
     restoredChapterKeyRef.current = null;
     preloadedImageUrlsRef.current.clear();
     settledVerticalPagesRef.current.clear();
@@ -784,8 +661,7 @@ export default function MangaReadPage() {
     pagesChapterIdRef.current = '';
     if (!hasReaderContext) {
       setPages([]);
-      setPagesLoading(false);
-      setPagesError(chapterId ? '缺少作品或来源参数' : '缺少章节参数');
+      setPagesError('params');
       return;
     }
     /*
@@ -794,50 +670,43 @@ export default function MangaReadPage() {
      * 這是右上章節選單跳到尾頁的其中一個根因。
      */
     setPages([]);
-    setPagesLoading(true);
-    setPagesError('');
+    setPagesError(null);
     verticalPageRefs.current = [];
     currentVerticalPageIndexRef.current = 0;
     const controller = new AbortController();
     let cancelled = false;
+    const fail = (error: MangaReadError) => {
+      setPages([]);
+      setPagesError(error);
+      historyRestorePendingRef.current = false;
+      setHistoryRestorePending(false);
+    };
 
     fetch(`/api/manga/pages?chapterId=${encodeURIComponent(chapterId)}`, {
       signal: controller.signal,
     })
       .then(async (res) => {
         const data = await res.json();
-        if (!res.ok) {
-          throw new Error(
-            data?.code === 'safe_mode'
-              ? MANGA_SAFE_MODE_MESSAGE
-              : data?.error || '无法载入章节内容'
-          );
-        }
-        const nextPages = Array.isArray(data.pages) ? data.pages : [];
-        if (nextPages.length === 0) {
-          throw new Error('当前章节没有可阅读页面');
-        }
         if (cancelled) return;
-        pagesChapterIdRef.current = chapterId;
-        setPages(nextPages);
+        if (!res.ok) {
+          fail(
+            data?.code === 'safe_mode'
+              ? 'safe'
+              : res.status === 401 || res.status === 403
+              ? 'denied'
+              : 'source'
+          );
+        } else if (!Array.isArray(data.pages) || !data.pages.length) {
+          fail('empty');
+        } else {
+          pagesChapterIdRef.current = chapterId;
+          setPages(data.pages);
+        }
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setPages([]);
         // fetch 在網路層失敗一律是 TypeError，Safari 的原文只有 "Load failed"
-        setPagesError(
-          err instanceof TypeError
-            ? '网络连接中断，没能取得本话页面'
-            : err instanceof Error
-            ? err.message
-            : '无法载入章节内容'
-        );
-        historyRestorePendingRef.current = false;
-        setHistoryRestorePending(false);
-      })
-      .finally(() => {
-        if (!cancelled) setPagesLoading(false);
+        fail(err instanceof TypeError ? 'network' : 'source');
       });
 
     return () => {
@@ -845,6 +714,22 @@ export default function MangaReadPage() {
       controller.abort();
     };
   }, [chapterId, mangaId, sourceId, pagesRetryToken]);
+
+  useEffect(() => {
+    setSavedPage(null);
+    if (startPageIntent) return undefined;
+    let cancelled = false;
+    getAllMangaReadRecords()
+      .then((records) => {
+        const record = records[`${sourceId}+${mangaId}`];
+        if (cancelled || record?.chapterId !== chapterId) return;
+        setSavedPage(record.pageIndex + 1);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [chapterId, mangaId, sourceId, startPageIntent]);
 
   useEffect(() => {
     mangaDetailOwnerRef.current = '';
@@ -872,9 +757,7 @@ export default function MangaReadPage() {
     })
       .then(async (res) => {
         const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || '无法载入作品章节列表');
-        }
+        if (!res.ok) throw new Error(data?.error);
         if (!cancelled) {
           mangaDetailOwnerRef.current = mangaDetailRequestKey;
           setMangaDetail(data);
@@ -885,11 +768,7 @@ export default function MangaReadPage() {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         mangaDetailOwnerRef.current = mangaDetailRequestKey;
         setMangaDetailError(
-          err instanceof TypeError
-            ? '网络连接中断'
-            : err instanceof Error
-            ? err.message
-            : '无法载入作品章节列表'
+          err instanceof TypeError ? '網路斷了。' : `${sourceName}沒有回應。`
         );
       })
       .finally(() => {
@@ -900,7 +779,15 @@ export default function MangaReadPage() {
       cancelled = true;
       controller.abort();
     };
-  }, [cover, mangaDetailRequestKey, mangaId, sourceId, sourceName, title]);
+  }, [
+    cover,
+    detailRetryToken,
+    mangaDetailRequestKey,
+    mangaId,
+    sourceId,
+    sourceName,
+    title,
+  ]);
 
   useEffect(() => {
     if (
@@ -957,7 +844,9 @@ export default function MangaReadPage() {
     if (startPageIntent) {
       // 雙頁模式最後一組從倒數第二頁開始，兩頁才會一起出現
       const lastPage =
-        readMode === 'double' ? Math.max(pages.length - 2, 0) : pages.length - 1;
+        readMode === 'double'
+          ? Math.max(pages.length - 2, 0)
+          : pages.length - 1;
       applyStartPage(startPageIntent === 'last' ? lastPage : 0, true);
       return () => {
         cancelled = true;
@@ -999,12 +888,6 @@ export default function MangaReadPage() {
   ]);
 
   useEffect(() => {
-    setShowChapterComplete(false);
-    setShowPreviousChapterPrompt(false);
-    setShowVolumePrompt(false);
-  }, [activePage, chapterId, readMode]);
-
-  useEffect(() => {
     if (
       historyRestorePending ||
       readMode !== 'vertical' ||
@@ -1025,6 +908,11 @@ export default function MangaReadPage() {
       const nextIndex = getCurrentVerticalPageIndex();
       currentVerticalPageIndexRef.current = nextIndex;
       setActivePage((prev) => (prev === nextIndex ? prev : nextIndex));
+      setAtTop(getReaderScrollTop() <= 2);
+      setAtEnd(
+        getReaderScrollTop() + window.innerHeight >=
+          getReaderScrollHeight() - 24
+      );
       stagePendingRecord(nextIndex);
     };
 
@@ -1072,13 +960,23 @@ export default function MangaReadPage() {
     if (!container) return;
 
     const onScroll = () => {
+      const left = Math.abs(container.scrollLeft);
       const page = getHorizontalPageIndex(
-        container.scrollLeft,
+        left,
         container.clientWidth,
         pageGap,
         pages.length
       );
       setActivePage(page);
+      // 最後一頁後面還有一格「讀完了」，過半就算到了
+      setAtEnd(
+        left >=
+          getHorizontalPageOffset(
+            pages.length - 0.5,
+            container.clientWidth,
+            pageGap
+          )
+      );
       stagePendingRecord(page);
     };
 
@@ -1319,39 +1217,18 @@ export default function MangaReadPage() {
     sync(1);
   }, [chapterId, chapterName, mangaId, ownedMangaDetail, shelf, sourceId]);
 
-  /** 章節尾頁是否已經呈現在畫面上；章節完讀判斷與尾頁動作必須共用。 */
+  /** 單頁、雙頁再往後就是「讀完了」 */
   const isLastPageVisible =
     pages.length > 0 &&
     (readMode === 'double'
       ? activePage >= Math.max(pages.length - 2, 0)
       : activePage >= pages.length - 1);
 
-  const isAtChapterEnd = () => {
-    if (!isLastPageVisible) return false;
-    // 垂直模式，以及窄螢幕下「雙頁」實際是兩張單欄堆疊，都要真的滾到底；
-    // 不能只因 logical activePage 已進最後一組就提前宣告完讀。
-    const requiresScrollBottom =
-      readMode === 'vertical' ||
-      (readMode === 'double' && window.innerWidth < 768);
-    if (!requiresScrollBottom) return true;
-    return (
-      getReaderScrollTop() + window.innerHeight >= getReaderScrollHeight() - 24
-    );
-  };
-
-  const openChapterComplete = () => {
-    if (!isAtChapterEnd()) return false;
-    setShowChapterComplete(true);
-    setControlsVisible(false);
-    setSettingsOpen(false);
-    return true;
-  };
-
   const previousChapter = useMemo<MangaChapter | null>(
     () => getPreviousMangaChapter(ownedMangaDetail?.chapters || [], chapterId),
     [chapterId, ownedMangaDetail?.chapters]
   );
-  /** 確定本來就是第一話才不問；章節列表還在載或失敗時照樣開，彈窗會說明 */
+  /** 確定本來就是第一話才不問；章節清單還在讀或讀不到時照樣開，面板會說明 */
   const canAskPreviousChapter =
     Boolean(previousChapter) ||
     ownedMangaDetailLoading ||
@@ -1359,14 +1236,9 @@ export default function MangaReadPage() {
 
   /** 章節開頭：直式捲在最上面，其他模式停在第一頁（雙頁是第一組） */
   const isAtChapterStart = () =>
-    readMode === 'vertical' ? getReaderScrollTop() <= 2 : activePage <= 0;
-
-  const openPreviousChapterPrompt = () => {
-    if (!canAskPreviousChapter) return;
-    setShowPreviousChapterPrompt(true);
-    setControlsVisible(false);
-    setSettingsOpen(false);
-  };
+    readMode === 'vertical'
+      ? getReaderScrollTop() <= 2
+      : activePage <= 0 && !atEnd;
 
   const clampPage = (page: number) => {
     if (!pages.length) return 0;
@@ -1375,6 +1247,7 @@ export default function MangaReadPage() {
 
   const changeReadMode = (nextMode: ReadMode) => {
     if (nextMode === readMode) return;
+    setAtEnd(false);
     cancelVerticalRestore();
     if (nextMode === 'vertical' && !historyRestorePendingRef.current) {
       currentVerticalPageIndexRef.current = activePage;
@@ -1385,15 +1258,13 @@ export default function MangaReadPage() {
 
   const seekToPage = (page: number, behavior: ScrollBehavior = 'smooth') => {
     const nextPage = clampPage(page);
-    progressDraftRef.current = null;
-    setProgressDraft(null);
     // slider／目前章節選擇取得 page ownership，讓仍在飛行的 history query 失效。
     historyRestoreVersionRef.current += 1;
     historyRestorePendingRef.current = false;
     setHistoryRestorePending(false);
     restoredChapterKeyRef.current = historyRestoreToken;
     setActivePage(nextPage);
-    setShowChapterComplete(false);
+    setAtEnd(false);
     if (readMode === 'vertical') {
       currentVerticalPageIndexRef.current = nextPage;
       armVerticalRestore(nextPage);
@@ -1404,40 +1275,37 @@ export default function MangaReadPage() {
     window.setTimeout(() => scrollToPage(nextPage, behavior), 0);
   };
 
-  const updateProgressDraft = (page: number) => {
-    const nextPage = clampPage(page);
-    progressDraftRef.current = nextPage;
-    setProgressDraft(nextPage);
-  };
-
-  const commitProgressDraft = () => {
-    const nextPage = progressDraftRef.current;
-    if (nextPage === null) return;
-    progressDraftRef.current = null;
-    setProgressDraft(null);
-    seekToPage(nextPage, 'auto');
-  };
-
-  const cancelProgressDraft = () => {
-    progressDraftRef.current = null;
-    setProgressDraft(null);
-  };
-
   /** 垂直模式翻頁是視窗滾動，水平模式是容器捲動，單頁／雙頁則直接換頁碼。 */
   const stepPage = (direction: 1 | -1) => {
     // 已在第一頁還往前：問要不要回上一話，而不是什麼都不做
     if (direction === -1 && isAtChapterStart()) {
-      openPreviousChapterPrompt();
+      if (canAskPreviousChapter) setSheet('previous');
       return;
     }
-    const narrowDouble = readMode === 'double' && window.innerWidth < 768;
+    if (readMode !== 'vertical' && atEnd) {
+      if (direction === -1) seekToPage(activePage);
+      return;
+    }
+    const narrowDouble =
+      readMode === 'double' && window.matchMedia(TALL_SCREEN).matches;
     const canScrollForward =
       getReaderScrollTop() + window.innerHeight < getReaderScrollHeight() - 24;
     if (
       readMode === 'vertical' ||
       (narrowDouble && direction === 1 && canScrollForward)
     ) {
-      scrollReaderBy(direction * window.innerHeight * 0.85, 'smooth');
+      // 上下列蓋住的地方看不到，捲的距離要扣掉，才不會漏看一截
+      const visibleHeight =
+        (bottomBarRef.current?.getBoundingClientRect().top ??
+          window.innerHeight) -
+        (topBarRef.current?.getBoundingClientRect().bottom ?? 0);
+      scrollReaderBy(direction * visibleHeight * 0.85, 'smooth');
+      return;
+    }
+    if (direction === 1 && isLastPageVisible) {
+      setAtEnd(true);
+      if (readMode === 'horizontal') scrollToPage(pages.length, 'smooth');
+      else window.setTimeout(() => scrollReaderTo(0, 'auto'), 0);
       return;
     }
 
@@ -1451,12 +1319,6 @@ export default function MangaReadPage() {
       window.setTimeout(() => scrollReaderTo(0, 'auto'), 0);
     }
   };
-
-  const displayedPage = progressDraft ?? activePage;
-  const progress = useMemo(
-    () => getReaderProgress(displayedPage, pages.length),
-    [displayedPage, pages.length]
-  );
 
   const nextChapter = useMemo<MangaChapter | null>(
     () => getNextMangaChapter(ownedMangaDetail?.chapters || [], chapterId),
@@ -1472,10 +1334,6 @@ export default function MangaReadPage() {
     [ownedMangaDetail?.chapters]
   );
 
-  const orderedChapterList = useMemo(
-    () => (chapterListDesc ? [...chapterList].reverse() : chapterList),
-    [chapterList, chapterListDesc]
-  );
   const sourceCommentsUrl =
     chapterList.find((chapter) => chapter.id === chapterId)?.realUrl ||
     ownedMangaDetail?.realUrl;
@@ -1490,8 +1348,16 @@ export default function MangaReadPage() {
     shelfSyncAttemptRef.current = null;
     setShelfSaving(true);
     try {
-      if (shelf[shelfKey]) {
+      const removed = shelf[shelfKey];
+      if (removed) {
         await deleteMangaShelf(sourceId, mangaId);
+        toast('已移出書架', {
+          act: '復原',
+          onAct: () => {
+            // 失敗時 db.client 會自己提示
+            saveMangaShelf(sourceId, mangaId, removed).catch(() => undefined);
+          },
+        });
       } else {
         await saveMangaShelf(
           sourceId,
@@ -1502,6 +1368,7 @@ export default function MangaReadPage() {
             unreadChapterCount: 0,
           })
         );
+        toast('已加入書架');
       }
     } catch {
       // db.client 已顯示錯誤並用伺服器狀態回復 optimistic cache。
@@ -1540,13 +1407,28 @@ export default function MangaReadPage() {
       startAt,
     });
 
-  /** 「下一話」遇到夾在話中間的單行本先問，不直接進去 */
-  const askBeforeVolume = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (!volumeSkipChapter) return;
+  /** 換話、換來源都蓋掉目前這一筆紀錄，按一次返回就離開整段閱讀 */
+  const go = (event: MouseEvent<HTMLElement>, href: string) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
-    setShowChapterComplete(false);
-    setControlsVisible(false);
-    setShowVolumePrompt(true);
+    setSheet(null);
+    router.replace(href);
+  };
+
+  /** 「下一話」遇到夾在話中間的單行本先問，不直接進去 */
+  const goNextChapter = (event: MouseEvent<HTMLElement>) => {
+    if (!nextChapter) return;
+    if (!volumeSkipChapter) {
+      go(event, chapterReadHref(nextChapter));
+      return;
+    }
+    event.preventDefault();
+    setSheet('volume');
+  };
+
+  const retryDetail = () => {
+    setDetailRetryToken((token) => token + 1);
+    toast('正在重新讀章節清單');
   };
 
   const detailHref = buildMangaDetailHref({
@@ -1558,84 +1440,15 @@ export default function MangaReadPage() {
     returnTo,
   });
 
-  const chapterEndAction = (
-    <div className='flex min-h-[40vh] w-full items-center justify-center bg-black px-5 py-12 text-center text-white'>
-      <div className='w-full max-w-sm space-y-4'>
-        <div className='text-sm text-white/60'>{chapterName} 阅读完毕</div>
-        {ownedMangaDetailError ? (
-          <div className='rounded-2xl border border-amber-400/30 bg-amber-400/10 px-5 py-4 text-sm text-amber-100'>
-            无法确认下一话：{ownedMangaDetailError}
-          </div>
-        ) : ownedMangaDetailLoading ? (
-          <div className='rounded-2xl border border-white/15 px-5 py-4 text-sm text-white/70'>
-            正在确认下一话…
-          </div>
-        ) : nextChapter ? (
-          <Link
-            href={chapterReadHref(nextChapter)}
-            onClick={askBeforeVolume}
-            className='inline-flex min-h-12 w-full items-center justify-center rounded-2xl bg-sky-500 px-5 text-sm font-semibold text-white transition-colors hover:bg-sky-400'
-          >
-            下一话：{nextChapter.name}
-          </Link>
-        ) : (
-          <div className='rounded-2xl border border-white/15 px-5 py-4 text-sm text-white/70'>
-            已经是最新一话
-          </div>
-        )}
-        {sourceCommentsUrl && (
-          <a
-            href={sourceCommentsUrl}
-            target='_blank'
-            rel='noreferrer'
-            className='inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-white/20 px-4 text-sm text-white/80 transition-colors hover:border-white/40 hover:text-white'
-          >
-            前往来源站查看评论
-            <ExternalLink className='h-4 w-4' />
-          </a>
-        )}
-        <Link
-          href={detailHref}
-          className='inline-flex min-h-11 w-full items-center justify-center rounded-2xl border border-white/20 px-4 text-sm text-white/80 transition-colors hover:border-white/40 hover:text-white'
-        >
-          返回作品详情
-        </Link>
-      </div>
-    </div>
-  );
-
-  useEffect(() => {
-    if (!chapterListOpen) return;
-
-    const rafId = window.requestAnimationFrame(() => {
-      const scroller = chapterScrollerRef.current;
-      const activeNode = activeChapterRef.current;
-      if (!scroller || !activeNode) return;
-
-      const viewport = scroller.clientHeight;
-      const maxScrollTop = Math.max(scroller.scrollHeight - viewport, 0);
-      const activeRect = activeNode.getBoundingClientRect();
-      const activeTop =
-        activeRect.top -
-        scroller.getBoundingClientRect().top +
-        scroller.scrollTop;
-      // 目前章節到清單尾端（含目前這一列）放得進一個 viewport 時直接對齊底部，
-      // 否則最後幾話會被 center 推到看不見的位置；放不進才把目前章節置中。
-      // 全程用 scroller 自己的 scrollTop，避免 scrollIntoView 連帶捲動 body。
-      const tailFitsViewport = scroller.scrollHeight - activeTop <= viewport;
-      const centeredTop = Math.max(
-        activeTop - (viewport - activeRect.height) / 2,
-        0
-      );
-      scroller.scrollTop = tailFitsViewport
-        ? maxScrollTop
-        : Math.min(centeredTop, maxScrollTop);
-    });
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [chapterId, chapterListOpen, orderedChapterList]);
+  const goDetail = (event: MouseEvent<HTMLElement>) => {
+    if (!cameFromDetail(mangaId)) {
+      go(event, detailHref);
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    goBack(router, detailHref);
+  };
 
   const pagedItems = useMemo(() => {
     if (readMode === 'single') {
@@ -1647,27 +1460,7 @@ export default function MangaReadPage() {
     return [];
   }, [activePage, pages, readMode]);
 
-  // 一屏要扣掉的框架高度，CSS 變數讓分頁／水平模式共用。
-  // 非沉浸 = main pt 6rem + reader py 1.5rem + 控制列 4.5rem；沉浸 = 頂部列＋控制列各 4.5rem（對應 my/py-[4.5rem]）
-  const readerChrome = immersiveMode
-    ? 'calc(9rem + env(safe-area-inset-top) + env(safe-area-inset-bottom))'
-    : 'calc(11.25rem + env(safe-area-inset-top) + env(safe-area-inset-bottom))';
-
-  const imageClassName = useMemo(() => {
-    if (scaleMode === 'original') {
-      return 'block mx-auto h-auto w-auto max-w-none object-none';
-    }
-    if (readMode === 'single' || readMode === 'double') {
-      return 'block h-auto w-full object-contain sm:mx-auto sm:max-h-[calc(100dvh-var(--reader-chrome))] sm:w-auto sm:max-w-full';
-    }
-    if (readMode === 'horizontal') {
-      return 'block max-h-full w-auto max-w-full object-contain';
-    }
-    return 'block h-auto w-full object-contain';
-  }, [readMode, scaleMode]);
-
   const readerReady = pages.length > 0 && !historyRestorePending;
-  const topControlsVisible = controlsVisible || !readerReady;
 
   /*
    * 水平容器在 readerReady 那一輪才掛上；applyStartPage 的 setTimeout 可能在它掛上前就跑掉，
@@ -1682,51 +1475,48 @@ export default function MangaReadPage() {
     }
   }, [readerReady, readMode, scrollToPage]);
 
-  // 面板開啟時焦點移進去、關閉時回到開啟它的按鈕；不 inert，header 的開關鈕仍要按得到
-  const settingsPanelRef = useRef<HTMLDivElement>(null);
-  const chapterPanelRef = useRef<HTMLDivElement>(null);
-  const completePanelRef = useRef<HTMLDivElement>(null);
-  const previousPanelRef = useRef<HTMLDivElement>(null);
-  const volumePanelRef = useRef<HTMLDivElement>(null);
-  useOverlayFocus(settingsOpen, settingsPanelRef);
-  useOverlayFocus(chapterListOpen, chapterPanelRef);
-  useOverlayFocus(showChapterComplete, completePanelRef);
-  useOverlayFocus(showPreviousChapterPrompt, previousPanelRef);
-  useOverlayFocus(showVolumePrompt, volumePanelRef);
+  useEffect(() => {
+    if (!readerReady) return undefined;
+    const timer = window.setTimeout(() => setTipVisible(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [readerReady]);
 
   // 本話載好後在背景預熱下一話的內頁清單（伺服器端快取），讀完按下一話不必再等來源站
   const nextChapterId = nextChapter?.id;
   useEffect(() => {
     if (!readerReady || !nextChapterId) return undefined;
     const timer = window.setTimeout(() => {
-      fetch(`/api/manga/pages?chapterId=${encodeURIComponent(nextChapterId)}`).catch(
-        () => undefined
-      );
+      fetch(
+        `/api/manga/pages?chapterId=${encodeURIComponent(nextChapterId)}`
+      ).catch(() => undefined);
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [nextChapterId, readerReady]);
 
+  /** 直式點哪裡都是開關控制列；左右翻頁的模式點兩側是翻頁。控制列開著時點哪裡都先收起來 */
+  const tapReader = (x: number) => {
+    const zone = getMangaTapZone(x, window.innerWidth);
+    if (controlsVisible || readMode === 'vertical' || zone === 'center') {
+      setControlsVisible(!controlsVisible);
+      return;
+    }
+    stepPage(getMangaTurn(zone, rtl));
+  };
+  // 圖上的單擊要等雙擊時間窗過了才動作，那時要用最新的頁碼
+  const tapReaderRef = useRef(tapReader);
+  tapReaderRef.current = tapReader;
+
   const handleReaderClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.closest('a, button, input, select, label')) return;
-    if (
-      settingsOpen ||
-      chapterListOpen ||
-      showChapterComplete ||
-      showPreviousChapterPrompt ||
-      showVolumePrompt
-    ) {
-      return;
-    }
 
-    // 畫布點擊只切換 controls；翻頁統一由明確的底部按鈕處理。
     const image = target.closest('img');
     if (!image) {
       lastImageTapRef.current = null;
-      setControlsVisible((prev) => !prev);
+      tapReader(event.clientX);
       return;
     }
-    // 圖上單擊要等雙擊時間窗過了才切換 controls；雙擊則放大點到的位置
+    // 圖上單擊要等雙擊時間窗過了才翻頁或開關控制列；雙擊則放大點到的位置
     if (controlsTapTimerRef.current !== null) {
       window.clearTimeout(controlsTapTimerRef.current);
       controlsTapTimerRef.current = null;
@@ -1754,32 +1544,54 @@ export default function MangaReadPage() {
     lastImageTapRef.current = tap;
     controlsTapTimerRef.current = window.setTimeout(() => {
       controlsTapTimerRef.current = null;
-      setControlsVisible((prev) => !prev);
+      tapReaderRef.current(tap.x);
     }, MANGA_DOUBLE_TAP_MS);
   };
 
   const handleReaderTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     edgePullStartRef.current = null;
-    if (
-      event.touches.length !== 1 ||
-      !readerReady ||
-      showChapterComplete ||
-      showPreviousChapterPrompt ||
-      showVolumePrompt
-    ) {
-      return;
-    }
+    if (event.touches.length !== 1) return;
     const atStart =
       readMode === 'vertical'
         ? getReaderScrollTop() <= 2
-        : readMode === 'horizontal' &&
-          (horizontalContainerRef.current?.scrollLeft ?? 1) <= 1;
+        : readMode === 'horizontal' && !canSwipe(event.target, rtl ? -1 : 1);
     if (!atStart) return;
     const touch = event.touches[0];
     edgePullStartRef.current = { x: touch.clientX, y: touch.clientY };
   };
 
-  /** 第一頁再往前拉（直式往下、水平往右）、頁面沒跟著動，就問要不要回上一話 */
+  // 左右滑到頭再滑，瀏覽器會當成「回上一頁」離開閱讀器；React 的 onTouchMove 擋不了
+  useEffect(() => {
+    const container = horizontalContainerRef.current;
+    if (!readerReady || readMode !== 'horizontal' || !container) {
+      return undefined;
+    }
+    let from = { x: 0, y: 0 };
+    const start = (event: globalThis.TouchEvent) => {
+      const touch = event.touches[0];
+      from = { x: touch.clientX, y: touch.clientY };
+    };
+    const move = (event: globalThis.TouchEvent) => {
+      const touch = event.touches[0];
+      const dx = touch.clientX - from.x;
+      if (
+        event.cancelable &&
+        event.touches.length === 1 &&
+        Math.abs(dx) > Math.abs(touch.clientY - from.y) &&
+        !canSwipe(event.target, dx)
+      ) {
+        event.preventDefault();
+      }
+    };
+    container.addEventListener('touchstart', start, { passive: true });
+    container.addEventListener('touchmove', move, { passive: false });
+    return () => {
+      container.removeEventListener('touchstart', start);
+      container.removeEventListener('touchmove', move);
+    };
+  }, [readerReady, readMode]);
+
+  /** 第一頁再往前拉（直式往下、水平往前一頁的方向）、頁面沒跟著動，就問要不要回上一話 */
   const handleReaderTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
     const start = edgePullStartRef.current;
     edgePullStartRef.current = null;
@@ -1787,794 +1599,350 @@ export default function MangaReadPage() {
     if (!start || !touch) return;
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
-    const [along, across] = readMode === 'vertical' ? [dy, dx] : [dx, dy];
+    const [along, across] =
+      readMode === 'vertical' ? [dy, dx] : [rtl ? -dx : dx, dy];
     if (
       along > EDGE_PULL_PX &&
       along > Math.abs(across) * 1.5 &&
-      isAtChapterStart()
+      isAtChapterStart() &&
+      canAskPreviousChapter
     ) {
-      openPreviousChapterPrompt();
+      setSheet('previous');
     }
   };
 
-  // 讀最新 state 與非 memo 的 stepPage，故每次 render 重綁；面板開啟時只留 Escape
+  // 讀最新 state 與非 memo 的 stepPage，故每次 render 重綁
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // 放大檢視自己處理 Esc；開著時其他按鍵也不翻頁
-      if (zoomTarget) return;
-      // Escape 放最前面：焦點在進度條（input）或面板內按鈕上也要能關面板／退沉浸
-      if (event.key === 'Escape') {
-        if (settingsOpen) setSettingsOpen(false);
-        else if (chapterListOpen) setChapterListOpen(false);
-        else if (showChapterComplete) setShowChapterComplete(false);
-        else if (showPreviousChapterPrompt) setShowPreviousChapterPrompt(false);
-        else if (showVolumePrompt) setShowVolumePrompt(false);
-        else if (immersiveMode) applyImmersiveMode(false);
-        else return;
-        event.preventDefault();
-        return;
-      }
+      // 面板、放大檢視開著時不翻後面的頁；Esc 由它們自己關（lib/layers）
+      if (sheet || zoomTarget || !readerReady) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
+      if (
+        target?.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
         return;
       }
       // 焦點在按鈕／連結上時 Space 是啟動元件，不能攔成翻頁
       if (event.key === ' ' && target?.closest('button, a')) return;
 
-      if (
-        settingsOpen ||
-        chapterListOpen ||
-        showChapterComplete ||
-        showPreviousChapterPrompt ||
-        showVolumePrompt ||
-        !readerReady
-      )
-        return;
-
-      if (
-        event.key === 'ArrowRight' ||
-        event.key === 'PageDown' ||
-        event.key === ' '
-      ) {
-        // Space 不 preventDefault 會再吃一次瀏覽器原生捲動。
-        event.preventDefault();
-        if (!openChapterComplete()) stepPage(1);
-        return;
-      }
-      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
-        event.preventDefault();
-        stepPage(-1);
-      }
+      const turnRtl = rtl && readMode !== 'vertical';
+      const directions: Record<string, 1 | -1> = {
+        ArrowRight: getMangaTurn('right', turnRtl),
+        ArrowLeft: getMangaTurn('left', turnRtl),
+        PageDown: 1,
+        PageUp: -1,
+        ' ': 1,
+      };
+      const direction = directions[event.key];
+      if (!direction) return;
+      // Space 不 preventDefault 會再吃一次瀏覽器原生捲動。
+      event.preventDefault();
+      stepPage(direction);
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   });
 
+  const renderPage = (index: number, loading: 'eager' | 'lazy') =>
+    failedPages.has(index) ? (
+      <MangaPageFail page={index + 1} onRetry={() => retryPage(index)} />
+    ) : (
+      <MangaPageImage
+        key={getPageRenderKey(index)}
+        pageNumber={index + 1}
+        showLoading={Math.abs(index - activePage) <= PRELOAD_PAGE_COUNT + 1}
+        originalSrc={pages[index]}
+        displaySrc={getPageDisplaySrc(pages[index], index)}
+        alt={`第 ${index + 1} 頁`}
+        className='ui-mg-pg'
+        loading={loading}
+        retryOnError={false}
+        onLoad={() => handleImageSettled(index, true)}
+        onError={() => handleImageSettled(index, false)}
+      />
+    );
+
+  const chapterEnd = (
+    <MangaReadEnd
+      chapterId={chapterId}
+      chapterName={chapterName}
+      chapters={chapterList}
+      next={nextChapter}
+      nextHref={nextChapter ? chapterReadHref(nextChapter) : undefined}
+      loading={ownedMangaDetailLoading}
+      error={ownedMangaDetailError}
+      commentsUrl={sourceCommentsUrl}
+      detailHref={detailHref}
+      onNext={goNextChapter}
+      onRetry={retryDetail}
+      onDetail={goDetail}
+    />
+  );
+
+  const otherSources = {
+    title: searchParams.get('title') ?? '',
+    sourceId,
+    mangaId,
+    returnTo,
+  };
+  const scaleClass = scaleMode === 'original' ? ' ui-org' : '';
+
+  if (pagesError) {
+    return (
+      <MangaReadFail
+        error={pagesError}
+        title={namesHidden || pagesError === 'safe' ? '漫畫' : title}
+        chapterLabel={
+          namesHidden ? '這一話' : getMangaChapterLabel(chapterName)
+        }
+        sourceName={namesHidden ? '來源' : sourceName}
+        savedPage={savedPage}
+        detailHref={detailHref}
+        others={otherSources}
+        onRetry={() => setPagesRetryToken((token) => token + 1)}
+        onGo={go}
+        onDetail={goDetail}
+      />
+    );
+  }
+
   return (
-    <div
-      className={
-        immersiveMode
-          ? 'relative min-h-[100dvh] w-full bg-black text-white'
-          : 'mx-auto max-w-6xl'
-      }
-    >
-      <button
-        type='button'
-        className='sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-sky-600 focus:px-4 focus:py-3 focus:text-sm focus:font-medium focus:text-white'
-        onClick={() => setControlsVisible((prev) => !prev)}
-        aria-pressed={controlsVisible}
-      >
-        {controlsVisible ? '隐藏' : '显示'}阅读控制
-      </button>
-      {settingsOpen && (
-        <div
-          className='fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4'
-          onClick={() => setSettingsOpen(false)}
+    <div className='ui ui-mg-rd'>
+      {!readerReady ? (
+        // 安全模式下，伺服器還沒放行前不露出是哪一話、哪個來源
+        <MangaReadWait
+          back={detailHref}
+          label={`正在打開${
+            namesHidden ? '這一話' : getMangaChapterLabel(chapterName)
+          }`}
+          sourceName={namesHidden ? undefined : sourceName}
+          acts={
+            otherSources.title && (
+              <Btn icon={Replace} onClick={() => setSheet('sources')}>
+                換別的來源
+              </Btn>
+            )
+          }
         >
-          <div
-            ref={settingsPanelRef}
-            role='dialog'
-            aria-labelledby='manga-reader-settings-title'
-            className='w-full max-w-sm rounded-3xl border border-gray-200 bg-white p-5 shadow-xl dark:border-gray-700 dark:bg-gray-950'
-            onClick={(e) => e.stopPropagation()}
+          {savedPage !== null && savedPage > 1 && (
+            <>
+              打開後會回到上次的第 <span className='ui-num'>{savedPage}</span>{' '}
+              頁。
+            </>
+          )}
+        </MangaReadWait>
+      ) : (
+        <>
+          <Btn
+            className='ui-mg-kb'
+            aria-expanded={controlsVisible}
+            onClick={() => setControlsVisible(!controlsVisible)}
           >
-            <h2
-              id='manga-reader-settings-title'
-              className='mb-4 text-base font-semibold text-gray-900 dark:text-gray-100'
-            >
-              阅读设置
-            </h2>
-
-            <div className='space-y-5'>
-              <div>
-                <div className='mb-2 text-sm font-medium text-gray-700 dark:text-gray-200'>
-                  显示方式
-                </div>
-                <div className='grid grid-cols-2 gap-2'>
-                  {READ_MODE_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type='button'
-                      aria-pressed={readMode === option.value}
-                      className={`min-h-11 rounded-2xl px-3 py-2 text-sm transition ${
-                        readMode === option.value
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800'
-                      }`}
-                      onClick={() => changeReadMode(option.value)}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className='mb-2 text-sm font-medium text-gray-700 dark:text-gray-200'>
-                  缩放类型
-                </div>
-                <div className='grid grid-cols-2 gap-2'>
-                  {SCALE_MODE_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type='button'
-                      aria-pressed={scaleMode === option.value}
-                      className={`min-h-11 rounded-2xl px-3 py-2 text-sm transition ${
-                        scaleMode === option.value
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800'
-                      }`}
-                      onClick={() => setScaleMode(option.value)}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className='mb-2 flex items-center justify-between text-sm font-medium text-gray-700 dark:text-gray-200'>
-                  <label htmlFor='manga-page-gap'>图片间隔</label>
-                  <span aria-hidden='true'>{pageGap}px</span>
-                </div>
-                <input
-                  id='manga-page-gap'
-                  type='range'
-                  min={0}
-                  max={48}
-                  step={4}
-                  value={pageGap}
-                  onChange={(event) => setPageGap(Number(event.target.value))}
-                  aria-describedby='manga-page-gap-help'
-                  aria-valuetext={`${pageGap} 像素`}
-                  className='h-8 w-full cursor-pointer accent-sky-600'
-                />
-                <div id='manga-page-gap-help' className='mt-1 text-xs text-gray-500'>
-                  滚动阅读时，两张图片之间的间隔
-                </div>
-              </div>
-
-              <div className='flex justify-end'>
-                <button
-                  type='button'
-                  className='rounded-2xl bg-sky-600 px-4 py-2 text-sm font-medium text-white'
-                  onClick={() => setSettingsOpen(false)}
-                >
-                  完成
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {chapterListOpen && (
-        <div
-          className='fixed inset-0 z-40 bg-black/30'
-          onClick={() => setChapterListOpen(false)}
-        >
-          <div
-            ref={chapterPanelRef}
-            role='dialog'
-            aria-labelledby='manga-reader-chapters-title'
-            className='absolute right-0 top-[calc(3.5rem+env(safe-area-inset-top))] flex h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] w-full max-w-sm flex-col border-l border-gray-200 bg-white shadow-xl dark:border-gray-700 dark:bg-gray-950 sm:top-[calc(4rem+env(safe-area-inset-top))] sm:h-[calc(100dvh-4rem-env(safe-area-inset-top))]'
-            onClick={(event) => event.stopPropagation()}
-          >
-            {/* 標題列留在捲動容器外，長列表自動對齊目前章節後排序鈕仍按得到。 */}
-            <div className='flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800'>
-              <h2
-                id='manga-reader-chapters-title'
-                className='min-w-0 flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100'
-              >
-                章节列表
-              </h2>
-              <MangaChapterOrderToggle
-                newestFirst={chapterListDesc}
-                onChange={setChapterListDesc}
-                compact
-              />
-              <button
-                type='button'
-                onClick={() => setChapterListOpen(false)}
-                aria-label='关闭章节列表'
-                className='inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-2xl text-gray-500 transition-colors duration-200 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-900 dark:hover:text-gray-100'
-              >
-                <X aria-hidden='true' className='h-5 w-5' />
-              </button>
-            </div>
-            <div
-              ref={chapterScrollerRef}
-              className='min-h-0 flex-1 overflow-y-auto overscroll-contain p-4'
-              style={{
-                // 底部控制列（4.5rem）與面板同層且在 DOM 之後，會蓋住面板底部；留白讓末章搆得到，控制列也保持可用
-                paddingBottom: 'calc(5.5rem + env(safe-area-inset-bottom))',
+            {controlsVisible ? '收起選單' : '打開選單'}
+          </Btn>
+          {controlsVisible ? (
+            <MangaReaderBars
+              topRef={topBarRef}
+              bottomRef={bottomBarRef}
+              title={title}
+              chapterName={chapterName}
+              page={activePage}
+              pageCount={pages.length}
+              previousChapter={{
+                href: previousChapter
+                  ? chapterReadHref(previousChapter)
+                  : undefined,
+                disabled: !previousChapter && !ownedMangaDetailError,
+                onClick: (event) =>
+                  previousChapter
+                    ? go(event, chapterReadHref(previousChapter))
+                    : retryDetail(),
               }}
-            >
-              {ownedMangaDetailLoading && (
-                <div className='mb-3 rounded-2xl bg-gray-100 px-4 py-3 text-sm text-gray-600 dark:bg-gray-900 dark:text-gray-300'>
-                  正在载入章节列表…
-                </div>
-              )}
-              {ownedMangaDetailError && (
-                <div className='mb-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-300'>
-                  无法载入章节列表：{ownedMangaDetailError}
-                </div>
-              )}
-              <div className='space-y-2'>
-                {orderedChapterList.map((chapter) => {
-                  const active = chapter.id === chapterId;
-                  return (
-                    <Link
-                      key={chapter.id}
-                      ref={active ? activeChapterRef : null}
-                      href={chapterReadHref(chapter)}
-                      prefetch={false}
-                      aria-current={active ? 'page' : undefined}
-                      className={`block rounded-2xl px-4 py-3 text-sm transition [contain-intrinsic-size:auto_44px] [content-visibility:auto] ${
-                        active
-                          ? 'bg-sky-600 text-white'
-                          : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-900'
-                      }`}
-                      onClick={(event) => {
-                        setChapterListOpen(false);
-                        if (!active) return;
-                        // 即使 URL 已有 startPage=1、Next 不導航，明確再點目前
-                        // 章節也要履行「從第 1 頁開始」。
-                        event.preventDefault();
-                        seekToPage(0, 'auto');
-                      }}
-                    >
-                      <span className='break-words'>{chapter.name}</span>
-                      {active && <span className='ml-2 text-xs font-medium'>· 当前</span>}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* 沉浸模式把父層 header 收起，所以在閱讀器內提供必要的頂部操作。 */}
-      {immersiveMode && topControlsVisible && (
-        <div
-          className='fixed inset-x-0 top-0 z-40'
-          style={{ paddingTop: 'env(safe-area-inset-top)' }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <div className='flex h-14 items-center gap-2 bg-black/75 px-3 text-white backdrop-blur-xl'>
-            <Link
-              href={detailHref}
-              className='inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/10'
-              aria-label='返回作品详情'
-            >
-              <ChevronLeft className='h-5 w-5' />
-            </Link>
-            <div className='min-w-0 flex-1'>
-              <div className='truncate text-sm font-semibold'>{title}</div>
-              <div className='truncate text-xs text-white/60'>
-                {chapterName}
-              </div>
-            </div>
-            <button
-              type='button'
-              onClick={() => setChapterListOpen(true)}
-              className='inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/10'
-              aria-label='章节列表'
-            >
-              <List className='h-5 w-5' />
-            </button>
-            <button
-              type='button'
-              onClick={() => setSettingsOpen(true)}
-              className='inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/10'
-              aria-label='阅读设置'
-            >
-              <Settings2 className='h-5 w-5' />
-            </button>
-            <button
-              type='button'
-              onClick={toggleImmersiveMode}
-              className='inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/10'
-              aria-label='退出阅读模式'
-            >
-              <Minimize2 className='h-5 w-5' />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {readerReady && controlsVisible && (
-        <div
-          className='fixed inset-x-0 bottom-0 z-40'
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <div className='flex items-center gap-2 border-t border-white/10 bg-black/80 px-3 py-3 text-white backdrop-blur-xl sm:px-5'>
-            <button
-              type='button'
-              onClick={() => void toggleReaderShelf()}
-              disabled={!ownedMangaDetail || !shelfLoaded || shelfSaving}
-              className='inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20 disabled:opacity-40'
-              aria-label={inShelf ? '移出书架' : '加入书架'}
-            >
-              {inShelf ? (
-                <BookmarkCheck className='h-5 w-5' />
-              ) : (
-                <Bookmark className='h-5 w-5' />
-              )}
-            </button>
-            <button
-              type='button'
-              onClick={reloadCurrentPage}
-              className='inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20'
-              aria-label='重新载入当前页'
-              title='重新载入当前页'
-            >
-              <RefreshCw className='h-5 w-5' />
-            </button>
-            <button
-              type='button'
-              onClick={() => stepPage(-1)}
-              disabled={
-                readMode !== 'vertical' && activePage <= 0 && !canAskPreviousChapter
-              }
-              className='inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20 disabled:opacity-30'
-              aria-label={
-                readMode !== 'vertical' && activePage <= 0 ? '上一话' : '上一页'
-              }
-            >
-              <ChevronLeft className='h-5 w-5' />
-            </button>
-            <div className='min-w-0 flex-1'>
-              <input
-                type='range'
-                min={0}
-                max={Math.max(pages.length - 1, 0)}
-                value={Math.min(displayedPage, Math.max(pages.length - 1, 0))}
-                onChange={(event) =>
-                  updateProgressDraft(Number(event.target.value))
-                }
-                onPointerUp={commitProgressDraft}
-                onPointerCancel={cancelProgressDraft}
-                onKeyUp={commitProgressDraft}
-                onBlur={commitProgressDraft}
-                className='h-8 w-full cursor-pointer accent-sky-500'
-                aria-label='阅读进度'
-                aria-valuetext={`第 ${Math.min(
-                  displayedPage + 1,
-                  pages.length
-                )} 页，共 ${pages.length} 页`}
-              />
-              <div className='mt-1 flex justify-between text-[11px] text-white/60'>
-                <span>
-                  {Math.min(displayedPage + 1, pages.length)} / {pages.length}
-                </span>
-                <span>{progress}%</span>
-              </div>
-            </div>
-            <button
-              type='button'
-              onClick={() => {
-                if (!openChapterComplete()) stepPage(1);
+              nextChapter={{
+                href: nextChapter ? chapterReadHref(nextChapter) : undefined,
+                disabled: !nextChapter && !ownedMangaDetailError,
+                checking: !nextChapter && ownedMangaDetailLoading,
+                onClick: (event) =>
+                  nextChapter ? goNextChapter(event) : retryDetail(),
               }}
-              className='inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20'
-              aria-label={isLastPageVisible ? '下一页或完成本话' : '下一页'}
-            >
-              <ChevronRight className='h-5 w-5' />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* manipulation 關掉瀏覽器自己的雙擊縮放，雙擊才交給閱讀器放大；touch-action 只
-          算到最近的捲動容器（每頁的 overflow 外框、水平容器），所以圖片本身也要設 */}
-      <div
-        className={`relative select-none touch-manipulation [&_img]:touch-manipulation ${
-          immersiveMode
-            ? 'min-h-[100dvh] bg-black px-0 py-0'
-            : 'min-h-[calc(100dvh-var(--reader-chrome))] px-0 py-3 sm:px-3'
-        }`}
-        style={{ '--reader-chrome': readerChrome } as CSSProperties}
-        onClick={handleReaderClick}
-        onTouchStart={handleReaderTouchStart}
-        onTouchEnd={handleReaderTouchEnd}
-      >
-        {showChapterComplete && (
-          <div
-            className='fixed inset-0 z-30 flex items-center justify-center bg-black/60 px-4'
-            onClick={() => setShowChapterComplete(false)}
-          >
-            <div
-              ref={completePanelRef}
-              role='dialog'
-              aria-labelledby='manga-reader-complete-title'
-              className='w-full max-w-sm rounded-3xl border border-gray-200 bg-white p-6 text-center shadow-xl dark:border-gray-700 dark:bg-gray-950'
-              onClick={(event) => event.stopPropagation()}
-            >
-              <h2
-                id='manga-reader-complete-title'
-                className='text-lg font-semibold text-gray-900 dark:text-gray-100'
-              >
-                {chapterName} 阅读完毕
-              </h2>
-              <div className='mt-2 text-sm text-gray-500 dark:text-gray-400'>
-                {ownedMangaDetailError
-                  ? `无法确认下一话：${ownedMangaDetailError}`
-                  : ownedMangaDetailLoading
-                  ? '正在确认下一话…'
-                  : nextChapter
-                  ? '当前章节已读完，可继续阅读下一话'
-                  : '当前章节已读完'}
-              </div>
-              <div className='mt-6 flex flex-col gap-3'>
-                {!ownedMangaDetailError &&
-                  !ownedMangaDetailLoading &&
-                  nextChapter && (
-                    <Link
-                      href={chapterReadHref(nextChapter)}
-                      onClick={askBeforeVolume}
-                      className='rounded-2xl bg-sky-600 px-4 py-3 text-sm font-medium text-white transition hover:bg-sky-700'
-                    >
-                      下一话：{nextChapter.name}
-                    </Link>
-                  )}
-                {sourceCommentsUrl && (
-                  <a
-                    href={sourceCommentsUrl}
-                    target='_blank'
-                    rel='noreferrer'
-                    className='inline-flex items-center justify-center gap-2 rounded-2xl border border-gray-200 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'
-                  >
-                    前往来源站查看评论
-                    <ExternalLink className='h-4 w-4' />
-                  </a>
-                )}
-                <button
-                  type='button'
-                  className='rounded-2xl border border-gray-200 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'
-                  onClick={() => setShowChapterComplete(false)}
-                >
-                  关闭
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {showPreviousChapterPrompt && (
-          <div
-            className='fixed inset-0 z-30 flex items-center justify-center bg-black/60 px-4'
-            onClick={() => setShowPreviousChapterPrompt(false)}
-          >
-            <div
-              ref={previousPanelRef}
-              role='dialog'
-              aria-labelledby='manga-reader-previous-title'
-              className='w-full max-w-sm rounded-3xl border border-gray-200 bg-white p-6 text-center shadow-xl dark:border-gray-700 dark:bg-gray-950'
-              onClick={(event) => event.stopPropagation()}
-            >
-              <h2
-                id='manga-reader-previous-title'
-                className='text-lg font-semibold text-gray-900 dark:text-gray-100'
-              >
-                已经是本话第一页
-              </h2>
-              <div className='mt-2 text-sm text-gray-500 dark:text-gray-400'>
-                {ownedMangaDetailError
-                  ? `无法确认上一话：${ownedMangaDetailError}`
-                  : ownedMangaDetailLoading
-                  ? '正在确认上一话…'
-                  : previousChapter
-                  ? '要回到上一话吗？会从上一话的最后一页接着往前看'
-                  : '这已经是第一话'}
-              </div>
-              <div className='mt-6 flex flex-col gap-3'>
-                {!ownedMangaDetailError &&
-                  !ownedMangaDetailLoading &&
-                  previousChapter && (
-                    <>
-                      <Link
-                        href={chapterReadHref(previousChapter, 'last')}
-                        className='rounded-2xl bg-sky-600 px-4 py-3 text-sm font-medium text-white transition hover:bg-sky-700'
-                      >
-                        上一话：{previousChapter.name}
-                      </Link>
-                      <Link
-                        href={chapterReadHref(previousChapter)}
-                        className='rounded-2xl border border-gray-200 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'
-                      >
-                        从上一话第 1 页开始
-                      </Link>
-                    </>
-                  )}
-                <button
-                  type='button'
-                  className='rounded-2xl border border-gray-200 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'
-                  onClick={() => setShowPreviousChapterPrompt(false)}
-                >
-                  留在本话
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {showVolumePrompt && nextChapter && volumeSkipChapter && (
-          <div
-            className='fixed inset-0 z-30 flex items-center justify-center bg-black/60 px-4'
-            onClick={() => setShowVolumePrompt(false)}
-          >
-            <div
-              ref={volumePanelRef}
-              role='dialog'
-              aria-labelledby='manga-reader-volume-title'
-              className='w-full max-w-sm rounded-3xl border border-gray-200 bg-white p-6 text-center shadow-xl dark:border-gray-700 dark:bg-gray-950'
-              onClick={(event) => event.stopPropagation()}
-            >
-              <h2
-                id='manga-reader-volume-title'
-                className='text-lg font-semibold text-gray-900 dark:text-gray-100'
-              >
-                下一话是单行本
-              </h2>
-              <div className='mt-2 text-sm text-gray-500 dark:text-gray-400'>
-                {nextChapter.name}
-                {nextChapter.pageCount && nextChapter.pageCount > 0
-                  ? `（共 ${nextChapter.pageCount} 页）`
-                  : ''}
-                是单行本，要看单行本，还是跳到{volumeSkipChapter.name}？
-              </div>
-              <div className='mt-6 flex flex-col gap-3'>
-                <Link
-                  href={chapterReadHref(volumeSkipChapter)}
-                  className='rounded-2xl bg-sky-600 px-4 py-3 text-sm font-medium text-white transition hover:bg-sky-700'
-                >
-                  跳到{volumeSkipChapter.name}
-                </Link>
-                <Link
-                  href={chapterReadHref(nextChapter)}
-                  className='rounded-2xl border border-gray-200 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'
-                >
-                  看单行本：{nextChapter.name}
-                </Link>
-                <button
-                  type='button'
-                  className='rounded-2xl border border-gray-200 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'
-                  onClick={() => setShowVolumePrompt(false)}
-                >
-                  留在本话
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {readerReady && !immersiveMode && !controlsVisible && (
-          <div className='pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full bg-black/30 px-2 py-0.5 text-sm font-medium text-white/90 backdrop-blur-sm'>
-            {Math.min(activePage + 1, pages.length)}/{pages.length}
-          </div>
-        )}
-
-        {pagesError ? (
-          <div className='px-4 py-16 text-center'>
-            <p
-              className={`text-sm ${
-                immersiveMode
-                  ? 'text-white/90'
-                  : 'text-gray-700 dark:text-gray-200'
-              }`}
-            >
-              {pagesError}
-            </p>
-            <div className='mt-4 flex flex-wrap items-center justify-center gap-3'>
-              {chapterId && mangaId && sourceId && pagesError !== MANGA_SAFE_MODE_MESSAGE && (
-                <button
-                  type='button'
-                  onClick={() => setPagesRetryToken((token) => token + 1)}
-                  className='inline-flex min-h-11 items-center rounded-2xl bg-sky-600 px-4 text-sm font-medium text-white transition-colors duration-200 hover:bg-sky-500'
-                >
-                  重试
-                </button>
-              )}
-              <Link
-                href={detailHref}
-                className='inline-flex min-h-11 items-center rounded-2xl bg-sky-600 px-4 text-sm font-medium text-white transition-colors duration-200 hover:bg-sky-500'
-              >
-                返回作品详情
-              </Link>
-              {pagesError === MANGA_SAFE_MODE_MESSAGE && (
-                <MangaSafeModeOffButton
-                  className={`inline-flex min-h-11 items-center rounded-2xl border px-4 text-sm font-medium transition-colors duration-200 ${
-                    immersiveMode
-                      ? 'border-white/30 text-white/90 hover:bg-white/10'
-                      : 'border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800'
-                  }`}
-                />
-              )}
-            </div>
-          </div>
-        ) : pagesLoading || historyRestorePending ? (
-          <>
-            {/* 標籤換了也是同一個元件，已等待秒數一路累計 */}
-            <MangaLoadingStatus
-              label={pagesLoading ? '正在取得本话页面' : '正在回到上次读到的位置'}
-              inverted={immersiveMode}
+              canStepBack={
+                canAskPreviousChapter ||
+                atEnd ||
+                (readMode === 'vertical' ? !atTop : activePage > 0)
+              }
+              canStepForward={!atEnd}
+              inShelf={inShelf}
+              shelfDisabled={!ownedMangaDetail || !shelfLoaded || shelfSaving}
+              onBack={() => goBack(router, detailHref)}
+              onSeek={(page) => seekToPage(page, 'auto')}
+              onStep={stepPage}
+              onChapters={() => setSheet('chapters')}
+              onSettings={() => setSheet('settings')}
+              onReload={reloadCurrentPage}
+              onShelf={() => void toggleReaderShelf()}
             />
-            <MangaReadSkeleton readMode={readMode} pageGap={pageGap} />
-          </>
-        ) : null}
+          ) : (
+            <>
+              <span className='ui-mg-no ui-num'>
+                {activePage + 1} / {pages.length}
+              </span>
+              {tipVisible && !sheet && (
+                <p className='ui-toast' role='status'>
+                  點一下畫面中間，會出現選單
+                </p>
+              )}
+            </>
+          )}
 
-        {readerReady &&
-          (readMode === 'vertical' ? (
-            <div className='flex flex-col' style={{ gap: `${pageGap}px` }}>
-              {pages.map((page, index) => {
-                const failed = failedPages.has(index);
-                return (
+          <div
+            className='ui-mg-in'
+            onClick={handleReaderClick}
+            onTouchStart={handleReaderTouchStart}
+            onTouchEnd={handleReaderTouchEnd}
+          >
+            {readMode === 'vertical' ? (
+              <div className={`ui-mg-v${scaleClass}`} style={{ gap: pageGap }}>
+                {pages.map((page, index) => (
                   <div
                     key={`${page}-${index}`}
                     ref={(node) => {
                       verticalPageRefs.current[index] = node;
                     }}
                     data-index={index}
-                    className={`bg-gray-100 shadow-sm dark:bg-gray-900 ${
-                      // 原始大小的寬圖靠每頁自己水平捲動；全站已鎖住文件的 overflow-x。
-                      scaleMode === 'original'
-                        ? 'overflow-x-auto'
-                        : 'overflow-hidden'
-                    }`}
+                    className='ui-mg-f'
                     style={{
                       minHeight:
-                        failed || loadedVerticalPagesRef.current.has(index)
+                        failedPages.has(index) ||
+                        loadedVerticalPagesRef.current.has(index)
                           ? undefined
                           : '100dvh',
                     }}
                   >
-                    {failed ? (
-                      <div className='flex min-h-40 flex-col items-center justify-center gap-3 px-4 text-center'>
-                        <div className='text-sm text-gray-600 dark:text-gray-300'>
-                          第 {index + 1} 页加载失败
-                        </div>
-                        <button
-                          type='button'
-                          onClick={() => retryPage(index)}
-                          className='inline-flex min-h-11 items-center rounded-2xl bg-sky-600 px-4 text-sm font-medium text-white transition hover:bg-sky-500'
-                        >
-                          重试
-                        </button>
-                      </div>
-                    ) : (
-                      (!verticalRestoreActive ||
-                        loadedVerticalPagesRef.current.has(index) ||
-                        shouldEagerLoadVerticalRestorePage(
-                          index,
-                          pendingVerticalRestorePageRef.current ?? -1,
-                          PRELOAD_PAGE_COUNT
-                        )) && (
-                        <MangaPageImage
-                          key={getPageRenderKey(index)}
-                          pageNumber={index + 1}
-                          showLoading={Math.abs(index - activePage) <= PRELOAD_PAGE_COUNT + 1}
-                          originalSrc={page}
-                          displaySrc={getPageDisplaySrc(page, index)}
-                          alt={`${chapterName}-${index + 1}`}
-                          className={imageClassName}
-                          loading={getImageLoadingStrategy(index)}
-                          retryOnError={false}
-                          onLoad={() => handleVerticalImageSettled(index, true)}
-                          onError={() =>
-                            handleVerticalImageSettled(index, false)
-                          }
-                        />
-                      )
-                    )}
+                    {(failedPages.has(index) ||
+                      !verticalRestoreActive ||
+                      loadedVerticalPagesRef.current.has(index) ||
+                      shouldEagerLoadVerticalRestorePage(
+                        index,
+                        pendingVerticalRestorePageRef.current ?? -1,
+                        PRELOAD_PAGE_COUNT
+                      )) &&
+                      renderPage(index, getImageLoadingStrategy(index))}
                   </div>
-                );
-              })}
-              {chapterEndAction}
-            </div>
-          ) : readMode === 'horizontal' ? (
-            <div
-              ref={horizontalContainerRef}
-              className={`flex snap-x snap-mandatory overflow-x-auto scrollbar-hide ${
-                // 原始大小要讓高圖溢出、由 body 垂直捲；其他縮放才把一頁釘成一屏
-                scaleMode === 'original'
-                  ? 'min-h-[calc(100dvh-var(--reader-chrome))]'
-                  : 'h-[calc(100dvh-var(--reader-chrome))] overflow-y-hidden'
-              } ${
-                // 沉浸模式的頂部列與控制列是浮動的，靠 margin 把整屏讓出來。
-                immersiveMode ? 'my-[4.5rem]' : ''
-              }`}
-              style={{ gap: `${pageGap}px` }}
-            >
-              {pages.map((page, index) => (
-                <div
-                  key={`${page}-${index}`}
-                  className='flex min-w-full snap-center items-center justify-center px-1'
-                >
-                  {/* 外層在原始大小已改 min-h，這裡 h-full 會退成自然高度，overflow-hidden 只裁相鄰頁的水平溢出 */}
-                  <div className='flex h-full w-full items-center justify-center overflow-hidden bg-gray-100 shadow-sm dark:bg-gray-900'>
-                    <MangaPageImage
-                      key={getPageRenderKey(index)}
-                      pageNumber={index + 1}
-                      showLoading={Math.abs(index - activePage) <= PRELOAD_PAGE_COUNT + 1}
-                      originalSrc={page}
-                      displaySrc={getPageDisplaySrc(page, index)}
-                      alt={`${chapterName}-${index + 1}`}
-                      className={imageClassName}
-                      loading={getImageLoadingStrategy(index)}
-                    />
-                  </div>
-                </div>
-              ))}
-              <div className='flex min-w-full snap-center items-center justify-center'>
-                {chapterEndAction}
+                ))}
+                {chapterEnd}
               </div>
-            </div>
-          ) : (
-            <div
-              className={`flex min-h-[calc(100dvh-var(--reader-chrome))] flex-col items-center justify-center ${
-                // 沉浸模式的頂部列與控制列是浮動的，靠 padding 把頁面讓出來。
-                immersiveMode ? 'py-[4.5rem]' : ''
-              }`}
-            >
+            ) : readMode === 'horizontal' ? (
               <div
-                className={`grid w-full max-w-6xl ${
-                  readMode === 'double' ? 'md:grid-cols-2' : 'grid-cols-1'
-                }`}
-                style={{ gap: `${pageGap}px` }}
+                ref={horizontalContainerRef}
+                className={`ui-mg-h${scaleClass}`}
+                style={{ gap: pageGap, direction: rtl ? 'rtl' : 'ltr' }}
               >
-                {pagedItems.map((page, index) => {
-                  const pageIndex = activePage + index;
-                  return (
-                    <div
-                      key={`${page}-${index}`}
-                      className='overflow-hidden bg-gray-100 shadow-sm dark:bg-gray-900'
-                    >
-                      <MangaPageImage
-                        key={getPageRenderKey(pageIndex)}
-                        pageNumber={pageIndex + 1}
-                        showLoading
-                        originalSrc={page}
-                        displaySrc={getPageDisplaySrc(page, pageIndex)}
-                        alt={`${chapterName}-${pageIndex + 1}`}
-                        className={imageClassName}
-                        loading='eager'
-                      />
-                    </div>
-                  );
-                })}
-                {readMode === 'double' && pagedItems.length === 1 && (
-                  <div className='hidden rounded-[24px] bg-transparent md:block' />
-                )}
+                {pages.map((page, index) => (
+                  <div key={`${page}-${index}`} className='ui-mg-f'>
+                    {renderPage(index, getImageLoadingStrategy(index))}
+                  </div>
+                ))}
+                <div>{chapterEnd}</div>
               </div>
-              {isLastPageVisible && (
-                <div className='mt-6 w-full'>{chapterEndAction}</div>
-              )}
-            </div>
-          ))}
-      </div>
+            ) : atEnd ? (
+              <div className='ui-mg-en'>
+                <div className='ui-mg-ps'>
+                  {renderPage(pages.length - 1, 'eager')}
+                </div>
+                {chapterEnd}
+              </div>
+            ) : (
+              <div
+                className={`ui-mg-s${scaleClass}${
+                  readMode === 'double' ? ' ui-two' : ''
+                }`}
+                style={{ direction: rtl ? 'rtl' : 'ltr' }}
+              >
+                {pagedItems.map((page, index) => (
+                  <div
+                    key={`${page}-${activePage + index}`}
+                    className='ui-mg-f'
+                  >
+                    {renderPage(activePage + index, 'eager')}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* 面板的點擊會沿著 React 樹往上傳，不能放進上面那塊閱讀區 */}
+      <MangaSettingsSheet
+        open={sheet === 'settings'}
+        onClose={() => setSheet(null)}
+        readMode={readMode}
+        rtl={rtl}
+        scaleMode={scaleMode}
+        pageGap={pageGap}
+        onReadMode={changeReadMode}
+        onRtl={(next) => {
+          setRtl(next);
+          window.localStorage.setItem(
+            READ_DIRECTION_STORAGE_KEY,
+            next ? 'rtl' : 'ltr'
+          );
+        }}
+        onScaleMode={setScaleMode}
+        onPageGap={setPageGap}
+      />
+      <MangaChapterSheet
+        open={sheet === 'chapters'}
+        onClose={() => setSheet(null)}
+        chapters={chapterList}
+        current={{ id: chapterId, page: activePage, pageCount: pages.length }}
+        currentName={chapterName}
+        loading={ownedMangaDetailLoading}
+        error={ownedMangaDetailError}
+        onRetry={retryDetail}
+        newestFirst={chapterListDesc}
+        onOrder={setChapterListDesc}
+        hrefFor={(chapter) => chapterReadHref(chapter)}
+        onPick={(event, chapter) => {
+          if (chapter.id !== chapterId) {
+            go(event, chapterReadHref(chapter));
+            return;
+          }
+          // 網址沒變、Next 不會換頁，明確再點目前這一話也要從第 1 頁開始
+          event.preventDefault();
+          setSheet(null);
+          seekToPage(0, 'auto');
+        }}
+      />
+      <MangaPreviousSheet
+        open={sheet === 'previous'}
+        onClose={() => setSheet(null)}
+        chapterName={chapterName}
+        previous={previousChapter}
+        loading={ownedMangaDetailLoading}
+        error={ownedMangaDetailError}
+        onRetry={retryDetail}
+        hrefFor={chapterReadHref}
+        onGo={go}
+      />
+      <MangaVolumeSheet
+        open={sheet === 'volume'}
+        onClose={() => setSheet(null)}
+        volume={nextChapter}
+        skipTo={volumeSkipChapter}
+        hrefFor={(chapter) => chapterReadHref(chapter)}
+        onGo={go}
+      />
+      <Sheet
+        open={sheet === 'sources'}
+        onClose={() => setSheet(null)}
+        title='換別的來源'
+        sub='會打開它的介紹頁，這裡的進度還在'
+      >
+        <MangaOtherSources {...otherSources} onGo={go} />
+      </Sheet>
 
       {zoomTarget && (
         <MangaZoomViewer
@@ -2582,10 +1950,6 @@ export default function MangaReadPage() {
           onClose={() => setZoomTarget(null)}
         />
       )}
-
-      <Link href={detailHref} className='sr-only'>
-        返回详情
-      </Link>
     </div>
   );
 }

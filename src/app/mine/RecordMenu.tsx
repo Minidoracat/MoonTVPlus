@@ -26,21 +26,15 @@ import type { TMDBVideoItem } from '@/lib/tmdb.client';
 import type { SavedFavorite, SavedRecord } from '@/hooks/useMine';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import TrailerPickerDialog from '@/components/TrailerPickerDialog';
 import { Li, List, Sheet, toast } from '@/components/ui';
 
 import { removeFavorites, removeRecords } from './mine-data';
 
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
-const AIChatPanel = dynamic(() => import('@/components/AIChatPanel'), {
-  loading: LazyPanelFallback,
-});
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
+const AIChatPanel = dynamic(() => import('@/components/AIChatPanel'));
 const AnimeSubscribeModal = dynamic(
-  () => import('@/components/AnimeSubscribeModal'),
-  { loading: LazyPanelFallback }
+  () => import('@/components/AnimeSubscribeModal')
 );
 
 /** 一筆紀錄的「更多」，和從裡面打開的詳情、預告片、問 AI、追番訂閱 */

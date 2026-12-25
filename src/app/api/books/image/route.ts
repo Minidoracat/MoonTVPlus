@@ -1,7 +1,8 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { legadoClient } from '@/lib/legado.client';
-import crypto from 'crypto';
+import { fetchBookSource, isImage, mimeOf, proxyHeaders } from '@/lib/server/book-fetch';
 import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 
 import { getAuthorizedBooksUsername } from '../_utils';
@@ -47,44 +48,40 @@ export async function GET(request: NextRequest) {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
       Referer: source.legado?.bookSourceUrl || source.url,
       ...asObjectHeader(source.legado?.header),
-      ...(imageOptions.headers && typeof imageOptions.headers === 'object' ? imageOptions.headers : {}),
     };
-    delete headers.Host;
-    delete headers.host;
     const cacheKey = crypto.createHash('sha1').update(`${sourceId}|${url}|${JSON.stringify(imageOptions)}`).digest('hex');
     const cached = imageCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() && !request.headers.get('range')) {
-      return new NextResponse(cached.data, { headers: { 'Content-Type': cached.contentType, 'Cache-Control': 'public, max-age=86400' } });
+      return new NextResponse(cached.data, { headers: { ...proxyHeaders(cached.contentType), 'Cache-Control': 'public, max-age=86400' } });
     }
     const range = request.headers.get('range');
     if (range) headers.Range = range;
-    const res = await fetch(url, { method: imageOptions.method || 'GET', headers, body: imageOptions.body, cache: 'no-store', redirect: 'manual' });
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const location = res.headers.get('location');
-      if (!location) return NextResponse.json({ error: '图片重定向缺少地址' }, { status: 502 });
-      const redirected = new URL(location, url).toString();
-      if (!(await validateProxyUrlServerSide(redirected))) return NextResponse.json({ error: '图片重定向地址未通过安全校验' }, { status: 400 });
-      const second = await fetch(redirected, { method: imageOptions.method || 'GET', headers, body: imageOptions.body, cache: 'no-store' });
-      if (!second.ok) return NextResponse.json({ error: `图片请求失败: ${second.status}` }, { status: second.status });
-      const data = new Uint8Array(await second.arrayBuffer());
-      const contentType = second.headers.get('content-type') || 'image/jpeg';
-      if (!range) imageCache.set(cacheKey, { data, contentType, expiresAt: Date.now() + 86400_000 });
-      return new NextResponse(data, { status: second.status, headers: { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=86400' } });
-    }
+    const res = await fetchBookSource(source, url, {
+      method: imageOptions.method || 'GET',
+      headers,
+      urlHeaders: imageOptions.headers && typeof imageOptions.headers === 'object' ? imageOptions.headers : {},
+      body: imageOptions.body,
+    });
     if (!res.ok) return NextResponse.json({ error: `图片请求失败: ${res.status}` }, { status: res.status });
+    const contentType = mimeOf(res) || 'image/jpeg';
+    // 有些圖床把圖片標成 octet-stream；這種類型直接打開只會下載，不會跑程式
+    if (!isImage(contentType) && contentType !== 'application/octet-stream') {
+      await res.body?.cancel().catch(() => undefined);
+      return NextResponse.json({ error: '对方传来的不是图片' }, { status: 415 });
+    }
     const data = new Uint8Array(await res.arrayBuffer());
-    const contentType = res.headers.get('content-type') || 'image/jpeg';
     if (!range) imageCache.set(cacheKey, { data, contentType, expiresAt: Date.now() + 86400_000 });
     return new NextResponse(data, {
       status: res.status,
       headers: {
-        'Content-Type': contentType,
+        ...proxyHeaders(contentType),
         'Cache-Control': 'public, max-age=86400',
         ...(res.headers.get('content-range') ? { 'Content-Range': res.headers.get('content-range') as string } : {}),
         ...(res.headers.get('accept-ranges') ? { 'Accept-Ranges': res.headers.get('accept-ranges') as string } : {}),
       },
     });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : '图片代理失败' }, { status: 500 });
+  } catch {
+    // 標頭設錯時原訊息會帶著標頭的內容
+    return NextResponse.json({ error: '图片代理失败' }, { status: 500 });
   }
 }

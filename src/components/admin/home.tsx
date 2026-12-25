@@ -175,7 +175,7 @@ export function AdminHome({
   const reload = async () => {
     setBusy(true);
     try {
-      const response = await fetch('/api/admin/reload');
+      const response = await fetch('/api/admin/reload', { method: 'POST' });
       if (!response.ok) throw new Error();
       await onReload();
       toast('設定已經重新載入');
@@ -206,7 +206,7 @@ export function AdminHome({
     if (answer !== true) return;
     setBusy(true);
     try {
-      const response = await fetch('/api/admin/reset');
+      const response = await fetch('/api/admin/reset', { method: 'POST' });
       if (!response.ok) throw new Error();
       await onReload();
       toast('已經恢復預設，重新整理後整個網站才會換過來', {

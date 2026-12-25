@@ -1,4 +1,5 @@
 // Next.js 自定义服务器 + Socket.IO
+const { randomUUID } = require('crypto');
 const { createServer } = require('http');
 const { createRequire } = require('module');
 const { parse } = require('url');
@@ -62,6 +63,18 @@ async function getWatchRoomConfig() {
   return config;
 }
 
+/** 給 client 看的房間：密碼與房主憑證只留在伺服器。和 src/worker/watch-room-hub.ts 同一份規則 */
+function publicRoom({ password: _password, ownerToken: _token, lastOwnerHeartbeat: _beat, ...room }) {
+  return room;
+}
+
+/** 轉給房員的播放狀態：影片和頻道網址可能帶訂閱帳密，房員用來源與編號自己開；「平台:房間號」不是網址，要留。和 src/worker/watch-room-hub.ts 同一份規則 */
+function sharedState(state) {
+  const shared = { ...state, url: undefined };
+  if (typeof shared.channelUrl === 'string' && shared.channelUrl.includes('://')) shared.channelUrl = '';
+  return shared;
+}
+
 // 观影室服务器类
 class WatchRoomServer {
   constructor(io) {
@@ -86,13 +99,14 @@ class WatchRoomServer {
         try {
           const roomId = this.generateRoomId();
           const userId = socket.id;
-          const ownerToken = this.generateRoomId(); // 生成房主令牌
+          const ownerToken = randomUUID(); // 不能和公開的房號用同一個亂數，會被推算出來
 
           const room = {
             id: roomId,
             name: data.name,
             description: data.description,
             password: data.password,
+            hasPassword: Boolean(data.password),
             isPublic: data.isPublic,
             roomType: data.roomType || 'sync',
             ownerId: userId,
@@ -123,7 +137,8 @@ class WatchRoomServer {
           socket.join(roomId);
 
           console.log(`[WatchRoom] Room created: ${roomId} by ${data.userName}`);
-          callback({ success: true, room });
+          // 房主憑證只在這裡交給開房的人，之後重連由他自己帶回來
+          callback({ success: true, room: { ...publicRoom(room), ownerToken } });
         } catch (error) {
           console.error('[WatchRoom] Error creating room:', error);
           callback({ success: false, error: '创建房间失败' });
@@ -202,7 +217,7 @@ class WatchRoomServer {
           console.log(`[WatchRoom] User ${data.userName} joined room ${data.roomId}${isOwner ? ' (as owner)' : ''}`);
 
           const members = Array.from(roomMembers?.values() || []);
-          callback({ success: true, room, members });
+          callback({ success: true, room: publicRoom(room), members });
         } catch (error) {
           console.error('[WatchRoom] Error joining room:', error);
           callback({ success: false, error: '加入房间失败' });
@@ -217,12 +232,13 @@ class WatchRoomServer {
       // 获取房间列表
       socket.on('room:list', (callback) => {
         const publicRooms = Array.from(this.rooms.values()).filter((room) => room.isPublic);
-        callback(publicRooms);
+        callback(publicRooms.map(publicRoom));
       });
 
       // 播放状态更新（任何成员都可以触发同步）
       socket.on('play:update', (state) => {
-        console.log(`[WatchRoom] Received play:update from ${socket.id}:`, state);
+        const shared = sharedState(state);
+        console.log(`[WatchRoom] Received play:update from ${socket.id}:`, shared);
         const roomInfo = this.socketToRoom.get(socket.id);
         if (!roomInfo || !roomInfo.isOwner) {
           console.log('[WatchRoom] No room info for socket, ignoring play:update');
@@ -231,10 +247,10 @@ class WatchRoomServer {
 
         const room = this.rooms.get(roomInfo.roomId);
         if (room) {
-          room.currentState = state;
+          room.currentState = shared;
           this.rooms.set(roomInfo.roomId, room);
           console.log(`[WatchRoom] Broadcasting play:update to room ${roomInfo.roomId} from ${roomInfo.userName}`);
-          socket.to(roomInfo.roomId).emit('play:update', state);
+          socket.to(roomInfo.roomId).emit('play:update', shared);
         } else {
           console.log('[WatchRoom] Room not found for play:update');
         }
@@ -278,7 +294,8 @@ class WatchRoomServer {
 
       // 切换视频/集数
       socket.on('play:change', (state) => {
-        console.log(`[WatchRoom] Received play:change from ${socket.id}:`, state);
+        const shared = sharedState(state);
+        console.log(`[WatchRoom] Received play:change from ${socket.id}:`, shared);
         const roomInfo = this.socketToRoom.get(socket.id);
         if (!roomInfo) {
           console.log('[WatchRoom] No room info for socket, ignoring play:change');
@@ -291,10 +308,10 @@ class WatchRoomServer {
 
         const room = this.rooms.get(roomInfo.roomId);
         if (room) {
-          room.currentState = state;
+          room.currentState = shared;
           this.rooms.set(roomInfo.roomId, room);
           console.log(`[WatchRoom] Broadcasting play:change to room ${roomInfo.roomId}`);
-          socket.to(roomInfo.roomId).emit('play:change', state);
+          socket.to(roomInfo.roomId).emit('play:change', shared);
         } else {
           console.log('[WatchRoom] Room not found for play:change');
         }
@@ -317,9 +334,10 @@ class WatchRoomServer {
 
         const room = this.rooms.get(roomInfo.roomId);
         if (room) {
-          room.currentState = state;
+          const shared = sharedState(state);
+          room.currentState = shared;
           this.rooms.set(roomInfo.roomId, room);
-          socket.to(roomInfo.roomId).emit('live:change', state);
+          socket.to(roomInfo.roomId).emit('live:change', shared);
         }
       });
 
@@ -753,9 +771,38 @@ function parseCookieHeader(cookieHeader) {
   }, {});
 }
 
-function parseSocketAuth(socket) {
+/** 連線帶來的登入資料，還沒驗過。檢查和讀帳號都用這一份，才不會驗的和用的不是同一個 */
+function socketAuthCookie(socket) {
   const cookies = parseCookieHeader(socket.handshake.headers.cookie || '');
-  const raw = cookies.auth || socket.handshake.auth?.token || '';
+  return cookies.auth || encodeURIComponent(socket.handshake.auth?.token || '');
+}
+
+/** 沒有登入就不讓連。登入算不算數交給 src/middleware.ts：拿它打一次站內要登入的 API */
+async function requireLogin(socket, next) {
+  let status = 401;
+  try {
+    const auth = socketAuthCookie(socket);
+    if (auth) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/watch-room-auth`, {
+        method: 'HEAD',
+        headers: { cookie: `auth=${auth}` },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+      });
+      status = response.status;
+    }
+  } catch (error) {
+    console.error('[Socket] 問不到登入狀態:', error.message);
+    status = 503;
+  }
+  if (status === 200) return next();
+  // 問不到不等於沒登入：直接斷線，瀏覽器會照原本的節奏重連
+  if (status >= 500) socket.conn.close();
+  next(new Error('未登录'));
+}
+
+function parseSocketAuth(socket) {
+  const raw = socketAuthCookie(socket);
   if (!raw) return null;
 
   let decoded = raw;
@@ -876,6 +923,7 @@ prepareApp().then(async () => {
         methods: ['GET', 'POST'],
       },
     });
+    io.use(requireLogin);
   }
 
   if (tvModeEnabled && io) {

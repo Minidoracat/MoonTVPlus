@@ -1,26 +1,23 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment, @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, no-console, @next/next/no-img-element */
+/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, no-console */
 
 'use client';
 
+import clsx from 'clsx';
 import {
-  AlertCircle,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  Gauge,
-  GitBranch,
+  ChevronRight,
+  Ellipsis,
   Heart,
-  Loader2,
-  Play,
-  Radio,
+  PanelRightOpen,
   RefreshCw,
   Tv,
-  Wand2,
-  X,
+  Unplug,
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
+import '@/styles/ui/play.css';
+
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import {
   deleteFavorite,
   generateStorageKey,
@@ -31,16 +28,50 @@ import {
   savePlayRecord,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { supportsProgrammaticPictureInPicture } from '@/lib/ios-pwa';
 import { parseCustomTimeFormat } from '@/lib/time';
 import { TVBOX_LIVE_RELAY_PATH } from '@/lib/tvbox-live.shared';
 import { useLiveSync } from '@/hooks/useLiveSync';
+import { useFavorites } from '@/hooks/useMine';
 
-import EpgScrollableRow from '@/components/EpgScrollableRow';
-import LoadingStyle, {
-  LoadingErrorStyle,
-  type LoadingStep,
-} from '@/components/LoadingStyle';
-import PageLayout from '@/components/PageLayout';
+import EpgScrollableRow, { EpgStrip } from '@/components/EpgScrollableRow';
+import { useSite } from '@/components/SiteProvider';
+import { Btn, Empty, Sec, Tabs, toast } from '@/components/ui';
+
+import {
+  type ChannelItem,
+  type LineTest,
+  type LiveChannel,
+  type LiveSource,
+  clock,
+  lineName,
+  logoUrl,
+  mergeChannels,
+  minutes,
+  seconds,
+  showAt,
+  toShows,
+} from './channels';
+import {
+  ALL_GROUP,
+  ChannelPanel,
+  ChannelRow,
+  ChannelSkel,
+  FAV_GROUP,
+  SourcePanel,
+  useNow,
+} from './panels';
+import {
+  type Flip,
+  type Panel,
+  type Stage,
+  LiveError,
+  LiveFrame,
+  LiveLoading,
+  LiveMore,
+  Off,
+  PlayerWait,
+} from './shared';
 
 // 扩展 HTMLVideoElement 类型以支持 hls 和 flv 属性
 declare global {
@@ -55,78 +86,7 @@ let Artplayer: any = null;
 let Hls: any = null;
 let flvjs: any = null;
 
-// 直播频道接口
-interface LiveChannel {
-  id: string;
-  tvgId: string;
-  name: string;
-  logo: string;
-  group: string;
-  url: string;
-}
-
-type MergedChannelItem =
-  | {
-    type: 'single';
-    key: string;
-    channel: LiveChannel;
-  }
-  | {
-    type: 'merged';
-    key: string;
-    name: string;
-    group: string;
-    logo: string;
-    channels: LiveChannel[];
-  };
-
-// 直播源接口
-interface LiveSource {
-  key: string;
-  name: string;
-  url: string;  // m3u 地址
-  ua?: string;
-  epg?: string; // 节目单
-  from: 'config' | 'custom';
-  channelNumber?: number;
-  disabled?: boolean;
-  proxyMode?: 'full' | 'm3u8-only' | 'direct'; // 代理模式
-}
-
-type LiveLineTestResult = {
-  status: 'testing' | 'ok' | 'fail';
-  type?: 'm3u8' | 'flv' | 'mp4' | 'unknown';
-  firstByteMs?: number;
-  speedKBps?: number;
-  bytesRead?: number;
-  testedAt?: number;
-  error?: string;
-};
-
-/* -----------------------------------------------------------------------------
- * 初始化加载动画（后台「个性化配置 → 初始化加载样式」可切换旧版/方格/魔法阵）
- * 直播是真正的三步线性流程：加载直播源 → 获取直播源 → 就绪。
- * 款式本身见 components/LoadingStyle。
- * -------------------------------------------------------------------------- */
-type LiveLoadingStepKey = 'loading' | 'fetching' | 'ready';
-
-const LIVE_LOADING_STEP_META: Record<LiveLoadingStepKey, LoadingStep> = {
-  loading: { label: '加载', icon: <Radio /> },
-  fetching: { label: '获取', icon: <Download /> },
-  ready: { label: '就绪', icon: <Play /> },
-};
-
-const LIVE_LOADING_STEPS: LiveLoadingStepKey[] = [
-  'loading',
-  'fetching',
-  'ready',
-];
-
-/* 播放器蒙层只有两步：加载，然后播放 */
-const LIVE_PLAYER_STEPS: LoadingStep[] = [
-  { label: '加载', icon: <Loader2 /> },
-  { label: '播放', icon: <Play /> },
-];
+type LiveTab = 'channels' | 'guide' | 'sources';
 
 function LivePageClient() {
   const router = useRouter();
@@ -135,9 +95,17 @@ function LivePageClient() {
   // 动态加载浏览器专用库
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      import('artplayer').then(mod => { Artplayer = mod.default; });
-      import('hls.js').then(mod => { Hls = mod.default; });
-      import('flv.js').then(mod => { flvjs = mod.default; });
+      Promise.all([import('artplayer'), import('hls.js'), import('flv.js')])
+        .then(([art, hls, flv]) => {
+          Artplayer = art.default;
+          Hls = hls.default;
+          flvjs = flv.default;
+          setLibsReady(true);
+        })
+        .catch((err) => {
+          console.error('播放器沒有載入:', err);
+          setError('播放器沒有載入');
+        });
 
       const runtimeConfig = (window as any).RUNTIME_CONFIG;
       if (runtimeConfig?.LIVE_ENABLED === false) {
@@ -150,11 +118,9 @@ function LivePageClient() {
   // 状态变量（State）
   // -----------------------------------------------------------------------------
   const [loading, setLoading] = useState(true);
-  const [loadingStage, setLoadingStage] = useState<
-    'loading' | 'fetching' | 'ready'
-  >('loading');
-  const [loadingMessage, setLoadingMessage] = useState('正在加载直播源...');
+  const [loadingStage, setLoadingStage] = useState<Stage>('loading');
   const [error, setError] = useState<string | null>(null);
+  const [libsReady, setLibsReady] = useState(false);
 
   // 直播源相关
   const [liveSources, setLiveSources] = useState<LiveSource[]>([]);
@@ -177,7 +143,19 @@ function LivePageClient() {
   // 播放器相关
   const [videoUrl, setVideoUrl] = useState('');
   const [isVideoLoading, setIsVideoLoading] = useState(false);
-  const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
+  // 沒有畫面：off 連不上、format 格式播不了；wide 是別台也連不上，問題在整個來源
+  const [trouble, setTrouble] = useState<{
+    why: 'off' | 'format';
+    wide?: boolean;
+  } | null>(null);
+  // lost：已經斷線，但還在播剩下的緩衝；播完才說連不上（off）
+  const signalRef = useRef<'on' | 'lost' | 'off'>('on');
+  // 每次換台加一，選同一台也會重新接上
+  const [attempt, setAttempt] = useState(0);
+  // 讀不到頻道的來源（和「真的沒有頻道」分開）
+  const [badSources, setBadSources] = useState<string[]>([]);
+  const [panel, setPanel] = useState<Panel>('');
+  const [flip, setFlip] = useState<Flip>('normal');
 
   // 切换直播源状态
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
@@ -187,18 +165,19 @@ function LivePageClient() {
   const [selectedGroup, setSelectedGroup] = useState<string>('');
 
   // Tab 切换
-  const [activeTab, setActiveTab] = useState<'channels' | 'sources'>('channels');
+  const [activeTab, setActiveTab] = useState<LiveTab>('channels');
 
   // 频道列表收起状态
   const [isChannelListCollapsed, setIsChannelListCollapsed] = useState(false);
 
-  // 过滤后的频道列表
-  const [filteredChannels, setFilteredChannels] = useState<LiveChannel[]>([]);
-
   // 搜索关键词
   const [searchKeyword, setSearchKeyword] = useState('');
-  const [expandedMergedChannels, setExpandedMergedChannels] = useState<string[]>([]);
-  const [lineTestResults, setLineTestResults] = useState<Record<string, LiveLineTestResult>>({});
+  const searchRef = useRef('');
+  // 頻道名稱多半是簡體，畫面會轉成繁體；找的時候兩邊都換成簡體再比
+  const [toSimplified, setToSimplified] = useState<(text: string) => string>(
+    () => (text: string) => text
+  );
+  const [lineTestResults, setLineTestResults] = useState<Record<string, LineTest>>({});
   const [liveAutoSpeedTest, setLiveAutoSpeedTest] = useState(false);
 
   // 节目单信息
@@ -215,26 +194,50 @@ function LivePageClient() {
 
   // EPG 数据加载状态
   const [isEpgLoading, setIsEpgLoading] = useState(false);
+  const [epgFailed, setEpgFailed] = useState(false);
+  // 現在要的是哪一台的節目單；換台後才到的舊回應丟掉
+  const epgForRef = useRef('');
 
   // 收藏状态
   const [favorited, setFavorited] = useState(false);
   const favoritedRef = useRef(false);
   const currentChannelRef = useRef<LiveChannel | null>(null);
 
+  // 房主在看哪一台。還在讀頻道或換來源時先記著，好了再跟過去；
+  // 同一台的重複通知不算，房員自己換台後不會一直被拉回去
+  const [ownerAt, setOwnerAt] = useState<{
+    id: string;
+    source?: string;
+  } | null>(null);
+  const followedRef = useRef(ownerAt);
+
   // 观影室同步功能
   const liveSync = useLiveSync({
     currentChannelId: currentChannel?.id || '',
     currentChannelName: currentChannel?.name || '',
     currentChannelUrl: currentChannel?.url || '',
-    onChannelChange: (channelId, _channelUrl) => {
-      // 房员接收到频道切换指令
-      if (!currentChannels || !Array.isArray(currentChannels)) return;
-      const channel = currentChannels.find(c => c.id === channelId);
-      if (channel) {
-        handleChannelChange(channel);
-      }
-    },
+    currentSourceKey: currentSource?.key,
+    onChannelChange: (id, source) =>
+      setOwnerAt((last) =>
+        last?.id === id && last.source === source ? last : { id, source }
+      ),
   });
+
+  useEffect(() => {
+    if (loading || isSwitchingSource || followedRef.current === ownerAt) return;
+    followedRef.current = ownerAt;
+    if (!ownerAt) return;
+    if (ownerAt.source && ownerAt.source !== currentSource?.key) {
+      const source = liveSources.find((s) => s.key === ownerAt.source);
+      if (source) handleSourceChange(source, ownerAt.id);
+      return;
+    }
+    const channel = currentChannels.find((c) => c.id === ownerAt.id);
+    // 已經在看就不要重新接
+    if (channel && channel.id !== currentChannel?.id) {
+      handleChannelChange(channel);
+    }
+  }, [ownerAt, loading, isSwitchingSource]);
 
   // EPG数据清洗函数 - 去除重叠的节目，保留时间较短的，显示今日节目（18点后包含明天10点前的节目）
   const cleanEpgData = (programs: Array<{ start: string; end: string; title: string }>) => {
@@ -380,10 +383,6 @@ function LivePageClient() {
           : 'none';
   };
 
-  // 分组标签滚动相关
-  const groupContainerRef = useRef<HTMLDivElement>(null);
-  const groupButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const channelListRef = useRef<HTMLDivElement>(null);
   // 记录自动测速已处理过的「直播源:分组」，避免重复测速
   const autoTestedGroupRef = useRef<string>('');
   // 当前测速会话的中断控制器：自动/手动测速共用，切换分组或直播源时统一中断
@@ -391,34 +390,27 @@ function LivePageClient() {
   // 正在测速的线路 key（同步锁，避免自动/手动在同一帧内重复测同一条线路）
   const inFlightKeysRef = useRef<Set<string>>(new Set());
   // lineTestResults 的同步镜像：handleTestLines 内部逻辑据此判断「已完成/在测」
-  const lineTestResultsRef = useRef<Record<string, LiveLineTestResult>>({});
+  const lineTestResultsRef = useRef<Record<string, LineTest>>({});
 
   // -----------------------------------------------------------------------------
   // 工具函数（Utils）
   // -----------------------------------------------------------------------------
 
-  // 获取 logo URL（始终使用代理）
-  const getLogoUrl = (logoUrl: string, sourceKey: string) => {
-    if (!logoUrl) return '';
-    if (logoUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) return logoUrl;
-    return `/api/proxy/logo?url=${encodeURIComponent(logoUrl)}&source=${sourceKey}`;
-  };
-
   // 获取直播源列表
   const fetchLiveSources = async () => {
     try {
       setLoadingStage('fetching');
-      setLoadingMessage('正在获取直播源...');
 
       // 获取 AdminConfig 中的直播源信息
       const response = await fetch('/api/live/sources');
-      if (!response.ok) {
-        throw new Error('获取直播源失败');
+      if (response.status === 403) {
+        setError('你的帳號不能看電視直播');
+        setLoading(false);
+        return;
       }
-
-      const result = await response.json();
-      if (!result.success) {
-        throw new Error(result.error || '获取直播源失败');
+      const result = response.ok ? await response.json() : null;
+      if (!result?.success) {
+        throw new Error(result?.error || `HTTP ${response.status}`);
       }
 
       const sources = result.data;
@@ -443,31 +435,33 @@ function LivePageClient() {
       }
 
       setLoadingStage('ready');
-      setLoadingMessage('✨ 准备就绪...');
 
       setTimeout(() => {
         setLoading(false);
       }, 1000);
     } catch (err) {
       console.error('获取直播源失败:', err);
-      // 不设置错误，而是显示空状态
-      setLiveSources([]);
+      setError('讀不到直播來源');
       setLoading(false);
     }
   };
 
   // 获取频道列表
-  const fetchChannels = async (source: LiveSource) => {
+  const fetchChannels = async (source: LiveSource, wanted = needLoadChannel) => {
     try {
       setIsVideoLoading(true);
+      setBadSources((prev) => prev.filter((key) => key !== source.key));
 
       // 从 cachedLiveChannels 获取频道信息
-      const response = await fetch(`/api/live/channels?source=${source.key}`);
-      if (!response.ok) {
-        throw new Error('获取频道列表失败');
+      const response = await fetch(
+        `/api/live/channels?source=${encodeURIComponent(source.key)}`
+      );
+      // 404 是來源讀得到、但一台都沒有
+      if (!response.ok && response.status !== 404) {
+        throw new Error(`HTTP ${response.status}`);
       }
 
-      const result = await response.json();
+      const result = response.ok ? await response.json() : { success: true };
       if (!result.success) {
         throw new Error(result.error || '获取频道列表失败');
       }
@@ -477,7 +471,7 @@ function LivePageClient() {
         // 不抛出错误，而是设置空频道列表
         setCurrentChannels([]);
         setGroupedChannels({});
-        setFilteredChannels([]);
+        setActiveTab('sources');
 
         // 更新直播源的频道数为 0
         setLiveSources(prevSources =>
@@ -513,16 +507,12 @@ function LivePageClient() {
       if (channels.length > 0) {
         let selectedChannel: LiveChannel | null = null;
 
-        if (needLoadChannel) {
-          const foundChannel = channels.find((c: LiveChannel) => c.id === needLoadChannel);
+        if (wanted) {
+          const foundChannel = channels.find((c: LiveChannel) => c.id === wanted);
           if (foundChannel) {
             selectedChannel = foundChannel;
             setCurrentChannel(foundChannel);
             setVideoUrl(foundChannel.url);
-            // 延迟滚动到选中的频道
-            setTimeout(() => {
-              scrollToChannel(foundChannel);
-            }, 200);
           } else {
             selectedChannel = channels[0];
             setCurrentChannel(channels[0]);
@@ -545,7 +535,7 @@ function LivePageClient() {
                 title: selectedChannel.name,
                 source_name: source.name,
                 year: '',
-                cover: getLogoUrl(selectedChannel.logo, source.key),
+                cover: logoUrl(selectedChannel.logo, source.key),
                 index: 1,
                 total_episodes: 1,
                 play_time: 0,
@@ -583,8 +573,8 @@ function LivePageClient() {
 
       // 默认选中当前加载的channel所在的分组，如果没有则选中第一个分组
       let targetGroup = '';
-      if (needLoadChannel) {
-        const foundChannel = channels.find((c: LiveChannel) => c.id === needLoadChannel);
+      if (wanted) {
+        const foundChannel = channels.find((c: LiveChannel) => c.id === wanted);
         if (foundChannel) {
           targetGroup = foundChannel.group || '其他';
         }
@@ -595,41 +585,20 @@ function LivePageClient() {
         targetGroup = Object.keys(grouped)[0] || '';
       }
 
-      // 先设置过滤后的频道列表，但不设置选中的分组
-      setFilteredChannels(targetGroup ? grouped[targetGroup] : channels);
-
-      // 触发模拟点击分组，让模拟点击来设置分组状态和触发滚动
-      if (targetGroup) {
-        // 确保切换到频道tab
-        setActiveTab('channels');
-
-        // 使用更长的延迟，确保状态更新和DOM渲染完成
-        setTimeout(() => {
-          simulateGroupClick(targetGroup);
-        }, 500); // 增加延迟时间，确保状态更新和DOM渲染完成
-      }
-
-      setIsVideoLoading(false);
+      setSelectedGroup(targetGroup);
+      setActiveTab('channels');
     } catch (err) {
       console.error('获取频道列表失败:', err);
-      // 不设置错误，而是设置空频道列表
       setCurrentChannels([]);
       setGroupedChannels({});
-      setFilteredChannels([]);
-
-      // 更新直播源的频道数为 0
-      setLiveSources(prevSources =>
-        prevSources.map(s =>
-          s.key === source.key ? { ...s, channelNumber: 0 } : s
-        )
-      );
-
+      setBadSources((prev) => [...prev, source.key]);
+      setActiveTab('sources');
       setIsVideoLoading(false);
     }
   };
 
-  // 切换直播源
-  const handleSourceChange = async (source: LiveSource) => {
+  // 切换直播源；wanted 是跟著房主過去時要看的那一台
+  const handleSourceChange = async (source: LiveSource, wanted?: string) => {
     try {
       // 设置切换状态，锁住频道切换器
       setIsSwitchingSource(true);
@@ -637,22 +606,21 @@ function LivePageClient() {
       // 首先销毁当前播放器
       cleanupPlayer();
 
-      // 重置不支持的类型状态
-      setUnsupportedType(null);
-
-      // 清空节目单信息
+      // 上一個來源的頻道、節目單、關鍵字都不留
+      setCurrentChannel(null);
+      setVideoUrl('');
+      epgForRef.current = '';
       setEpgData(null);
-
-      // 清空搜索关键词
       setSearchKeyword('');
 
       setCurrentSource(source);
-      await fetchChannels(source);
+      await fetchChannels(source, wanted);
 
       // 更新URL参数 - 切换直播源时清除频道id，因为新的直播源会有不同的频道列表
       const newSearchParams = new URLSearchParams(searchParams.toString());
       newSearchParams.set('source', source.key);
-      newSearchParams.delete('id'); // 清除频道id
+      if (wanted) newSearchParams.set('id', wanted);
+      else newSearchParams.delete('id'); // 清除频道id
 
       const newUrl = `?${newSearchParams.toString()}`;
       router.replace(newUrl);
@@ -662,37 +630,40 @@ function LivePageClient() {
     } finally {
       // 切换完成，解锁频道切换器
       setIsSwitchingSource(false);
-      // 自动切换到频道 tab
-      setActiveTab('channels');
     }
   };
 
   // 获取节目单信息的辅助函数
   const fetchEpgData = async (channel: LiveChannel, source: LiveSource) => {
-    if (channel.tvgId && source) {
-      try {
-        setIsEpgLoading(true); // 开始加载 EPG 数据
-        const response = await fetch(`/api/live/epg?source=${source.key}&tvgId=${channel.tvgId}`);
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success) {
-            // 清洗EPG数据，去除重叠的节目
-            const cleanedData = {
-              ...result.data,
-              programs: cleanEpgData(result.data.programs)
-            };
-            setEpgData(cleanedData);
-          }
-        }
-      } catch (error) {
-        console.error('获取节目单信息失败:', error);
-      } finally {
-        setIsEpgLoading(false); // 无论成功失败都结束加载状态
-      }
-    } else {
-      // 如果没有 tvgId 或 source，清空 EPG 数据
-      setEpgData(null);
+    const key = `${source.key}:${channel.id}`;
+    epgForRef.current = key;
+    setEpgData(null);
+    setEpgFailed(false);
+    if (!channel.tvgId) {
       setIsEpgLoading(false);
+      return;
+    }
+    setIsEpgLoading(true);
+    try {
+      const response = await fetch(
+        `/api/live/epg?${new URLSearchParams({
+          source: source.key,
+          tvgId: channel.tvgId,
+        })}`
+      );
+      const result = response.ok ? await response.json() : null;
+      if (epgForRef.current !== key) return;
+      if (!result?.success) throw new Error(`HTTP ${response.status}`);
+      // 清洗EPG数据，去除重叠的节目
+      setEpgData({
+        ...result.data,
+        programs: cleanEpgData(result.data.programs),
+      });
+    } catch (error) {
+      console.error('获取节目单信息失败:', error);
+      if (epgForRef.current === key) setEpgFailed(true);
+    } finally {
+      if (epgForRef.current === key) setIsEpgLoading(false);
     }
   };
 
@@ -704,11 +675,9 @@ function LivePageClient() {
     // 首先销毁当前播放器
     cleanupPlayer();
 
-    // 重置不支持的类型状态
-    setUnsupportedType(null);
-
     setCurrentChannel(channel);
     setVideoUrl(channel.url);
+    setAttempt((count) => count + 1);
 
     // 更新URL参数
     if (currentSource) {
@@ -719,11 +688,6 @@ function LivePageClient() {
       const newUrl = `?${newSearchParams.toString()}`;
       router.replace(newUrl);
     }
-
-    // 自动滚动到选中的频道位置
-    setTimeout(() => {
-      scrollToChannel(channel);
-    }, 100);
 
     // 获取节目单信息
     if (currentSource) {
@@ -737,7 +701,7 @@ function LivePageClient() {
           title: channel.name,
           source_name: currentSource.name,
           year: '',
-          cover: getLogoUrl(channel.logo, currentSource.key),
+          cover: logoUrl(channel.logo, currentSource.key),
           index: 1,
           total_episodes: 1,
           play_time: 0,
@@ -749,55 +713,6 @@ function LivePageClient() {
       } catch (err) {
         console.error('保存播放记录失败:', err);
       }
-    }
-  };
-
-  // 滚动到指定频道位置的函数
-  const scrollToChannel = (channel: LiveChannel) => {
-    if (!channelListRef.current) return;
-
-    // 使用 data 属性来查找频道元素
-    const targetElement = channelListRef.current.querySelector(`[data-channel-id="${channel.id}"]`) as HTMLButtonElement;
-
-    if (targetElement) {
-      // 计算滚动位置，使频道居中显示
-      const container = channelListRef.current;
-      const containerRect = container.getBoundingClientRect();
-      const elementRect = targetElement.getBoundingClientRect();
-
-      // 计算目标滚动位置
-      const scrollTop = container.scrollTop + (elementRect.top - containerRect.top) - (containerRect.height / 2) + (elementRect.height / 2);
-
-      // 平滑滚动到目标位置
-      container.scrollTo({
-        top: Math.max(0, scrollTop),
-        behavior: 'smooth'
-      });
-    }
-  };
-
-  // 模拟点击分组的函数
-  const simulateGroupClick = (group: string, retryCount = 0) => {
-    if (!groupContainerRef.current) {
-      if (retryCount < 10) {
-        setTimeout(() => {
-          simulateGroupClick(group, retryCount + 1);
-        }, 200);
-        return;
-      } else {
-        return;
-      }
-    }
-
-    // 直接通过 data-group 属性查找目标按钮
-    const targetButton = groupContainerRef.current.querySelector(`[data-group="${group}"]`) as HTMLButtonElement;
-
-    if (targetButton) {
-      // 手动设置分组状态，确保状态一致性
-      setSelectedGroup(group);
-
-      // 触发点击事件
-      (targetButton as HTMLButtonElement).click();
     }
   };
 
@@ -980,9 +895,6 @@ function LivePageClient() {
       syncAnime4KCanvasFlip();
 
       console.log('Anime4K超分已启用，模式:', anime4kModeRef.current, '倍数:', scale);
-      if (artPlayerRef.current) {
-        artPlayerRef.current.notice.show = `超分已启用 (${anime4kModeRef.current}, ${scale}x)`;
-      }
     } catch (err) {
       console.error('初始化Anime4K失败:', err);
 
@@ -1000,12 +912,6 @@ function LivePageClient() {
         artPlayerRef.current.video.style.pointerEvents = 'auto';
         artPlayerRef.current.video.style.position = '';
         artPlayerRef.current.video.style.zIndex = '';
-      }
-
-      // 显示错误信息
-      if (artPlayerRef.current) {
-        const errorMsg = err instanceof Error ? err.message : '未知错误';
-        artPlayerRef.current.notice.show = '超分启用失败：' + errorMsg;
       }
 
       // 重新抛出错误，让调用者知道失败了
@@ -1059,87 +965,53 @@ function LivePageClient() {
     }
   };
 
-  // 切换Anime4K状态
+  /** 開不起來就關掉，不要讓開關寫著開、畫面卻沒變 */
+  const startAnime4K = async () => {
+    if (!artPlayerRef.current?.video) {
+      toast('等畫面出來再開畫質增強', { bad: true });
+      return false;
+    }
+    try {
+      await cleanupAnime4K();
+      await initAnime4K();
+      return true;
+    } catch {
+      toast('這個裝置開不了畫質增強，已經關掉', { bad: true });
+      return false;
+    }
+  };
+
   const toggleAnime4K = async (enabled: boolean) => {
-    try {
-      if (enabled) {
-        // 检查视频是否准备好
-        if (!artPlayerRef.current?.video) {
-          if (artPlayerRef.current) {
-            artPlayerRef.current.notice.show = '视频未准备好，请稍后再试';
-          }
-          return false;
-        }
-        await initAnime4K();
-      } else {
-        await cleanupAnime4K();
-      }
-      setAnime4kEnabled(enabled);
-      localStorage.setItem('enable_anime4k', String(enabled));
-      return enabled;
-    } catch (err) {
-      console.error('切换超分状态失败:', err);
-      if (artPlayerRef.current) {
-        artPlayerRef.current.notice.show = '切换超分状态失败';
-      }
-      return !enabled; // 返回原来的状态
-    }
+    setAnime4kEnabled(enabled);
+    let on = enabled;
+    if (enabled) on = await startAnime4K();
+    else await cleanupAnime4K();
+    setAnime4kEnabled(on);
+    localStorage.setItem('enable_anime4k', String(on));
   };
 
-  // 更改Anime4K模式
   const changeAnime4KMode = async (mode: string) => {
-    try {
-      setAnime4kMode(mode);
-      localStorage.setItem('anime4k_mode', mode);
-
-      if (anime4kEnabledRef.current) {
-        // 检查视频是否准备好
-        if (!artPlayerRef.current?.video) {
-          if (artPlayerRef.current) {
-            artPlayerRef.current.notice.show = '视频未准备好，请稍后再试';
-          }
-          return;
-        }
-        await cleanupAnime4K();
-        await initAnime4K();
-      }
-    } catch (err) {
-      console.error('更改超分模式失败:', err);
-      if (artPlayerRef.current) {
-        artPlayerRef.current.notice.show = '更改超分模式失败';
-      }
+    setAnime4kMode(mode);
+    anime4kModeRef.current = mode;
+    localStorage.setItem('anime4k_mode', mode);
+    if (anime4kEnabledRef.current && !(await startAnime4K())) {
+      toggleAnime4K(false);
     }
   };
 
-  // 更改Anime4K分辨率倍数
   const changeAnime4KScale = async (scale: number) => {
-    try {
-      setAnime4kScale(scale);
-      localStorage.setItem('anime4k_scale', scale.toString());
-
-      if (anime4kEnabledRef.current) {
-        // 检查视频是否准备好
-        if (!artPlayerRef.current?.video) {
-          if (artPlayerRef.current) {
-            artPlayerRef.current.notice.show = '视频未准备好，请稍后再试';
-          }
-          return;
-        }
-        await cleanupAnime4K();
-        await initAnime4K();
-      }
-    } catch (err) {
-      console.error('更改超分倍数失败:', err);
-      if (artPlayerRef.current) {
-        artPlayerRef.current.notice.show = '更改超分倍数失败';
-      }
+    setAnime4kScale(scale);
+    anime4kScaleRef.current = scale;
+    localStorage.setItem('anime4k_scale', scale.toString());
+    if (anime4kEnabledRef.current && !(await startAnime4K())) {
+      toggleAnime4K(false);
     }
   };
 
   // 清理播放器资源的统一函数
   const cleanupPlayer = () => {
-    // 重置不支持的类型状态
-    setUnsupportedType(null);
+    setTrouble(null);
+    signalRef.current = 'on';
 
     // 清理Anime4K
     cleanupAnime4K();
@@ -1216,150 +1088,49 @@ function LivePageClient() {
     }
   };
 
-  // 过滤频道（根据分组和搜索关键词）
-  const filterChannels = (group: string, keyword: string) => {
-    if (!currentChannels || !Array.isArray(currentChannels)) return [];
+  const favorites = useFavorites();
+  const favoriteKeys = useMemo(
+    () => new Set(favorites?.map((favorite) => favorite.key)),
+    [favorites]
+  );
 
-    let filtered = currentChannels.filter(channel => channel.group === group);
-
-    // 如果有搜索关键词，进一步过滤
-    if (keyword.trim()) {
-      filtered = filtered.filter(channel =>
-        channel.name.toLowerCase().includes(keyword.toLowerCase())
+  // 同名的先合成一台，再看分組和關鍵字
+  const allItems = useMemo(
+    () => mergeChannels(currentChannels),
+    [currentChannels]
+  );
+  const matches = (
+    item: ChannelItem,
+    group: string,
+    keyword: string,
+    convert = toSimplified
+  ) => {
+    if (group === FAV_GROUP) {
+      const saved = item.channels.some((channel) =>
+        favoriteKeys.has(
+          generateStorageKey(`live_${currentSource?.key}`, `live_${channel.id}`)
+        )
       );
-    }
-
-    return filtered;
+      if (!saved) return false;
+    } else if (group !== ALL_GROUP && item.group !== group) return false;
+    const word = keyword.trim().toLowerCase();
+    return !word || convert(item.name.toLowerCase()).includes(convert(word));
   };
-
-  const mergedChannelItems = useMemo<MergedChannelItem[]>(() => {
-    if (!filteredChannels || filteredChannels.length === 0) return [];
-
-    const mergedMap = new Map<string, {
-      key: string;
-      name: string;
-      group: string;
-      logo: string;
-      channels: LiveChannel[];
-    }>();
-    const order: string[] = [];
-
-    filteredChannels.forEach((channel) => {
-      const mergedKey = `${channel.group}::${channel.name.trim().toLowerCase()}`;
-      const existing = mergedMap.get(mergedKey);
-
-      if (existing) {
-        existing.channels.push(channel);
-        if (!existing.logo && channel.logo) {
-          existing.logo = channel.logo;
-        }
-        return;
-      }
-
-      mergedMap.set(mergedKey, {
-        key: mergedKey,
-        name: channel.name,
-        group: channel.group,
-        logo: channel.logo,
-        channels: [channel],
-      });
-      order.push(mergedKey);
-    });
-
-    return order.map((key) => {
-      const item = mergedMap.get(key);
-      if (!item) {
-        return null;
-      }
-      if (item.channels.length === 1) {
-        return {
-          type: 'single',
-          key,
-          channel: item.channels[0],
-        };
-      }
-
-      return {
-        type: 'merged',
-        key,
-        name: item.name,
-        group: item.group,
-        logo: item.logo,
-        channels: item.channels,
-      };
-    }).filter((item): item is MergedChannelItem => item !== null);
-  }, [filteredChannels]);
-
-  const toggleMergedChannel = (key: string) => {
-    setExpandedMergedChannels((prev) => (
-      prev.includes(key)
-        ? prev.filter(item => item !== key)
-        : [...prev, key]
-    ));
-  };
+  const shownItems = useMemo(
+    () =>
+      allItems.filter((item) => matches(item, selectedGroup, searchKeyword)),
+    [allItems, selectedGroup, searchKeyword, favoriteKeys, toSimplified]
+  );
 
   const getLineTestKey = (channel: LiveChannel) => {
     return `${currentSourceRef.current?.key || currentSource?.key || ''}:${channel.id}:${channel.url}`;
   };
 
-  const formatLineSpeed = (speedKBps?: number) => {
-    if (!speedKBps || speedKBps <= 0) return '';
-    if (speedKBps >= 1024) return `${(speedKBps / 1024).toFixed(1)} MB/s`;
-    return `${speedKBps.toFixed(0)} KB/s`;
-  };
-
-  // 卡片上的紧凑速度，避免占满一行
-  const formatLineSpeedCompact = (speedKBps?: number) => {
-    if (!speedKBps || speedKBps <= 0) return '';
-    if (speedKBps >= 1024) return `${(speedKBps / 1024).toFixed(1)}M/s`;
-    return `${speedKBps.toFixed(0)}K/s`;
-  };
-
-  const formatLineLatency = (firstByteMs?: number) => {
-    if (!firstByteMs || firstByteMs <= 0) return '';
-    return `${Math.round(firstByteMs)}ms`;
-  };
-
-  const getLineTestLabel = (channel: LiveChannel) => {
-    const result = lineTestResults[getLineTestKey(channel)];
-    if (!result) return '';
-    if (result.status === 'testing') return '测量中...';
-    if (result.status === 'fail') return '不可用';
-
-    const speed = formatLineSpeed(result.speedKBps);
-    const latency = formatLineLatency(result.firstByteMs);
-    if (speed && latency) return `${speed} · ${latency}`;
-    return speed || latency || '可用';
-  };
-
-  // 卡片上展示的徽标文字：短、不会换行
-  const getLineTestBadge = (channel: LiveChannel) => {
-    const result = lineTestResults[getLineTestKey(channel)];
-    if (!result) return '';
-    if (result.status === 'testing') return '测速中';
-    if (result.status === 'fail') return '不可用';
-    return formatLineSpeedCompact(result.speedKBps) || '可用';
-  };
-
-  const getBestTestedLine = (channels: LiveChannel[]) => {
-    const okChannels = channels
-      .map((channel) => ({ channel, result: lineTestResults[getLineTestKey(channel)] }))
-      .filter((item): item is { channel: LiveChannel; result: LiveLineTestResult } => item.result?.status === 'ok');
-
-    if (okChannels.length === 0) return null;
-
-    return okChannels.sort((a, b) => {
-      const speedDiff = (b.result.speedKBps || 0) - (a.result.speedKBps || 0);
-      if (Math.abs(speedDiff) > 1) return speedDiff;
-      return (a.result.firstByteMs || Number.MAX_SAFE_INTEGER) - (b.result.firstByteMs || Number.MAX_SAFE_INTEGER);
-    })[0].channel;
-  };
-
-  // 从本次测速的即时结果中选出最优线路（不依赖异步 state，供「测速并选择推荐线路」使用）
-  const getBestChannelFromResults = (channels: LiveChannel[], results: Record<string, LiveLineTestResult>) => {
+  // 从测速结果中选出最优线路。刚测完时要传入即时结果，state 还没更新
+  const getBestTestedLine = (channels: LiveChannel[], results: Record<string, LineTest> = lineTestResults) => {
     const okChannels = channels
       .map((channel) => ({ channel, result: results[getLineTestKey(channel)] }))
-      .filter((item): item is { channel: LiveChannel; result: LiveLineTestResult } => item.result?.status === 'ok');
+      .filter((item): item is { channel: LiveChannel; result: LineTest } => item.result?.status === 'ok');
 
     if (okChannels.length === 0) return null;
 
@@ -1376,8 +1147,15 @@ function LivePageClient() {
     return activeLine || getBestTestedLine(channels) || channels[0];
   };
 
-  const getItemChannels = (item: MergedChannelItem) => {
-    return item.type === 'single' ? [item.channel] : item.channels;
+  // 清單上寫的測試結果：有一條通就寫最好的那條，全部不通才寫連不上
+  const getItemTest = (item: ChannelItem) => {
+    const best = getBestTestedLine(item.channels);
+    if (best) return lineTestResults[getLineTestKey(best)];
+    const results = item.channels.map((channel) => lineTestResults[getLineTestKey(channel)]);
+    return (
+      results.find((result) => result?.status === 'testing') ??
+      (results.every((result) => result?.status === 'fail') ? results[0] : undefined)
+    );
   };
 
   const isTestingLineGroup = (channels: LiveChannel[]) => {
@@ -1403,32 +1181,10 @@ function LivePageClient() {
   };
 
   // 更新测速结果（同时同步 ref，供 handleTestLines 内部同步读取）
-  const commitTestResults = (next: Record<string, LiveLineTestResult>) => {
+  const commitTestResults = (next: Record<string, LineTest>) => {
     lineTestResultsRef.current = next;
     setLineTestResults(next);
   };
-
-  const testLineGroup = (event: React.MouseEvent, channels: LiveChannel[]) => {
-    event.stopPropagation();
-    if (isTestingLineGroup(channels)) return;
-    handleTestLines(channels, ensureTestSignal());
-  };
-
-  // 测速并自动切换到推荐（最优）线路
-  const testAndPickLineGroup = (event: React.MouseEvent, channels: LiveChannel[], mergedKey?: string) => {
-    event.stopPropagation();
-    if (isTestingLineGroup(channels)) return;
-    handleTestAndPlayLines(channels, mergedKey);
-  };
-
-  const iconButtonClassName = (disabled: boolean, active = false) => (
-    `inline-flex h-7 w-7 items-center justify-center rounded-md border flex-shrink-0 transition-colors ${disabled
-      ? 'border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-600 cursor-not-allowed opacity-60'
-      : active
-        ? 'border-green-500 text-green-600 dark:border-green-500 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20'
-        : 'border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:border-green-500 hover:text-green-600 dark:hover:border-green-500 dark:hover:text-green-400'
-    }`
-  );
 
   const resolveClientUrl = (baseUrl: string, relativePath: string) => {
     try {
@@ -1528,7 +1284,7 @@ function LivePageClient() {
     };
   };
 
-  const testLiveLine = async (channel: LiveChannel, externalSignal?: AbortSignal): Promise<LiveLineTestResult> => {
+  const testLiveLine = async (channel: LiveChannel, externalSignal?: AbortSignal): Promise<LineTest> => {
     const controller = new AbortController();
     // 外部中断（如切换分组）时立即终止本条测速
     const onExternalAbort = () => controller.abort();
@@ -1600,11 +1356,11 @@ function LivePageClient() {
     channels: LiveChannel[],
     signal?: AbortSignal,
     skipCompleted = false
-  ): Promise<Record<string, LiveLineTestResult>> => {
+  ): Promise<Record<string, LineTest>> => {
     if (!channels.length) return {};
 
     const pendingChannels = channels;
-    const results: Record<string, LiveLineTestResult> = {};
+    const results: Record<string, LineTest> = {};
 
     // 中断时清理尚未出结果的「测速中」状态，避免 UI 卡在加载中
     const clearPendingTesting = () => {
@@ -1644,7 +1400,7 @@ function LivePageClient() {
             commitTestResults({ ...lineTestResultsRef.current, [key]: result });
           } catch (error) {
             if (signal?.aborted) return;
-            const failResult: LiveLineTestResult = {
+            const failResult: LineTest = {
               status: 'fail',
               testedAt: Date.now(),
               error: error instanceof Error ? error.message : '测速失败',
@@ -1686,19 +1442,36 @@ function LivePageClient() {
   };
 
   // 测速完成后自动播放评分最高的线路
-  const handleTestAndPlayLines = async (channels: LiveChannel[], mergedKey?: string) => {
-    if (!channels.length) return;
-    const results = await handleTestLines(channels, ensureTestSignal());
-    const best = getBestChannelFromResults(channels, results);
-    if (best) {
-      // 展开合并频道，让用户看到被选中的推荐线路
-      if (mergedKey) {
-        setExpandedMergedChannels((prev) => (
-          prev.includes(mergedKey) ? prev : [...prev, mergedKey]
-        ));
-      }
-      handleChannelChange(best);
+  const handleTestAndPlayLines = async (channels: LiveChannel[]) => {
+    if (!channels.length || isTestingLineGroup(channels)) return;
+    const signal = ensureTestSignal();
+    const results = await handleTestLines(channels, signal);
+    const currentId = currentChannelRef.current?.id;
+    // 測到一半已經換去看別台，就不要再把畫面拉回來
+    if (signal.aborted || !channels.some((channel) => channel.id === currentId)) return;
+
+    const best = getBestTestedLine(channels, results);
+    if (!best) {
+      toast(
+        channels.length > 1
+          ? `${channels.length} 條線路都連不上，先看別台或換來源`
+          : '這條線路連不上，先看別台或換來源',
+        { bad: true }
+      );
+      return;
     }
+    const name = lineName(channels.indexOf(best));
+    if (best.id !== currentId) {
+      handleChannelChange(best);
+      toast(`已換到最快的${name}`);
+      return;
+    }
+    if (trouble) handleChannelChange(best);
+    toast(
+      channels.length > 1
+        ? `${name}還是最快的，不用換`
+        : `這條線路 ${seconds(results[getLineTestKey(best)].firstByteMs)}就有畫面`
+    );
   };
 
   const handlePlayLines = (channels: LiveChannel[]) => {
@@ -1767,68 +1540,31 @@ function LivePageClient() {
   // 切换分组
   const handleGroupChange = (group: string) => {
     // 如果正在切换直播源，则禁用分组切换
-    if (isSwitchingSource) return;
+    if (isSwitchingSource || group === selectedGroup) return;
 
     // 切换分组立即中断上一分组正在进行的测速（自动 + 手动）
     abortLiveTests();
     autoTestedGroupRef.current = '';
 
     setSelectedGroup(group);
-    const filtered = filterChannels(group, searchKeyword);
-    setFilteredChannels(filtered);
-
-    // 如果当前选中的频道在新的分组中，自动滚动到该频道位置
-    if (currentChannel && filtered.some(channel => channel.id === currentChannel.id)) {
-      setTimeout(() => {
-        scrollToChannel(currentChannel);
-      }, 100);
-    } else {
-      // 否则滚动到频道列表顶端
-      if (channelListRef.current) {
-        channelListRef.current.scrollTo({
-          top: 0,
-          behavior: 'smooth'
-        });
-      }
-    }
   };
 
-  // 处理搜索
-  const handleSearch = (keyword: string) => {
+  // 找頻道：這一組沒有，就跳到第一個有的分組
+  const handleSearch = async (keyword: string) => {
     setSearchKeyword(keyword);
+    searchRef.current = keyword;
+    if (!keyword.trim()) return;
 
-    if (!selectedGroup) return;
+    const convert = await loadTraditionalToSimplifiedConverter();
+    if (convert) setToSimplified(() => convert);
+    if (searchRef.current !== keyword) return;
 
-    // 先在当前分组搜索
-    const filtered = filterChannels(selectedGroup, keyword);
-
-    // 如果当前分组没有匹配的频道，且有搜索关键词，轮询所有分组
-    if (filtered.length === 0 && keyword.trim() && groupedChannels) {
-      const groups = Object.keys(groupedChannels);
-
-      // 轮询所有分组，找到第一个有匹配频道的分组
-      for (const group of groups) {
-        const groupFiltered = filterChannels(group, keyword);
-        if (groupFiltered.length > 0) {
-          // 找到有匹配频道的分组，自动切换
-          setSelectedGroup(group);
-          setFilteredChannels(groupFiltered);
-
-          // 滚动到频道列表顶端
-          if (channelListRef.current) {
-            channelListRef.current.scrollTo({
-              top: 0,
-              behavior: 'smooth'
-            });
-          }
-
-          return;
-        }
-      }
+    const found = (group: string) =>
+      allItems.find((item) => matches(item, group, keyword, convert ?? undefined));
+    if (!found(selectedGroup)) {
+      const other = found(ALL_GROUP);
+      if (other) setSelectedGroup(other.group);
     }
-
-    // 如果当前分组有匹配的频道，或者所有分组都没有匹配的频道，使用当前分组的结果
-    setFilteredChannels(filtered);
   };
 
   // 切换收藏
@@ -1851,7 +1587,7 @@ function LivePageClient() {
             title: currentChannelRef.current.name,
             source_name: currentSourceRef.current.name,
             year: '',
-            cover: getLogoUrl(currentChannelRef.current.logo, currentSourceRef.current.key),
+            cover: logoUrl(currentChannelRef.current.logo, currentSourceRef.current.key),
             total_episodes: 1,
             save_time: Date.now(),
             search_title: '',
@@ -1866,6 +1602,7 @@ function LivePageClient() {
         // 如果操作失败，回滚状态
         setFavorited(currentFavorited);
         favoritedRef.current = currentFavorited;
+        toast(newFavorited ? '沒有收藏成功，請再按一次' : '沒有取消成功，請再按一次', { bad: true });
       }
     } catch (err) {
       console.error('切换收藏失败:', err);
@@ -1936,37 +1673,44 @@ function LivePageClient() {
     return unsubscribe;
   }, [currentSource, currentChannel]);
 
-  // 当分组切换时，将激活的分组标签滚动到视口中间
-  useEffect(() => {
-    if (!selectedGroup || !groupContainerRef.current || !groupedChannels) return;
-
-    const groupKeys = Object.keys(groupedChannels);
-    const groupIndex = groupKeys.indexOf(selectedGroup);
-    if (groupIndex === -1) return;
-
-    const btn = groupButtonRefs.current?.[groupIndex];
-    const container = groupContainerRef.current;
-    if (btn && container) {
-      // 手动计算滚动位置，只滚动分组标签容器
-      const containerRect = container.getBoundingClientRect();
-      const btnRect = btn.getBoundingClientRect();
-      const scrollLeft = container.scrollLeft;
-
-      // 计算按钮相对于容器的位置
-      const btnLeft = btnRect.left - containerRect.left + scrollLeft;
-      const btnWidth = btnRect.width;
-      const containerWidth = containerRect.width;
-
-      // 计算目标滚动位置，使按钮居中
-      const targetScrollLeft = btnLeft - (containerWidth - btnWidth) / 2;
-
-      // 平滑滚动到目标位置
-      container.scrollTo({
-        left: targetScrollLeft,
-        behavior: 'smooth',
-      });
+  // 沒有畫面：這條線路記成連不上，再試兩台別的，分得出是這一台還是整個來源
+  const failPlay = async (why: 'off' | 'format', channel: LiveChannel) => {
+    if (currentChannelRef.current?.id !== channel.id || signalRef.current === 'off') return;
+    signalRef.current = 'off';
+    setIsVideoLoading(false);
+    setTrouble({ why });
+    if (why === 'format') return;
+    commitTestResults({
+      ...lineTestResultsRef.current,
+      [getLineTestKey(channel)]: { status: 'fail', testedAt: Date.now() },
+    });
+    const others = allItems
+      .filter((item) => !item.channels.some(({ id }) => id === channel.id))
+      .slice(0, 2);
+    const results = await Promise.all(others.map((item) => testLiveLine(item.channels[0])));
+    if (currentChannelRef.current?.id !== channel.id) return;
+    if (results.every((result) => result.status === 'fail')) {
+      setTrouble((prev) => prev && { ...prev, wide: true });
     }
-  }, [selectedGroup, groupedChannels]);
+  };
+
+  // 有畫面了（包括自己重新連上）
+  const clearTrouble = (channel: LiveChannel) => {
+    signalRef.current = 'on';
+    setTrouble(null);
+    const key = getLineTestKey(channel);
+    if (lineTestResultsRef.current[key]?.status === 'fail') {
+      const { [key]: _, ...rest } = lineTestResultsRef.current;
+      commitTestResults(rest);
+    }
+  };
+
+  /** 斷線了。還有緩衝就先讓它播完 */
+  const loseSignal = (video: HTMLVideoElement, why: 'off' | 'format') => {
+    if (!currentChannel || signalRef.current === 'off') return;
+    signalRef.current = 'lost';
+    if (video.paused || video.readyState < 3) failPlay(why, currentChannel);
+  };
 
   function m3u8Loader(video: HTMLVideoElement, url: string) {
     if (!Hls) {
@@ -2059,10 +1803,25 @@ function LivePageClient() {
     hls.attachMedia(video);
     video.hls = hls;
 
+    // 緩衝用完之前就接回來了，不算斷線
+    hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      if (signalRef.current === 'lost') signalRef.current = 'on';
+    });
+
     hls.on(Hls.Events.ERROR, function (event: any, data: any) {
       console.error('HLS Error:', event, data);
 
       if (data.fatal) {
+        loseSignal(
+          video,
+          [
+            Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR,
+            Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR,
+            Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR,
+          ].includes(data.details)
+            ? 'format'
+            : 'off'
+        );
         switch (data.type) {
           case Hls.ErrorTypes.NETWORK_ERROR:
             hls.startLoad();
@@ -2105,6 +1864,10 @@ function LivePageClient() {
     flvPlayer.attachMediaElement(video);
     flvPlayer.on(flvjs.Events.ERROR, (errorType: string, errorDetail: string) => {
       console.error('FLV.js error:', errorType, errorDetail);
+      loseSignal(
+        video,
+        errorType === flvjs.ErrorTypes.MEDIA_ERROR ? 'format' : 'off'
+      );
     });
     flvPlayer.load();
     video.flv = flvPlayer;
@@ -2112,6 +1875,8 @@ function LivePageClient() {
 
   // 播放器初始化
   useEffect(() => {
+    // 又換台了：前一次的檢查晚回來就不要再接著建播放器
+    let cancelled = false;
     const preload = async () => {
       if (
         !Artplayer ||
@@ -2125,6 +1890,7 @@ function LivePageClient() {
       }
 
       console.log('视频URL:', videoUrl);
+      setIsVideoLoading(true);
 
       // 销毁之前的播放器实例并创建新的
       if (artPlayerRef.current) {
@@ -2143,35 +1909,34 @@ function LivePageClient() {
         try {
           const precheckUrl = `/api/live/precheck?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
           const precheckResponse = await fetch(precheckUrl);
+          if (cancelled) return;
           if (!precheckResponse.ok) {
             console.error('预检查失败:', precheckResponse.statusText);
-            setIsVideoLoading(false);
+            // 415 是伺服器看過、確定不是能播的格式
+            failPlay(precheckResponse.status === 415 ? 'format' : 'off', currentChannel);
             return;
           }
           const precheckResult = await precheckResponse.json();
+          if (cancelled) return;
           if (precheckResult?.success && precheckResult?.type) {
             type = precheckResult.type;
           } else {
             console.error('预检查返回无效结果:', precheckResult);
-            setIsVideoLoading(false);
+            failPlay('off', currentChannel);
             return;
           }
         } catch (err) {
           console.error('预检查异常:', err);
-          setIsVideoLoading(false);
+          if (!cancelled) failPlay('off', currentChannel);
           return;
         }
       }
 
-      // 如果不是 m3u8、flv 或 mp4 类型，设置不支持的类型并返回
+      // 只播得了 m3u8、flv、mp4
       if (type !== 'm3u8' && type !== 'flv' && type !== 'mp4') {
-        setUnsupportedType(type);
-        setIsVideoLoading(false);
+        failPlay('format', currentChannel);
         return;
       }
-
-      // 重置不支持的类型
-      setUnsupportedType(null);
 
       const customType = { m3u8: m3u8Loader, flv: flvLoader };
 
@@ -2199,7 +1964,7 @@ function LivePageClient() {
           isLive: true, // 设置为直播模式
           muted: false,
           autoplay: true,
-          pip: true,
+          pip: supportsProgrammaticPictureInPicture(),
           autoSize: false,
           autoMini: false,
           screenshot: false,
@@ -2216,7 +1981,7 @@ function LivePageClient() {
           playsInline: true,
           autoPlayback: false,
           airplay: true,
-          theme: '#22c55e',
+          theme: 'var(--onDark)',
           lang: 'zh-cn',
           hotkey: false,
           fastForward: false, // 直播不需要快进
@@ -2228,104 +1993,19 @@ function LivePageClient() {
           },
           type: type,
           customType: customType,
-          icons: {
-            loading:
-              '<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MCIgaGVpZ2h0PSI1MCIgdmlld0JveD0iMCAwIDUwIDUwIj48cGF0aCBkPSJNMjUuMjUxIDYuNDYxYy0xMC4zMTggMC0xOC42ODMgOC4zNjUtMTguNjgzIDE4LjY4M2g0LjA2OGMwLTguMDcgNi41NDUtMTQuNjE1IDE0LjYxNS0xNC42MTVWNi40NjF6IiBmaWxsPSIjMDA5Njg4Ij48YW5pbWF0ZVRyYW5zZm9ybSBhdHRyaWJ1dGVOYW1lPSJ0cmFuc2Zvcm0iIGF0dHJpYnV0ZVR5cGU9IlhNTCIgZHVyPSIxcyIgZnJvbT0iMCAyNSAyNSIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIHRvPSIzNjAgMjUgMjUiIHR5cGU9InJvdGF0ZSIvPjwvcGF0aD48L3N2Zz4=">',
-          },
-          settings: [
-            ...(webGPUSupported ? [
-              {
-                name: 'Anime4K超分',
-                html: 'Anime4K超分',
-                icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5zm0 18c-4 0-7-3-7-7V9l7-3.5L19 9v4c0 4-3 7-7 7z" fill="#ffffff"/><path d="M10 12l2 2 4-4" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-                switch: anime4kEnabledRef.current,
-                onSwitch: async function (item: any) {
-                  const newVal = !item.switch;
-                  const result = await toggleAnime4K(newVal);
-                  return result;
-                },
-              },
-              {
-                name: '超分模式',
-                html: '超分模式',
-                selector: [
-                  {
-                    html: 'ModeA (快速)',
-                    value: 'ModeA',
-                    default: anime4kModeRef.current === 'ModeA',
-                  },
-                  {
-                    html: 'ModeB (平衡)',
-                    value: 'ModeB',
-                    default: anime4kModeRef.current === 'ModeB',
-                  },
-                  {
-                    html: 'ModeC (质量)',
-                    value: 'ModeC',
-                    default: anime4kModeRef.current === 'ModeC',
-                  },
-                  {
-                    html: 'ModeAA (增强快速)',
-                    value: 'ModeAA',
-                    default: anime4kModeRef.current === 'ModeAA',
-                  },
-                  {
-                    html: 'ModeBB (增强平衡)',
-                    value: 'ModeBB',
-                    default: anime4kModeRef.current === 'ModeBB',
-                  },
-                  {
-                    html: 'ModeCA (最高质量)',
-                    value: 'ModeCA',
-                    default: anime4kModeRef.current === 'ModeCA',
-                  },
-                ],
-                onSelect: async function (item: any) {
-                  await changeAnime4KMode(item.value);
-                  return item.html;
-                },
-              },
-              {
-                name: '超分倍数',
-                html: '超分倍数',
-                selector: [
-                  {
-                    html: '1.5x',
-                    value: '1.5',
-                    default: anime4kScaleRef.current === 1.5,
-                  },
-                  {
-                    html: '2.0x',
-                    value: '2.0',
-                    default: anime4kScaleRef.current === 2.0,
-                  },
-                  {
-                    html: '3.0x',
-                    value: '3.0',
-                    default: anime4kScaleRef.current === 3.0,
-                  },
-                  {
-                    html: '4.0x',
-                    value: '4.0',
-                    default: anime4kScaleRef.current === 4.0,
-                  },
-                ],
-                onSelect: async function (item: any) {
-                  await changeAnime4KScale(parseFloat(item.value));
-                  return item.html;
-                },
-              }
-            ] : []),
-          ],
+          // 讀取中由 .ui-pb-load 顯示，不用播放器自己的那顆
+          icons: { loading: '<i></i>' },
         });
 
-        artPlayerRef.current.on('flip', syncAnime4KCanvasFlip);
+        setFlip('normal');
+        artPlayerRef.current.on('flip', (value: Flip) => {
+          syncAnime4KCanvasFlip(value);
+          setFlip(value);
+        });
 
         // 监听播放器事件
         artPlayerRef.current.on('ready', () => {
-          setError(null);
           setIsVideoLoading(false);
-
         });
 
         artPlayerRef.current.on('loadstart', () => {
@@ -2334,18 +2014,25 @@ function LivePageClient() {
 
         artPlayerRef.current.on('loadeddata', () => {
           setIsVideoLoading(false);
+          // 換台會換一個新的播放器，畫質增強要重新接上
+          if (anime4kEnabledRef.current && !anime4kRef.current) {
+            startAnime4K().then((on) => on || setAnime4kEnabled(false));
+          }
         });
 
         artPlayerRef.current.on('canplay', () => {
           setIsVideoLoading(false);
+          clearTrouble(currentChannel);
         });
 
         artPlayerRef.current.on('waiting', () => {
-          setIsVideoLoading(true);
+          if (signalRef.current === 'lost') failPlay('off', currentChannel);
+          else setIsVideoLoading(true);
         });
 
         artPlayerRef.current.on('error', (err: any) => {
           console.error('播放器错误:', err);
+          failPlay('off', currentChannel);
         });
 
         if (artPlayerRef.current?.video) {
@@ -2357,11 +2044,14 @@ function LivePageClient() {
 
       } catch (err) {
         console.error('创建播放器失败:', err);
-        // 不设置错误，只记录日志
+        failPlay('off', currentChannel);
       }
     }
     preload();
-  }, [Artplayer, Hls, videoUrl, currentChannel, loading]);
+    return () => {
+      cancelled = true;
+    };
+  }, [libsReady, videoUrl, currentChannel, loading, attempt]);
 
   // 清理播放器资源
   useEffect(() => {
@@ -2387,12 +2077,12 @@ function LivePageClient() {
   // 全局快捷键处理
   useEffect(() => {
     const handleKeyboardShortcuts = (e: KeyboardEvent) => {
-      // 忽略输入框中的按键事件
-      if (
-        (e.target as HTMLElement).tagName === 'INPUT' ||
-        (e.target as HTMLElement).tagName === 'TEXTAREA'
-      )
-        return;
+      // 打字、面板裡、Ctrl+F 這類組合鍵都不攔
+      const target = e.target as HTMLElement;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (target.closest('input, textarea, select, [role=dialog], [role=alertdialog]')) return;
+      // 用鍵盤移到按鈕上時，空白鍵是按那顆按鈕
+      if (e.key === ' ' && target.closest(':focus-visible')) return;
 
       // 上箭头 = 音量+
       if (e.key === 'ArrowUp') {
@@ -2441,1032 +2131,395 @@ function LivePageClient() {
     };
   }, []);
 
-  // 初始化加载样式的步骤模型
-  const activeLiveStepIdx = Math.max(
-    0,
-    LIVE_LOADING_STEPS.indexOf(loadingStage as LiveLoadingStepKey)
-  );
-  // 方格/符阵不出现 emoji：阶段语义由描边图标承担，文案只留纯中文
-  const plainLoadingMessage = loadingMessage
-    .replace(/^[^一-龥]+/, '')
-    .replace(/[\s.．。]+$/, '');
-  // 播放器蒙层只有个布尔量，没有子阶段可跟，固定停在「加载」这一格
-  const playerStepIdx = 0;
+  const { features } = useSite();
+  const now = useNow();
+  const shows = useMemo(() => toShows(epgData?.programs ?? []), [epgData]);
+  const current = showAt(shows, now);
 
   if (loading) {
     return (
-      <PageLayout title='直播' back='/more' wide>
-        {/* fixed 铺满视口：main 在移动端有 3rem 顶距和底部安全区，
-            用 min-h-screen 会把内容整体压到视口中心偏下 */}
-        <div className='mtv-load-overlay fixed inset-0 flex items-center justify-center pointer-events-none'>
-          <div className='text-center max-w-md mx-auto px-6'>
-            {/* 三种加载款式（旧版那一套各页自备） */}
-            <LoadingStyle
-              steps={LIVE_LOADING_STEPS.map((k) => LIVE_LOADING_STEP_META[k])}
-              activeStepIdx={activeLiveStepIdx}
-              message={plainLoadingMessage}
-              legacy={
-                <>
-                  {/* 动画直播图标 */}
-                  <div className='relative mb-8'>
-                    <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                      <div className='text-white text-4xl'>📺</div>
-                      {/* 旋转光环 */}
-                      <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-                    </div>
-
-                    {/* 浮动粒子效果 */}
-                    <div className='absolute top-0 left-0 w-full h-full pointer-events-none'>
-                      <div className='absolute top-2 left-2 w-2 h-2 bg-green-400 rounded-full animate-bounce'></div>
-                      <div
-                        className='absolute top-4 right-4 w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce'
-                        style={{ animationDelay: '0.5s' }}
-                      ></div>
-                      <div
-                        className='absolute bottom-3 left-6 w-1 h-1 bg-lime-400 rounded-full animate-bounce'
-                        style={{ animationDelay: '1s' }}
-                      ></div>
-                    </div>
-                  </div>
-
-                  {/* 进度指示器 */}
-                  <div className='mb-6 w-80 mx-auto'>
-                    <div className='flex justify-center space-x-2 mb-4'>
-                      <div
-                        className={`w-3 h-3 rounded-full transition-all duration-500 ${loadingStage === 'loading' ? 'bg-green-500 scale-125' : 'bg-green-500'
-                          }`}
-                      ></div>
-                      <div
-                        className={`w-3 h-3 rounded-full transition-all duration-500 ${loadingStage === 'fetching' ? 'bg-green-500 scale-125' : 'bg-green-500'
-                          }`}
-                      ></div>
-                      <div
-                        className={`w-3 h-3 rounded-full transition-all duration-500 ${loadingStage === 'ready' ? 'bg-green-500 scale-125' : 'bg-gray-300'
-                          }`}
-                      ></div>
-                    </div>
-
-                    {/* 进度条 */}
-                    <div className='w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden'>
-                      <div
-                        className='h-full bg-gradient-to-r from-green-500 to-emerald-600 rounded-full transition-all duration-1000 ease-out'
-                        style={{
-                          width:
-                            loadingStage === 'loading' ? '33%' : loadingStage === 'fetching' ? '66%' : '100%',
-                        }}
-                      ></div>
-                    </div>
-                  </div>
-
-                  {/* 加载消息 */}
-                  <div className='space-y-2'>
-                    <p className='text-xl font-semibold text-gray-800 dark:text-gray-200 animate-pulse'>
-                      {loadingMessage}
-                    </p>
-                  </div>
-                </>
-              }
-            />
+      <LiveFrame value='live' className='ui-v-play ui-pb-tv'>
+        <LiveLoading stage={loadingStage} message='正在讀取直播來源'>
+          <div className='ui-play'>
+            <div className='ui-play-v'>
+              <div className='ui-pl' />
+            </div>
+            <div className='ui-play-p'>
+              <ChannelSkel />
+            </div>
           </div>
-        </div>
-      </PageLayout>
+        </LiveLoading>
+      </LiveFrame>
     );
   }
 
   if (error) {
     return (
-      <PageLayout title='直播' back='/more' wide>
-        <div className='flex items-center justify-center min-h-screen bg-transparent'>
-          <div className='text-center max-w-md mx-auto px-6'>
-            {/* 错误图标 */}
-            <div className='relative mb-8'>
-              {/* 三种失败款式（旧版那一套各页自备） */}
-              <LoadingErrorStyle
-                steps={LIVE_LOADING_STEPS.map((k) => LIVE_LOADING_STEP_META[k])}
-                activeStepIdx={activeLiveStepIdx}
-                message={error}
-                legacy={
-                  <>
-                    <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-red-500 to-orange-500 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                      <div className='text-white text-4xl'>😵</div>
-                      {/* 脉冲效果 */}
-                      <div className='absolute -inset-2 bg-gradient-to-r from-red-500 to-orange-500 rounded-2xl opacity-20 animate-pulse'></div>
-                    </div>
-                  </>
-                }
-              />
-            </div>
-
-            {/* 错误信息 */}
-            <div className='space-y-4 mb-8'>
-              <h2 className='text-2xl font-bold text-gray-800 dark:text-gray-200'>
-                哎呀，出现了一些问题
-              </h2>
-              <div className='mtv-err-box bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4'>
-                <p className='text-red-600 dark:text-red-400 font-medium'>
-                  {error}
-                </p>
-              </div>
-              <p className='text-sm text-gray-500 dark:text-gray-400'>
-                请检查网络连接或尝试刷新页面
-              </p>
-            </div>
-
-            {/* 操作按钮 */}
-            <div className='space-y-3'>
-              <button
-                onClick={() => window.location.reload()}
-                className='flex w-full items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-blue-500 to-cyan-600 text-white rounded-xl font-medium hover:from-blue-600 hover:to-cyan-700 transform hover:scale-105 transition-all duration-200 shadow-lg hover:shadow-xl'
-              >
-                <RefreshCw className='h-4 w-4 flex-shrink-0' />
-                重新尝试
-              </button>
-            </div>
-          </div>
-        </div>
-      </PageLayout>
+      <LiveFrame value='live'>
+        <LiveError
+          stage={loadingStage}
+          title={error}
+          acts={
+            <Btn
+              kind='p'
+              icon={RefreshCw}
+              onClick={() => window.location.reload()}
+            >
+              重新整理
+            </Btn>
+          }
+        >
+          檢查網路後重新整理。一直這樣，請告訴站長。
+        </LiveError>
+      </LiveFrame>
     );
   }
 
+  if (!currentSource) {
+    return (
+      <LiveFrame value='live'>
+        <Empty
+          icon={Tv}
+          title='還沒有電視直播來源'
+          acts={
+            features.admin ? (
+              <Btn kind='p' href='/admin?s=live'>
+                到後台加來源
+              </Btn>
+            ) : (
+              features.webLive && <Btn href='/web-live'>看網路直播</Btn>
+            )
+          }
+        >
+          {features.admin
+            ? '在後台加好來源，頻道就會出現在這裡。'
+            : '請站長在後台加好來源，頻道就會出現在這裡。'}
+        </Empty>
+      </LiveFrame>
+    );
+  }
+
+  const currentItem = allItems.find((item) =>
+    item.channels.some((channel) => channel.id === currentChannel?.id)
+  );
+  const lines = currentItem?.channels ?? [];
+  const usable = (channel: LiveChannel) =>
+    channel.id !== currentChannel?.id &&
+    lineTestResults[getLineTestKey(channel)]?.status !== 'fail';
+  const otherLines = lines.filter(usable);
+  const nextLine = getBestTestedLine(otherLines) ?? otherLines[0];
+  const listed =
+    currentItem && shownItems.includes(currentItem) ? shownItems : allItems;
+  const at = currentItem ? listed.indexOf(currentItem) : -1;
+  // 從下一台開始繞一圈，跳過已經知道連不上的
+  const otherItems = [...listed.slice(at + 1), ...listed.slice(0, Math.max(at, 0))];
+  // 找頻道只剩這一台時，改從整份清單找
+  const nextItem = [...otherItems, ...allItems].find(
+    (item) => item !== currentItem && item.channels.some(usable)
+  );
+
+  const openTab = (tab: LiveTab) => {
+    setActiveTab(tab);
+    setIsChannelListCollapsed(false);
+  };
+
+  // 播放器的位置：整個來源沒有頻道、或這一台沒有畫面，就改放說明
+  const badSource = badSources.includes(currentSource.key);
+  const manySources = liveSources.length > 1;
+  const retry = (
+    <Btn
+      onClick={() =>
+        currentChannel
+          ? handleChannelChange(currentChannel)
+          : handleSourceChange(currentSource)
+      }
+    >
+      再試一次
+    </Btn>
+  );
+  const pickSource = manySources && (
+    <Btn kind='p' onClick={() => openTab('sources')}>
+      換來源
+    </Btn>
+  );
+  let off: ReactNode;
+  if (isSwitchingSource) off = null;
+  else if (!currentChannel) {
+    off = (
+      <Off
+        icon={badSource ? Unplug : Tv}
+        title={
+          badSource
+            ? `「${currentSource.name}」現在讀不到頻道`
+            : `「${currentSource.name}」沒有頻道`
+        }
+        acts={
+          <>
+            {pickSource}
+            {retry}
+          </>
+        }
+      >
+        {manySources
+          ? '先換別的來源看，或等一下再試。'
+          : '等一下再試。一直這樣，請站長檢查直播來源。'}
+      </Off>
+    );
+  } else if (trouble?.wide && !nextLine) {
+    off = (
+      <Off
+        title={`「${currentSource.name}」現在連不上`}
+        acts={
+          <>
+            {pickSource}
+            {retry}
+          </>
+        }
+      >
+        別台也試過了，一樣沒有畫面。
+        {manySources ? '換一個來源通常就好了。' : '等一下再試。'}
+      </Off>
+    );
+  } else if (trouble) {
+    off = (
+      <Off
+        title={
+          trouble.why === 'off'
+            ? `${currentChannel.name}現在連不上`
+            : `${currentChannel.name}在這裡播不了`
+        }
+        acts={
+          <>
+            {nextLine ? (
+              <>
+                <Btn kind='p' onClick={() => handleChannelChange(nextLine)}>
+                  換到{lineName(lines.indexOf(nextLine))}
+                </Btn>
+                <Btn onClick={() => openTab('channels')}>選別台</Btn>
+              </>
+            ) : (
+              nextItem && (
+                <Btn
+                  kind='p'
+                  onClick={() => handlePlayLines(nextItem.channels)}
+                >
+                  換下一台
+                </Btn>
+              )
+            )}
+            {trouble.why === 'format' && !liveSync.isInRoom && (
+              <Btn onClick={() => setPanel('open')}>用外部播放器開</Btn>
+            )}
+            {retry}
+          </>
+        }
+      >
+        {trouble.why === 'format' && '這條線路的格式，瀏覽器播不了。'}
+        {nextLine
+          ? '換一條線路通常就好了，也可以先看別台。'
+          : '先看別台，等一下再回來試。'}
+      </Off>
+    );
+  }
+
+  const row = {
+    sourceKey: currentSource.key,
+    now,
+    currentId: currentChannel?.id,
+    testOf: getItemTest,
+    onPick: (item: ChannelItem) => handlePlayLines(item.channels),
+    disabled: isSwitchingSource,
+  };
+
   return (
-    <PageLayout title='直播' back='/more' wide>
-      <div className='flex flex-col gap-3 py-4 px-5 lg:px-[3rem] 2xl:px-20'>
-        {/* 第一行：页面标题 */}
-        <div className='py-1'>
-          <h1 className='text-xl font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2 max-w-[80%]'>
-            <Radio className='w-5 h-5 text-blue-500 flex-shrink-0' />
-            <div className='min-w-0 flex-1'>
-              <div className='truncate'>
-                {currentSource?.name}
-                {currentSource && currentChannel && (
-                  <span className='text-gray-500 dark:text-gray-400'>
-                    {` > ${currentChannel.name}`}
-                  </span>
-                )}
-                {currentSource && !currentChannel && (
-                  <span className='text-gray-500 dark:text-gray-400'>
-                    {` > ${currentSource.name}`}
-                  </span>
-                )}
-              </div>
-            </div>
-          </h1>
-        </div>
-
-        {/* 第二行：播放器和频道列表 */}
-        <div className='space-y-2'>
-          {/* 折叠控制 - 仅在 lg 及以上屏幕显示 */}
-          <div className='hidden lg:flex justify-end'>
-            <button
-              onClick={() =>
-                setIsChannelListCollapsed(!isChannelListCollapsed)
-              }
-              className='group relative flex items-center space-x-1.5 px-3 py-1.5 rounded-full bg-white/80 hover:bg-white dark:bg-gray-800/80 dark:hover:bg-gray-800 backdrop-blur-sm border border-gray-200/50 dark:border-gray-700/50 shadow-sm hover:shadow-md transition-all duration-200'
-              title={
-                isChannelListCollapsed ? '显示频道列表' : '隐藏频道列表'
-              }
-            >
-              <svg
-                className={`w-3.5 h-3.5 text-gray-500 dark:text-gray-400 transition-transform duration-200 ${isChannelListCollapsed ? 'rotate-180' : 'rotate-0'
-                  }`}
-                fill='none'
-                stroke='currentColor'
-                viewBox='0 0 24 24'
-              >
-                <path
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  strokeWidth='2'
-                  d='M9 5l7 7-7 7'
-                />
-              </svg>
-              <span className='text-xs font-medium text-gray-600 dark:text-gray-300'>
-                {isChannelListCollapsed ? '显示' : '隐藏'}
-              </span>
-
-              {/* 精致的状态指示点 */}
-              <div
-                className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full transition-all duration-200 ${isChannelListCollapsed
-                  ? 'bg-orange-400 animate-pulse'
-                  : 'bg-green-400'
-                  }`}
-              ></div>
-            </button>
+    <LiveFrame value='live' className='ui-v-play ui-pb-tv'>
+      <div className={clsx('ui-play', isChannelListCollapsed && 'ui-pb-fold')}>
+        <div className='ui-play-v'>
+          {/* 說明蓋上來時只藏不拆，播放器才不會重建 */}
+          <div className='ui-pl' hidden={Boolean(off)}>
+            <div ref={artRef} className='ui-pb-art' />
+            {(isVideoLoading || isSwitchingSource) && <PlayerWait />}
           </div>
-
-          <div className={`grid gap-4 lg:h-[500px] xl:h-[650px] 2xl:h-[750px] transition-all duration-300 ease-in-out ${isChannelListCollapsed
-            ? 'grid-cols-1'
-            : 'grid-cols-1 md:grid-cols-4'
-            }`}>
-            {/* 播放器 */}
-            <div className={`h-full transition-all duration-300 ease-in-out ${isChannelListCollapsed ? 'col-span-1' : 'md:col-span-3'}`}>
-              <div className='relative w-full h-[300px] lg:h-full'>
-                <div
-                  ref={artRef}
-                  className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30'
-                ></div>
-
-                {/* 不支持的直播类型提示 */}
-                {unsupportedType && (
-                  <div className='absolute inset-0 bg-black/90 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[600] transition-all duration-300'>
-                    <div className='text-center max-w-md mx-auto px-6'>
-                      <div className='relative mb-8'>
-                        <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                          <div className='text-white text-4xl'>⚠️</div>
-                          <div className='absolute -inset-2 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl opacity-20 animate-pulse'></div>
-                        </div>
-                      </div>
-                      <div className='space-y-4'>
-                        <h3 className='text-xl font-semibold text-white'>
-                          暂不支持的直播流类型
-                        </h3>
-                        <div className='bg-orange-500/20 border border-orange-500/30 rounded-lg p-4'>
-                          <p className='text-orange-300 font-medium'>
-                            当前频道直播流类型：<span className='text-white font-bold'>{unsupportedType.toUpperCase()}</span>
-                          </p>
-                          <p className='text-sm text-orange-200 mt-2'>
-                            目前仅支持 M3U8 格式的直播流
-                          </p>
-                        </div>
-                        <p className='text-sm text-gray-300'>
-                          请尝试其他频道
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* 视频加载蒙层 */}
-                {isVideoLoading && (
-                  <div className='absolute inset-0 bg-black/85 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[500] transition-all duration-300'>
-                    <div className='text-center max-w-md mx-auto px-6'>
-                      {/* 三种加载款式（旧版那一套各页自备） */}
-                      <LoadingStyle
-                        steps={LIVE_PLAYER_STEPS}
-                        activeStepIdx={playerStepIdx}
-                        message='加载中'
-                        onDark
-                        legacy={
-                          <>
-                            <div className='relative mb-8'>
-                              <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                                <div className='text-white text-4xl'>📺</div>
-                                <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-                              </div>
-                            </div>
-                            <div className='space-y-2'>
-                              <p className='text-xl font-semibold text-white animate-pulse'>
-                                🔄 IPTV 加载中...
-                              </p>
-                            </div>
-                          </>
-                        }
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 外部播放器按钮 - 观影室同步状态下隐藏 */}
-              {videoUrl && !liveSync.isInRoom && (
-                <div className='mt-3 px-2 lg:flex-shrink-0 flex justify-end'>
-                  <div className='bg-white/50 dark:bg-gray-800/50 backdrop-blur-sm rounded-lg p-2 border border-gray-200/50 dark:border-gray-700/50 w-full lg:w-auto overflow-x-auto'>
-                    <div className='flex gap-1.5 justify-end lg:flex-wrap items-center'>
-                      {/* 网页播放 */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 在新标签页打开视频URL
-                          window.open(videoUrl, '_blank');
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='网页播放'
-                      >
-                        <svg
-                          className='w-4 h-4 flex-shrink-0 text-gray-700 dark:text-gray-200'
-                          fill='none'
-                          stroke='currentColor'
-                          viewBox='0 0 24 24'
-                          xmlns='http://www.w3.org/2000/svg'
-                        >
-                          <path
-                            strokeLinecap='round'
-                            strokeLinejoin='round'
-                            strokeWidth={2}
-                            d='M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-                          />
-                          <path
-                            strokeLinecap='round'
-                            strokeLinejoin='round'
-                            strokeWidth={2}
-                            d='M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z'
-                          />
-                        </svg>
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          网页播放
-                        </span>
-                      </button>
-
-                      {/* PotPlayer */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 直接使用原始 URL,不使用代理
-                          window.open(`potplayer://${videoUrl}`, '_blank');
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='PotPlayer'
-                      >
-                        <img
-                          src='/players/potplayer.png'
-                          alt='PotPlayer'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          PotPlayer
-                        </span>
-                      </button>
-
-                      {/* VLC */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 直接使用原始 URL,不使用代理
-                          window.open(`vlc://${videoUrl}`, '_blank');
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='VLC'
-                      >
-                        <img
-                          src='/players/vlc.png'
-                          alt='VLC'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          VLC
-                        </span>
-                      </button>
-
-                      {/* MPV */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 直接使用原始 URL,不使用代理
-                          window.open(`mpv://${videoUrl}`, '_blank');
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='MPV'
-                      >
-                        <img
-                          src='/players/mpv.png'
-                          alt='MPV'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          MPV
-                        </span>
-                      </button>
-
-                      {/* MX Player */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 直接使用原始 URL,不使用代理
-                          window.open(
-                            `intent://${videoUrl}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(
-                              currentChannel?.name || '直播'
-                            )};end`,
-                            '_blank'
-                          );
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='MX Player'
-                      >
-                        <img
-                          src='/players/mxplayer.png'
-                          alt='MX Player'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          MX Player
-                        </span>
-                      </button>
-
-                      {/* nPlayer */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 直接使用原始 URL,不使用代理
-                          window.open(`nplayer-${videoUrl}`, '_blank');
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='nPlayer'
-                      >
-                        <img
-                          src='/players/nplayer.png'
-                          alt='nPlayer'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          nPlayer
-                        </span>
-                      </button>
-
-                      {/* IINA */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          // 直接使用原始 URL,不使用代理
-                          window.open(
-                            `iina://weblink?url=${encodeURIComponent(videoUrl)}`,
-                            '_blank'
-                          );
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='IINA'
-                      >
-                        <img
-                          src='/players/iina.png'
-                          alt='IINA'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          IINA
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 频道列表 */}
-            <div className={`h-[330px] lg:h-full md:overflow-hidden transition-all duration-300 ease-in-out ${isChannelListCollapsed
-              ? 'md:col-span-1 lg:hidden lg:opacity-0 lg:scale-95'
-              : 'md:col-span-1 lg:opacity-100 lg:scale-100'
-              }`}>
-              <div className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
-                {/* 主要的 Tab 切换 */}
-                <div className='flex mb-1 -mx-6 flex-shrink-0'>
-                  <div
-                    onClick={() => setActiveTab('channels')}
-                    className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium
-                      ${activeTab === 'channels'
-                        ? 'text-green-600 dark:text-green-400'
-                        : 'text-gray-700 hover:text-green-600 bg-black/5 dark:bg-white/5 dark:text-gray-300 dark:hover:text-green-400 hover:bg-black/3 dark:hover:bg-white/3'
-                      }
-                    `.trim()}
-                  >
-                    频道
-                  </div>
-                  <div
-                    onClick={() => setActiveTab('sources')}
-                    className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium
-                      ${activeTab === 'sources'
-                        ? 'text-green-600 dark:text-green-400'
-                        : 'text-gray-700 hover:text-green-600 bg-black/5 dark:bg-white/5 dark:text-gray-300 dark:hover:text-green-400 hover:bg-black/3 dark:hover:bg-white/3'
-                      }
-                    `.trim()}
-                  >
-                    直播源
-                  </div>
-                </div>
-
-                {/* 频道 Tab 内容 */}
-                {activeTab === 'channels' && (
+          {off}
+        </div>
+        <div className='ui-play-i ui-pb-i'>
+          <div className='ui-pb-t'>
+            <h2>{currentChannel?.name ?? currentSource.name}</h2>
+            {currentChannel && (
+              <p>
+                {current ? (
                   <>
-                    {/* 搜索框 */}
-                    <div className='mb-3 -mx-6 px-6 flex-shrink-0'>
-                      <div className='relative'>
-                        <input
-                          type='text'
-                          value={searchKeyword}
-                          onChange={(e) => handleSearch(e.target.value)}
-                          placeholder='搜索频道...'
-                          disabled={isSwitchingSource}
-                          className={`w-full px-3 py-2 pl-9 text-sm bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all ${
-                            isSwitchingSource ? 'opacity-50 cursor-not-allowed' : ''
-                          }`}
-                        />
-                        <svg
-                          className='absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400'
-                          fill='none'
-                          stroke='currentColor'
-                          viewBox='0 0 24 24'
-                        >
-                          <path
-                            strokeLinecap='round'
-                            strokeLinejoin='round'
-                            strokeWidth={2}
-                            d='M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z'
-                          />
-                        </svg>
-                        {searchKeyword && (
-                          <button
-                            onClick={() => handleSearch('')}
-                            className='absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
-                          >
-                            <svg
-                              className='w-4 h-4'
-                              fill='none'
-                              stroke='currentColor'
-                              viewBox='0 0 24 24'
-                            >
-                              <path
-                                strokeLinecap='round'
-                                strokeLinejoin='round'
-                                strokeWidth={2}
-                                d='M6 18L18 6M6 6l12 12'
-                              />
-                            </svg>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* 分组标签 */}
-                    <div className='flex items-center gap-4 mb-4 border-b border-gray-300 dark:border-gray-700 -mx-6 px-6 flex-shrink-0'>
-                      {/* 切换状态提示 */}
-                      {isSwitchingSource && (
-                        <div className='flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400'>
-                          <div className='w-2 h-2 bg-amber-500 rounded-full animate-pulse'></div>
-                          切换直播源中...
-                        </div>
-                      )}
-
-                      <div
-                        className='flex-1 overflow-x-auto'
-                        ref={groupContainerRef}
-                        onMouseEnter={() => {
-                          // 鼠标进入分组标签区域时，添加滚轮事件监听
-                          const container = groupContainerRef.current;
-                          if (container) {
-                            const handleWheel = (e: WheelEvent) => {
-                              if (container.scrollWidth > container.clientWidth) {
-                                e.preventDefault();
-                                container.scrollLeft += e.deltaY;
-                              }
-                            };
-                            container.addEventListener('wheel', handleWheel, { passive: false });
-                            // 将事件处理器存储在容器上，以便后续移除
-                            (container as any)._wheelHandler = handleWheel;
-                          }
-                        }}
-                        onMouseLeave={() => {
-                          // 鼠标离开分组标签区域时，移除滚轮事件监听
-                          const container = groupContainerRef.current;
-                          if (container && (container as any)._wheelHandler) {
-                            container.removeEventListener('wheel', (container as any)._wheelHandler);
-                            delete (container as any)._wheelHandler;
-                          }
-                        }}
-                      >
-                        <div className='flex gap-4 min-w-max'>
-                          {groupedChannels && Object.keys(groupedChannels).map((group, index) => (
-                            <button
-                              key={group}
-                              data-group={group}
-                              ref={(el) => {
-                                groupButtonRefs.current[index] = el;
-                              }}
-                              onClick={() => handleGroupChange(group)}
-                              disabled={isSwitchingSource}
-                              className={`w-20 relative py-2 text-sm font-medium transition-colors flex-shrink-0 text-center overflow-hidden
-                                 ${isSwitchingSource
-                                  ? 'text-gray-400 dark:text-gray-600 cursor-not-allowed opacity-50'
-                                  : selectedGroup === group
-                                    ? 'text-green-500 dark:text-green-400'
-                                    : 'text-gray-700 hover:text-green-600 dark:text-gray-300 dark:hover:text-green-400'
-                                }
-                               `.trim()}
-                            >
-                              <div className='px-1 overflow-hidden whitespace-nowrap' title={group}>
-                                {group}
-                              </div>
-                              {selectedGroup === group && !isSwitchingSource && (
-                                <div className='absolute bottom-0 left-0 right-0 h-0.5 bg-green-500 dark:bg-green-400' />
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 频道列表 */}
-                    <div ref={channelListRef} className='flex-1 overflow-y-auto space-y-2 pb-4'>
-                      {mergedChannelItems?.length > 0 ? (
-                        mergedChannelItems.map(item => {
-                          if (item.type === 'single') {
-                            const channel = item.channel;
-                            const isActive = channel.id === currentChannel?.id;
-                            const testLabel = getLineTestLabel(channel);
-                            const testResult = lineTestResults[getLineTestKey(channel)];
-                            const isTesting = isTestingLineGroup(getItemChannels(item));
-                            return (
-                              <button
-                                key={channel.id}
-                                data-channel-id={channel.id}
-                                onClick={() => handlePlayLines(getItemChannels(item))}
-                                disabled={isSwitchingSource}
-                                className={`w-full p-3 rounded-lg text-left transition-all duration-200 ${isSwitchingSource
-                                  ? 'opacity-50 cursor-not-allowed'
-                                  : isActive
-                                    ? 'bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700'
-                                    : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-                                  }`}
-                              >
-                                <div className='flex items-center gap-3'>
-                                  <div className='w-10 h-10 bg-gray-300 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden'>
-                                    {channel.logo ? (
-                                      <img
-                                        src={getLogoUrl(channel.logo, currentSource?.key || '')}
-                                        alt={channel.name}
-                                        className='w-full h-full rounded object-contain'
-                                        loading="lazy"
-                                      />
-                                    ) : (
-                                      <Tv className='w-5 h-5 text-gray-500' />
-                                    )}
-                                  </div>
-                                  <div className='flex-1 min-w-0'>
-                                    <div className='flex items-center gap-2 min-w-0 overflow-hidden'>
-                                      <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate' title={channel.name}>
-                                        {channel.name}
-                                      </div>
-                                      {testLabel && (
-                                        <span
-                                          title={testLabel}
-                                          className={`flex-shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] leading-none ${
-                                            testResult?.status === 'ok'
-                                              ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                                              : testResult?.status === 'fail'
-                                                ? 'bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-300'
-                                                : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
-                                          }`}
-                                        >
-                                          {getLineTestBadge(channel)}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className='text-xs text-gray-500 dark:text-gray-400 mt-1 truncate' title={channel.group}>
-                                      {channel.group}
-                                    </div>
-                                  </div>
-                                  <div className='flex items-center gap-1 flex-shrink-0'>
-                                    <span
-                                      role='button'
-                                      aria-disabled={isTesting}
-                                      title={isTesting ? '测速中' : '测速'}
-                                      onClick={(e) => testLineGroup(e, getItemChannels(item))}
-                                      className={iconButtonClassName(isTesting)}
-                                    >
-                                      {isTesting ? <Loader2 className='w-4 h-4 animate-spin' /> : <Gauge className='w-4 h-4' />}
-                                    </span>
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          }
-
-                          const isExpanded = expandedMergedChannels.includes(item.key);
-                          const activeLineIndex = item.channels.findIndex(channel => channel.id === currentChannel?.id);
-                          const hasActiveChild = activeLineIndex !== -1;
-                          const bestLine = getBestTestedLine(item.channels);
-                          const bestLineIndex = bestLine ? item.channels.findIndex(channel => channel.id === bestLine.id) : -1;
-                          const isTestingLines = item.channels.some(channel => lineTestResults[getLineTestKey(channel)]?.status === 'testing');
-                          const bestLineLabel = bestLine ? getLineTestLabel(bestLine) : '';
-                          const bestLineSpeed = bestLine
-                            ? formatLineSpeedCompact(lineTestResults[getLineTestKey(bestLine)]?.speedKBps)
-                            : '';
-
-                          return (
-                            <div
-                              key={item.key}
-                              className='space-y-2'
-                            >
-                              <button
-                                type='button'
-                                onClick={() => {
-                                  handlePlayLines(getItemChannels(item));
-                                }}
-                                disabled={isSwitchingSource}
-                                className={`w-full p-3 rounded-lg text-left transition-all duration-200 ${isSwitchingSource
-                                  ? 'opacity-50 cursor-not-allowed'
-                                  : hasActiveChild
-                                    ? 'bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700'
-                                    : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-                                  }`}
-                              >
-                                <div className='flex items-center gap-3'>
-                                  <div className='w-10 h-10 bg-gray-300 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden'>
-                                    {item.logo ? (
-                                      <img
-                                        src={getLogoUrl(item.logo, currentSource?.key || '')}
-                                        alt={item.name}
-                                        className='w-full h-full rounded object-contain'
-                                        loading='lazy'
-                                      />
-                                    ) : (
-                                      <Tv className='w-5 h-5 text-gray-500' />
-                                    )}
-                                  </div>
-                                  <div className='flex-1 min-w-0'>
-                                    <div className='flex items-center gap-2 min-w-0 overflow-hidden'>
-                                      <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate' title={item.name}>
-                                        {item.name}
-                                      </div>
-                                      {isTestingLines ? (
-                                        <span className='flex-shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] leading-none bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'>
-                                          测速中
-                                        </span>
-                                      ) : bestLine ? (
-                                        <span
-                                          title={`推荐线路${bestLineIndex + 1}${bestLineLabel ? ` ${bestLineLabel}` : ''}`}
-                                          className='flex-shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] leading-none bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                                        >
-                                          {`推荐${bestLineIndex + 1}${bestLineSpeed ? ` ${bestLineSpeed}` : ''}`}
-                                        </span>
-                                      ) : hasActiveChild ? (
-                                        <span className='flex-shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] leading-none bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'>
-                                          {`当前${activeLineIndex + 1}`}
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                    <div className='text-xs text-gray-500 dark:text-gray-400 mt-1 truncate' title={item.group}>
-                                      {`${item.group} · ${item.channels.length} 条线路`}
-                                    </div>
-                                  </div>
-                                  <div className='flex items-center gap-1 flex-shrink-0'>
-                                    <div className='flex flex-col gap-1'>
-                                      <span
-                                        role='button'
-                                        aria-disabled={isTestingLines}
-                                        title={isTestingLines ? '测速中' : '测速'}
-                                        onClick={(e) => testLineGroup(e, getItemChannels(item))}
-                                        className={iconButtonClassName(isTestingLines)}
-                                      >
-                                        {isTestingLines ? <Loader2 className='w-4 h-4 animate-spin' /> : <Gauge className='w-4 h-4' />}
-                                      </span>
-                                      <span
-                                        role='button'
-                                        aria-disabled={isTestingLines}
-                                        title='测速并选择推荐线路'
-                                        onClick={(e) => testAndPickLineGroup(e, getItemChannels(item), item.key)}
-                                        className={iconButtonClassName(isTestingLines)}
-                                      >
-                                        <Wand2 className='w-4 h-4' />
-                                      </span>
-                                    </div>
-                                    <span
-                                      role='button'
-                                      title={isExpanded ? '收起' : '展开'}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleMergedChannel(item.key);
-                                      }}
-                                      className={iconButtonClassName(false, isExpanded)}
-                                    >
-                                      {isExpanded ? <ChevronUp className='w-4 h-4' /> : <ChevronDown className='w-4 h-4' />}
-                                    </span>
-                                  </div>
-                                </div>
-                              </button>
-
-                              {isExpanded && (
-                                <div className='pl-4 space-y-2'>
-                                  {item.channels.map((channel, index) => {
-                                    const isActive = channel.id === currentChannel?.id;
-                                    const testLabel = getLineTestLabel(channel);
-                                    const testResult = lineTestResults[getLineTestKey(channel)];
-                                    const isBestLine = bestLine?.id === channel.id;
-                                    return (
-                                      <button
-                                        key={channel.id}
-                                        type='button'
-                                        data-channel-id={channel.id}
-                                        onClick={() => handleChannelChange(channel)}
-                                        disabled={isSwitchingSource}
-                                        className={`w-full p-3 rounded-lg text-left text-sm transition-all duration-200 ${
-                                          isSwitchingSource
-                                            ? 'opacity-50 cursor-not-allowed'
-                                            : isActive
-                                              ? 'bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700'
-                                              : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-                                        }`}
-                                      >
-                                        <div className='flex items-center gap-3'>
-                                          <span className='flex-shrink-0 whitespace-nowrap font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2'>
-                                            <GitBranch className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-                                            {`线路${index + 1}`}
-                                          </span>
-                                          <div className='flex flex-1 min-w-0 items-center justify-end gap-2 overflow-hidden text-xs'>
-                                            {testLabel && (
-                                              <span
-                                                title={testLabel}
-                                                className={`min-w-0 truncate ${
-                                                  testResult?.status === 'ok'
-                                                    ? 'text-green-600 dark:text-green-400'
-                                                    : testResult?.status === 'fail'
-                                                      ? 'text-red-500 dark:text-red-400'
-                                                      : 'text-amber-600 dark:text-amber-400'
-                                                }`}
-                                              >
-                                                {testLabel}
-                                              </span>
-                                            )}
-                                            {isBestLine && (
-                                              <span className='flex-shrink-0 whitespace-nowrap rounded bg-green-100 px-2 py-0.5 text-green-700 dark:bg-green-900/40 dark:text-green-300'>
-                                                推荐
-                                              </span>
-                                            )}
-                                            {isActive && (
-                                              <span className='flex-shrink-0 whitespace-nowrap text-green-600 dark:text-green-400'>
-                                                当前播放
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <div className='flex flex-col items-center justify-center py-12 text-center'>
-                          <div className='w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4'>
-                            {searchKeyword ? (
-                              <svg
-                                className='w-8 h-8 text-gray-400 dark:text-gray-600'
-                                fill='none'
-                                stroke='currentColor'
-                                viewBox='0 0 24 24'
-                              >
-                                <path
-                                  strokeLinecap='round'
-                                  strokeLinejoin='round'
-                                  strokeWidth={2}
-                                  d='M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z'
-                                />
-                              </svg>
-                            ) : (
-                              <Tv className='w-8 h-8 text-gray-400 dark:text-gray-600' />
-                            )}
-                          </div>
-                          <p className='text-gray-500 dark:text-gray-400 font-medium'>
-                            {searchKeyword ? '未找到匹配的频道' : '暂无可用频道'}
-                          </p>
-                          <p className='text-sm text-gray-400 dark:text-gray-500 mt-1'>
-                            {searchKeyword ? '请尝试其他搜索关键词' : '请选择其他直播源或稍后再试'}
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                    <b>{current.title}</b>
+                    <small className='ui-num'>
+                      <span className='ui-pb-d'>
+                        {clock(current.start)}–{clock(current.end)}
+                        {'　'}
+                      </span>
+                      還有 {minutes(current.end - now)} 分鐘
+                    </small>
                   </>
+                ) : (
+                  <small>
+                    {[currentSource.name, currentChannel.group].join('　')}
+                  </small>
                 )}
-
-                {/* 直播源 Tab 内容 */}
-                {activeTab === 'sources' && (
-                  <div className='flex flex-col h-full mt-4'>
-                    <div className='flex-1 overflow-y-auto space-y-2 pb-20'>
-                      {liveSources?.length > 0 ? (
-                        liveSources.map((source) => {
-                          const isCurrentSource = source.key === currentSource?.key;
-                          return (
-                            <div
-                              key={source.key}
-                              onClick={() => !isCurrentSource && handleSourceChange(source)}
-                              className={`flex items-start gap-3 px-2 py-3 rounded-lg transition-all select-none duration-200 relative
-                                ${isCurrentSource
-                                  ? 'bg-green-500/10 dark:bg-green-500/20 border-green-500/30 border'
-                                  : 'hover:bg-gray-200/50 dark:hover:bg-white/10 hover:scale-[1.02] cursor-pointer'
-                                }`.trim()}
-                            >
-                              {/* 图标 */}
-                              <div className='w-12 h-12 bg-gray-200 dark:bg-gray-600 rounded-lg flex items-center justify-center flex-shrink-0'>
-                                <Radio className='w-6 h-6 text-gray-500' />
-                              </div>
-
-                              {/* 信息 */}
-                              <div className='flex-1 min-w-0'>
-                                <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate'>
-                                  {source.name}
-                                </div>
-                                <div className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                                  {!source.channelNumber || source.channelNumber === 0 ? '-' : `${source.channelNumber} 个频道`}
-                                </div>
-                              </div>
-
-                              {/* 当前标识 */}
-                              {isCurrentSource && (
-                                <div className='absolute top-2 right-2 w-2 h-2 bg-green-500 rounded-full'></div>
-                              )}
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <div className='flex flex-col items-center justify-center py-12 text-center'>
-                          <div className='w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4'>
-                            <Radio className='w-8 h-8 text-gray-400 dark:text-gray-600' />
-                          </div>
-                          <p className='text-gray-500 dark:text-gray-400 font-medium'>
-                            暂无可用直播源
-                          </p>
-                          <p className='text-sm text-gray-400 dark:text-gray-500 mt-1'>
-                            请检查网络连接或联系管理员添加直播源
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              </p>
+            )}
+          </div>
+          {currentChannel && (
+            <div className='ui-row ui-pb-bt'>
+              {isChannelListCollapsed && (
+                <span className='ui-only-d'>
+                  <Btn
+                    icon={PanelRightOpen}
+                    onClick={() => setIsChannelListCollapsed(false)}
+                  >
+                    打開頻道清單
+                  </Btn>
+                </span>
+              )}
+              <Btn icon={Heart} on={favorited} onClick={handleToggleFavorite}>
+                {favorited ? '已收藏' : '收藏'}
+              </Btn>
+              <Btn icon={Ellipsis} onClick={() => setPanel('more')}>
+                更多
+              </Btn>
             </div>
+          )}
+        </div>
+        <div className='ui-play-p'>
+          <Tabs
+            label='直播面板'
+            value={activeTab}
+            onChange={(tab) => setActiveTab(tab as LiveTab)}
+            items={[
+              { value: 'channels', label: '頻道' },
+              { value: 'guide', label: '節目表' },
+              { value: 'sources', label: '換來源' },
+            ]}
+          />
+          <div className='ui-play-b'>
+            {activeTab === 'channels' && (
+              <ChannelPanel
+                // 收起時量不到高度，打開後重新捲到正在看的那台
+                key={`${currentSource.key}${isChannelListCollapsed}`}
+                {...row}
+                items={shownItems}
+                groups={Object.keys(groupedChannels)}
+                group={selectedGroup}
+                onGroup={handleGroupChange}
+                keyword={searchKeyword}
+                onKeyword={handleSearch}
+                loading={
+                  isSwitchingSource ||
+                  (selectedGroup === FAV_GROUP && !favorites)
+                }
+                none={!currentChannels.length}
+              />
+            )}
+            {activeTab === 'guide' &&
+              (currentChannel ? (
+                <EpgScrollableRow
+                  key={currentChannel.id}
+                  shows={shows}
+                  now={now}
+                  loading={isEpgLoading}
+                  failed={epgFailed}
+                  onRetry={() => fetchEpgData(currentChannel, currentSource)}
+                />
+              ) : (
+                <p className='ui-pb-none'>選一台頻道，這裡就會有節目表。</p>
+              ))}
+            {activeTab === 'sources' && (
+              <SourcePanel
+                name={currentChannel?.name ?? ''}
+                lines={lines}
+                currentId={currentChannel?.id}
+                testOf={(line) => lineTestResults[getLineTestKey(line)]}
+                best={getBestTestedLine(lines)?.id}
+                testing={isTestingLineGroup(lines)}
+                onLine={handleChannelChange}
+                onTest={() => handleTestAndPlayLines(lines)}
+                sources={liveSources}
+                source={currentSource.key}
+                badSources={badSources}
+                disabled={isSwitchingSource}
+                onSource={handleSourceChange}
+              />
+            )}
           </div>
         </div>
-
-        {/* 当前频道信息 */}
         {currentChannel && (
-          <div className='pt-4'>
-            <div className='flex flex-col lg:flex-row gap-4'>
-              {/* 频道图标+名称 - 在小屏幕上占100%，大屏幕占20% */}
-              <div className='w-full flex-shrink-0'>
-                <div className='flex items-center gap-4'>
-                  <div className='w-20 h-20 bg-gray-300 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden'>
-                    {currentChannel.logo ? (
-                      <img
-                        src={getLogoUrl(currentChannel.logo, currentSource?.key || '')}
-                        alt={currentChannel.name}
-                        className='w-full h-full rounded object-contain'
-                        loading="lazy"
-                      />
-                    ) : (
-                      <Tv className='w-10 h-10 text-gray-500' />
-                    )}
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <div className='flex items-center gap-3'>
-                      <h3 className='text-lg font-semibold text-gray-900 dark:text-gray-100 truncate'>
-                        {currentChannel.name}
-                      </h3>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleFavorite();
-                        }}
-                        className='flex-shrink-0 hover:opacity-80 transition-opacity'
-                        title={favorited ? '取消收藏' : '收藏'}
-                      >
-                        <FavoriteIcon filled={favorited} />
-                      </button>
+          <div className='ui-only-d ui-pb-below'>
+            {activeTab === 'guide'
+              ? otherItems.length > 0 && (
+                  <Sec title='別台現在播什麼'>
+                    <div className='ui-list ui-pb-two'>
+                      {otherItems.slice(0, 6).map((item) => (
+                        <ChannelRow
+                          key={`${currentSource.key}${item.key}`}
+                          item={item}
+                          {...row}
+                        />
+                      ))}
                     </div>
-                    <p className='text-sm text-gray-500 dark:text-gray-400 truncate'>
-                      {currentSource?.name} {' > '} {currentChannel.group}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* EPG节目单 */}
-            <EpgScrollableRow
-              programs={epgData?.programs || []}
-              currentTime={new Date()}
-              isLoading={isEpgLoading}
-            />
+                  </Sec>
+                )
+              : shows.some((show) => show.end > now) && (
+                  <Sec
+                    title='這一台接下來'
+                    extra={
+                      <button
+                        type='button'
+                        className='ui-see'
+                        onClick={() => openTab('guide')}
+                      >
+                        看今天全部
+                        <ChevronRight className='ui-ic' aria-hidden />
+                      </button>
+                    }
+                  >
+                    <EpgStrip shows={shows} now={now} />
+                  </Sec>
+                )}
           </div>
         )}
       </div>
-    </PageLayout>
+      <LiveMore
+        panel={panel}
+        onPanel={setPanel}
+        name={currentChannel?.name ?? ''}
+        // 觀影室裡由房主控制，不給各自跳出去開
+        url={liveSync.isInRoom ? undefined : videoUrl}
+        video={() => artPlayerRef.current?.video}
+        enhance={
+          webGPUSupported
+            ? {
+                on: anime4kEnabled,
+                mode: anime4kMode,
+                scale: anime4kScale,
+                onToggle: toggleAnime4K,
+                onMode: changeAnime4KMode,
+                onScale: changeAnime4KScale,
+              }
+            : undefined
+        }
+        flip={{
+          value: flip,
+          onChange: (value) => {
+            if (artPlayerRef.current) artPlayerRef.current.flip = value;
+          },
+        }}
+        folded={isChannelListCollapsed}
+        foldName='頻道清單'
+        onFold={() => {
+          setIsChannelListCollapsed(!isChannelListCollapsed);
+          setPanel('');
+        }}
+      />
+    </LiveFrame>
   );
 }
-
-// FavoriteIcon 组件
-const FavoriteIcon = ({ filled }: { filled: boolean }) => {
-  if (filled) {
-    return (
-      <svg
-        className='h-6 w-6'
-        viewBox='0 0 24 24'
-        xmlns='http://www.w3.org/2000/svg'
-      >
-        <path
-          d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'
-          fill='#ef4444' /* Tailwind red-500 */
-          stroke='#ef4444'
-          strokeWidth='2'
-          strokeLinecap='round'
-          strokeLinejoin='round'
-        />
-      </svg>
-    );
-  }
-  return (
-    <Heart className='h-6 w-6 stroke-[1] text-gray-600 dark:text-gray-300' />
-  );
-};
 
 export default function LivePage() {
   return <LivePageClient />;

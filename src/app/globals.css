@@ -28,17 +28,6 @@
   transform: rotate(3deg) translate(0px, -4px);
 }
 
-@layer utilities {
-  .scrollbar-hide {
-    -ms-overflow-style: none; /* IE and Edge */
-    scrollbar-width: none; /* Firefox */
-  }
-
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none; /* Chrome, Safari and Opera */
-  }
-}
-
 :root {
   /* 顶部安全区：只在"装到主屏(独立窗口)"的沉浸式场景才留。
      普通浏览器里状态栏在视口之外，但升级后的部分 WebView 仍会上报
@@ -86,24 +75,6 @@ html {
   background: rgba(107, 114, 128, 0.5);
 }
 
-/* 视频卡片悬停效果 */
-.video-card-hover {
-  transition: transform 0.3s ease;
-}
-
-.video-card-hover:hover {
-  transform: scale(1.05);
-}
-
-/* 渐变遮罩 */
-.gradient-overlay {
-  background: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.8) 100%
-  );
-}
-
 /* 隐藏移动端（<768px）垂直滚动条 */
 @media (max-width: 767px) {
   html,
@@ -139,50 +110,6 @@ html {
 
 *::-webkit-scrollbar {
   display: none; /* Chrome, Safari, Opera */
-}
-
-/* View Transitions API 动画 */
-@keyframes slide-from-top {
-  from {
-    clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
-  }
-  to {
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
-  }
-}
-
-@keyframes slide-from-bottom {
-  from {
-    clip-path: polygon(0 100%, 100% 100%, 100% 100%, 0 100%);
-  }
-  to {
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
-  }
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 0.8s;
-  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  animation-fill-mode: both;
-}
-
-/*
-  切换时，旧的视图不应该有动画，它应该在下面，等待被新的视图覆盖。
-  这可以防止在动画完成前，页面底部提前变色。
-*/
-::view-transition-old(root) {
-  animation: none;
-}
-
-/* 从浅色到深色：新内容（深色）从顶部滑入 */
-html.dark::view-transition-new(root) {
-  animation-name: slide-from-top;
-}
-
-/* 从深色到浅色：新内容（浅色）从底部滑入 */
-html:not(.dark)::view-transition-new(root) {
-  animation-name: slide-from-bottom;
 }
 
 /* 强制播放器内部的 video 元素高度为 100%，并保持内容完整显示 */
@@ -259,138 +186,6 @@ div[data-media-provider] video {
   .art-video-player.art-mobile .art-controls-right {
     margin-right: 0;
   }
-}
-
-/* 水波纹缩放动画 - 第一层 (快速扩散) */
-@keyframes ping-scale {
-  0% {
-    transform: scale(1);
-    opacity: 0.6;
-  }
-  75%, 100% {
-    transform: scale(2);
-    opacity: 0;
-  }
-}
-
-/* 水波纹缩放动画 - 第二层 (慢速脉冲) */
-@keyframes pulse-scale {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.4;
-  }
-  50% {
-    transform: scale(1.15);
-    opacity: 0.2;
-  }
-}
-
-/* 主体徽章缩放动画 */
-@keyframes badge-scale {
-  0%, 100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.08);
-  }
-}
-
-@keyframes reader-book-flip {
-  0%, 100% {
-    transform: perspective(120px) rotateY(0deg) translateY(0);
-  }
-  30% {
-    transform: perspective(120px) rotateY(-24deg) translateY(-2px);
-  }
-  60% {
-    transform: perspective(120px) rotateY(24deg) translateY(0);
-  }
-}
-
-.reader-book-loader {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #a8611f;
-  animation: reader-book-flip 1.5s ease-in-out infinite;
-  transform-origin: center;
-}
-
-.dark .reader-book-loader {
-  color: #d9924a;
-}
-
-
-/* 遥控器焦点不改变尺寸，避免相邻控件重叠；白框同时适用于键盘与电视遥控器。 */
-.tv-focusable {
-  position: relative;
-  scroll-margin-top: 112px;
-  scroll-margin-bottom: 96px;
-  scroll-margin-left: 48px;
-  scroll-margin-right: 48px;
-  transition:
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* 播放页用绿色标明已开启或已选中的按钮，白框继续表示遥控器焦点。 */
-[data-tv-player-root] button.tv-focusable[aria-pressed='true']:not(:disabled) {
-  background-color: #047857;
-  color: #ffffff;
-}
-
-[data-tv-player-root] button.tv-focusable[aria-pressed='true']:not(:disabled):hover {
-  background-color: #065f46;
-}
-
-.tv-focusable:focus,
-.tv-focusable:focus-visible,
-.tv-focused {
-  outline: 3px solid #ededed !important;
-  outline-offset: 4px;
-  box-shadow: none !important;
-  z-index: 30;
-}
-
-/* 白底卡片（如二维码）聚焦时保持原本的浅色扫码区域。 */
-.tv-focusable.tv-focusable-light:focus,
-.tv-focusable.tv-focusable-light:focus-visible,
-.tv-focusable.tv-focusable-light.tv-focused {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tv-focusable,
-  .tv-focusable:focus,
-  .tv-focusable:focus-visible,
-  .tv-focused {
-    transition: none;
-  }
-}
-
-/* 骨架屏微光动画与配色变量 - 原为 ImagePlaceholder 的内联 <style>，
-   提升为全局单例：此前每个实例都会重复输出一份 keyframes 与 :root 变量。
-   改为只跟随 .dark 类，不再跟随系统偏好，避免 hydration 前闪错配色。 */
-@keyframes shine {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-:root {
-  --skeleton-color: #f0f0f0;
-  --skeleton-highlight: #e0e0e0;
-}
-
-.dark {
-  --skeleton-color: #2d2d2d;
-  --skeleton-highlight: #3d3d3d;
 }
 
 /* ============================================================
@@ -961,8 +756,7 @@ html:not([data-loading-style]) .mtv-load-talisman {
 /* 失败态图标：换过做法的款式各自接管，只有旧版继续用 emoji 图标。
    方格还把文案搬进了对话框，红框里那句同样的话就不必再来一遍。 */
 html[data-loading-style='talisman'] .mtv-err-legacy,
-html[data-loading-style='grid'] .mtv-err-legacy,
-html[data-loading-style='grid'] .mtv-err-box {
+html[data-loading-style='grid'] .mtv-err-legacy {
   display: none;
 }
 

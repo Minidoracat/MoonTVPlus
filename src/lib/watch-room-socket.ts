@@ -18,7 +18,8 @@ class WatchRoomSocketManager {
   private heartbeatTimeoutCheck: NodeJS.Timeout | null = null;
   private lastHeartbeatResponse: number = Date.now();
   private visibilityChangeHandler: (() => void) | null = null;
-  private reconnectFailedCallback: (() => void) | null = null;
+  private refusedBefore = false;
+  private reconnectFailedCallback: ((signedOut: boolean) => void) | null = null;
   private reconnectSuccessCallback: (() => void) | null = null;
 
   async connect(config: WatchRoomConfig): Promise<WatchRoomSocket> {
@@ -181,7 +182,17 @@ class WatchRoomSocketManager {
       console.log('[WatchRoom] Socket connected');
       // 重置心跳响应时间
       this.lastHeartbeatResponse = Date.now();
+      this.refusedBefore = false;
+      this.reconnectSuccessCallback?.();
     });
+
+    if (this.config?.serverType === 'internal') {
+      const socket = this.socket;
+      socket.on('connect_error', () => {
+        // active 是網路問題，socket.io 會自己重連；不是的話就是伺服器不讓連
+        if (!socket.active) void this.handleRefused(socket);
+      });
+    }
 
     this.socket.on('disconnect', (reason) => {
       // eslint-disable-next-line no-console
@@ -217,8 +228,21 @@ class WatchRoomSocketManager {
     this.socket.io.on('reconnect_failed', () => {
       // eslint-disable-next-line no-console
       console.error('[WatchRoom] Reconnect failed after all attempts');
-      this.reconnectFailedCallback?.();
+      this.reconnectFailedCallback?.(false);
     });
+  }
+
+  /** 伺服器只讓有登入的人連。登入 4 小時要換新，打一次要登入的 API 就會換好（TokenRefreshManager），再連一次；真的沒登入就不再連 */
+  private async handleRefused(socket: WatchRoomSocket) {
+    const response = await fetch('/api/watch-room-auth').catch(() => null);
+    if (socket !== this.socket || socket.connected) return;
+    if (response?.ok && !this.refusedBefore) {
+      this.refusedBefore = true;
+      socket.connect();
+      return;
+    }
+    this.refusedBefore = false;
+    this.reconnectFailedCallback?.(response?.status === 401);
   }
 
   private startHeartbeat() {
@@ -295,7 +319,7 @@ class WatchRoomSocketManager {
   }
 
   // 设置重连失败回调
-  setReconnectFailedCallback(callback: () => void) {
+  setReconnectFailedCallback(callback: (signedOut: boolean) => void) {
     this.reconnectFailedCallback = callback;
   }
 

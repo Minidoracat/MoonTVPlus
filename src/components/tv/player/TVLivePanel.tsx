@@ -4,6 +4,7 @@ import { Heart, Radio, Search, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useLayer } from '@/lib/layers';
+import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 import { useTVFavorite } from '@/hooks/useTVFavorite';
 
 import { focusTV, useTVKeys } from '@/components/tv/keys';
@@ -29,6 +30,11 @@ import {
 } from './TVLiveParts';
 
 const NO_MARKS = new Map<string, string>();
+
+const focusFirst = (box: HTMLElement | null) => {
+  const first = box?.querySelector<HTMLElement>('[data-tv-first]');
+  if (first) focusTV(first);
+};
 
 /**
  * 頻道表：平常只有「頻道」一欄，按左多一欄分類，按右多一欄節目表和更多，一次最多兩欄。
@@ -87,16 +93,23 @@ export default function TVLivePanel({
     at && `live_${at.id}`
   );
 
+  useOverlayFocus(true, box);
   // 換欄就把焦點放到那一欄該停的地方
+  useEffect(() => focusFirst(box.current), [side]);
+  // 換了來源，頻道剛到：原本那一格已經不在，焦點沒地方停
+  const loaded = Boolean(channels);
   useEffect(() => {
-    const first = box.current?.querySelector<HTMLElement>('[data-tv-first]');
-    if (first) focusTV(first);
-  }, [side]);
+    if (loaded && document.activeElement === document.body)
+      focusFirst(box.current);
+  }, [loaded]);
 
   useTVKeys((key) => {
     if (choosing) return false;
     if (key === 'menu') onClose();
-    else if (key === 'left') setSide(side === 'more' ? null : 'groups');
+    else if (key === 'back') {
+      if (side) setSide(null);
+      else onClose();
+    } else if (key === 'left') setSide(side === 'more' ? null : 'groups');
     else if (key === 'right') {
       if (at) setSide(side === 'groups' ? null : 'more');
     } else return false;
@@ -131,6 +144,7 @@ export default function TVLivePanel({
             : 'ui-tv-lp'
         }
         role='dialog'
+        aria-modal='true'
         aria-label='頻道表'
       >
         {side === 'groups' && (

@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { BookReadRecord } from '@/lib/book.types';
 import { db } from '@/lib/db';
 
+import { splitKey } from '@/components/books/books';
+
 import { getAuthorizedBooksUsername } from '../_utils';
 
 export const runtime = 'nodejs';
@@ -14,7 +16,7 @@ export async function GET(request: NextRequest) {
   try {
     const key = new URL(request.url).searchParams.get('key');
     if (key) {
-      const [sourceId, bookId] = key.split('+');
+      const [sourceId, bookId] = splitKey(key);
       if (!sourceId || !bookId) return NextResponse.json({ error: 'Invalid key format' }, { status: 400 });
       const record = await db.getBookReadRecord(username, sourceId, bookId);
       return NextResponse.json(record, { status: 200 });
@@ -36,7 +38,7 @@ export async function POST(request: NextRequest) {
     if (!key || !record?.locator?.value) {
       return NextResponse.json({ error: 'Missing key or record' }, { status: 400 });
     }
-    const [sourceId, bookId] = key.split('+');
+    const [sourceId, bookId] = splitKey(key);
     if (!sourceId || !bookId) return NextResponse.json({ error: 'Invalid key format' }, { status: 400 });
 
     const shelfItem = await db.getBookShelf(username, sourceId, bookId);
@@ -85,13 +87,13 @@ export async function DELETE(request: NextRequest) {
   try {
     const key = new URL(request.url).searchParams.get('key');
     if (key) {
-      const [sourceId, bookId] = key.split('+');
+      const [sourceId, bookId] = splitKey(key);
       if (!sourceId || !bookId) return NextResponse.json({ error: 'Invalid key format' }, { status: 400 });
       await db.deleteBookReadRecord(username, sourceId, bookId);
     } else {
       const all = await db.getAllBookReadRecords(username);
       await Promise.all(Object.keys(all).map(async (itemKey) => {
-        const [sourceId, bookId] = itemKey.split('+');
+        const [sourceId, bookId] = splitKey(itemKey);
         if (sourceId && bookId) await db.deleteBookReadRecord(username, sourceId, bookId);
       }));
     }

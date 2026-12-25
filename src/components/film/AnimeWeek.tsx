@@ -24,12 +24,9 @@ import {
 import { goPlay, playHref } from '@/lib/play-link';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import { Btn, Empty, Li, Pic, Sec, Skel } from '@/components/ui';
 
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 
 /** 自動：照這個順序，前一個沒有資料就換下一個 */
 const AUTO: readonly AnimeScheduleDataSource[] = ['anilist', 'bangumi', 'yuc'];

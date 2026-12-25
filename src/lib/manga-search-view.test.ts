@@ -203,7 +203,7 @@ describe('作者／绘师解析與篩選', () => {
     ]);
   });
 
-  it('author 與 artist 依欄位分成「作者」與「绘师」', () => {
+  it('author 與 artist 依欄位分成「作者」與「繪師」', () => {
     const manga = {
       ...item('s1', '來源', '1', 'T'),
       author: '作者甲，兩邊同名',
@@ -217,7 +217,7 @@ describe('作者／绘师解析與篩選', () => {
       },
       {
         role: 'artist',
-        label: '绘师',
+        label: '繪師',
         creators: ['繪師乙', '兩邊同名'],
       },
     ]);

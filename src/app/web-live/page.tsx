@@ -1,51 +1,75 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, no-console */
+
 'use client';
 
-import { AlertTriangle, Download, Loader2, Play, Radio } from 'lucide-react';
+import clsx from 'clsx';
+import {
+  ChevronRight,
+  Ellipsis,
+  Globe,
+  PanelRightOpen,
+  RadioTower,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { useWebLiveSync } from '@/hooks/useWebLiveSync';
+import '@/styles/ui/play.css';
+
 import {
   isIOSStandaloneWebApp,
   supportsProgrammaticPictureInPicture,
 } from '@/lib/ios-pwa';
+import { useWebLiveSync } from '@/hooks/useWebLiveSync';
 
-import LoadingStyle, {
-  LoadingErrorStyle,
-  type LoadingStep,
-} from '@/components/LoadingStyle';
 import PageLayout from '@/components/PageLayout';
-import PwaSafariPrompt from '@/components/PwaSafariPrompt';
+import { useSite } from '@/components/SiteProvider';
+import {
+  Act,
+  Btn,
+  Chip,
+  Empty,
+  List,
+  Note,
+  ScrollRow,
+  Sec,
+  Skel,
+  Tabs,
+} from '@/components/ui';
+import { roomHref, unreadText } from '@/components/watch-room/room';
+import { RoomChat, RoomPeople, RoomTools } from '@/components/watch-room/RoomParts';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
+
+import {
+  type Panel,
+  type Stage,
+  LiveError,
+  LiveFrame,
+  LiveLoading,
+  LiveMore,
+  Off,
+  PlayerWait,
+} from '@/app/live/shared';
+
+import {
+  type Room,
+  type RoomInfo,
+  fetchRoom,
+  knownRoom,
+  people,
+  platformName,
+  RoomCard,
+  RoomRow,
+  roomUrl,
+} from './rooms';
 
 let Artplayer: any = null;
 let Hls: any = null;
 let flvjs: any = null;
 
-/* 初始化加载动画（后台「个性化配置 → 初始化加载样式」可切换旧版/方格/魔法阵）。
- * 款式本身见 components/LoadingStyle。 */
-type WebLiveLoadingStepKey = 'loading' | 'fetching' | 'ready';
-
-const WEB_LIVE_LOADING_STEP_META: Record<
-  WebLiveLoadingStepKey,
-  LoadingStep
-> = {
-  loading: { label: '加载', icon: <Radio /> },
-  fetching: { label: '获取', icon: <Download /> },
-  ready: { label: '就绪', icon: <Play /> },
-};
-
-const WEB_LIVE_LOADING_STEPS: WebLiveLoadingStepKey[] = [
-  'loading',
-  'fetching',
-  'ready',
-];
-
-/* 播放器蒙层只有两步：加载，然后播放 */
-const WEB_LIVE_PLAYER_STEPS: LoadingStep[] = [
-  { label: '加载', icon: <Loader2 /> },
-  { label: '播放', icon: <Play /> },
-];
+/** 沒有畫面的原因：還沒開播、連不上、播放器沒有載入 */
+type Trouble = '' | 'idle' | 'off' | 'player';
 
 export default function WebLivePage() {
   const searchParams = useSearchParams();
@@ -53,21 +77,22 @@ export default function WebLivePage() {
   const artRef = useRef<HTMLDivElement | null>(null);
   const artPlayerRef = useRef<any>(null);
   const [loading, setLoading] = useState(true);
-  const [loadingStage, setLoadingStage] = useState<'loading' | 'fetching' | 'ready'>('loading');
-  const [loadingMessage, setLoadingMessage] = useState('正在加载直播源...');
-  const [sources, setSources] = useState<any[]>([]);
-  const [currentSource, setCurrentSource] = useState<any | null>(null);
+  const [loadingStage, setLoadingStage] = useState<Stage>('loading');
+  const [failed, setFailed] = useState<'' | 'off' | 'denied'>('');
+  const [sources, setSources] = useState<Room[]>([]);
+  const [currentSource, setCurrentSource] = useState<Room | null>(null);
   const [videoUrl, setVideoUrl] = useState('');
   const [originalVideoUrl, setOriginalVideoUrl] = useState('');
-  const [streamInfo, setStreamInfo] = useState<{ name?: string; title?: string } | null>(null);
-  const [activeTab, setActiveTab] = useState<'rooms' | 'platforms'>('rooms');
+  const [streamInfo, setStreamInfo] = useState<RoomInfo | null>(null);
+  const [activeTab, setActiveTab] = useState<'chat' | 'rooms'>('chat');
   const [isChannelListCollapsed, setIsChannelListCollapsed] = useState(false);
   const [isVideoLoading, setIsVideoLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<Trouble>('');
+  const [panel, setPanel] = useState<Panel>('');
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [isWebLiveEnabled, setIsWebLiveEnabled] = useState<boolean | null>(null);
   const [librariesLoaded, setLibrariesLoaded] = useState(false);
-  const hasAutoLoadedRef = useRef(false); // 防止重复自动加载
+  const askRef = useRef(0); // 连点几个房间时，只认最后一次的回应
 
   // 观影室同步功能
   const webLiveSync = useWebLiveSync({
@@ -75,11 +100,12 @@ export default function WebLivePage() {
     currentSourceName: currentSource?.name || '',
     currentSourcePlatform: currentSource?.platform || '',
     currentSourceRoomId: currentSource?.roomId || '',
-    onSourceChange: (sourceKey, platform, roomId) => {
+    onSourceChange: (sourceKey) => {
       // 房员接收到直播源切换指令
       if (!sources || !Array.isArray(sources)) return;
       const source = sources.find(s => s.key === sourceKey);
-      if (source) {
+      // 房主会重复广播同一间，已经在看就不重新加载
+      if (source && source.key !== currentSource?.key) {
         handleSourceClick(source);
       }
     },
@@ -99,6 +125,9 @@ export default function WebLivePage() {
         import('flv.js').then(mod => { flvjs = mod.default; })
       ]).then(() => {
         setLibrariesLoaded(true);
+      }).catch((err) => {
+        console.error('播放器沒有載入:', err);
+        setTrouble('player');
       });
 
       // 检查网络直播功能是否启用
@@ -121,8 +150,8 @@ export default function WebLivePage() {
   const fetchSources = async () => {
     try {
       setLoading(true);
+      setFailed('');
       setLoadingStage('loading');
-      setLoadingMessage('正在加载直播源...');
       const res = await fetch('/api/web-live/sources');
       if (res.ok) {
         setLoadingStage('fetching');
@@ -130,9 +159,12 @@ export default function WebLivePage() {
         setSources(data);
         setLoadingStage('ready');
         await new Promise(resolve => setTimeout(resolve, 500));
+      } else {
+        setFailed(res.status === 403 ? 'denied' : 'off');
       }
     } catch (err) {
       console.error('获取直播源失败:', err);
+      setFailed('off');
     } finally {
       setLoading(false);
     }
@@ -148,7 +180,7 @@ export default function WebLivePage() {
     const needLoadRoomId = searchParams.get('roomId');
 
     if (!needLoadPlatform || !needLoadRoomId) {
-      hasAutoLoadedRef.current = false; // 重置标志
+      if (currentSource) leaveRoom(); // 按了返回
       return;
     }
 
@@ -157,21 +189,21 @@ export default function WebLivePage() {
       return;
     }
 
-    // 防止重复加载
-    if (hasAutoLoadedRef.current) {
-      return;
-    }
-
-    hasAutoLoadedRef.current = true;
-
     // 查找匹配的 source
     const foundSource = sources.find(s => s.platform === needLoadPlatform && s.roomId === needLoadRoomId);
     if (foundSource) {
       handleSourceClick(foundSource);
-    } else {
-      hasAutoLoadedRef.current = false; // 重置标志以便重试
+    } else if (currentSource) {
+      leaveRoom();
     }
   }, [sources, librariesLoaded, searchParams]);
+
+  // 画面断了：收掉播放器，换成说明和「再試一次」
+  const failPlay = () => {
+    setTrouble('off');
+    setVideoUrl('');
+    setIsVideoLoading(false);
+  };
 
   function m3u8Loader(video: HTMLVideoElement, url: string) {
     if (!Hls) return;
@@ -179,6 +211,11 @@ export default function WebLivePage() {
     hls.loadSource(url);
     hls.attachMedia(video);
     (video as any).hls = hls;
+    hls.on(Hls.Events.ERROR, (_event: string, data: any) => {
+      if (!data.fatal) return;
+      console.error('HLS.js error:', data.type, data.details);
+      failPlay();
+    });
   }
 
   function flvLoader(video: HTMLVideoElement, url: string) {
@@ -187,8 +224,7 @@ export default function WebLivePage() {
     flvPlayer.attachMediaElement(video);
     flvPlayer.on(flvjs.Events.ERROR, (errorType: string, errorDetail: string) => {
       console.error('FLV.js error:', errorType, errorDetail);
-      setErrorMessage(`播放失败: ${errorType} - ${errorDetail}`);
-      setVideoUrl('');
+      failPlay();
     });
     flvPlayer.load();
     (video as any).flv = flvPlayer;
@@ -272,6 +308,8 @@ export default function WebLivePage() {
       },
       icons: { loading: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50" viewBox="0 0 100 100"><circle cx="50" cy="50" fill="none" stroke="currentColor" stroke-width="4" r="35" stroke-dasharray="164.93361431346415 56.97787143782138"><animateTransform attributeName="transform" type="rotate" repeatCount="indefinite" dur="1s" values="0 50 50;360 50 50" keyTimes="0;1"/></circle></svg>' }
     });
+    artPlayerRef.current.on('video:loadedmetadata', () => setIsVideoLoading(false));
+    artPlayerRef.current.on('error', failPlay);
 
     return () => {
       cleanupPlayer();
@@ -299,623 +337,410 @@ export default function WebLivePage() {
     };
   }, []);
 
-  const handleSourceClick = async (source: any) => {
+  const leaveRoom = () => {
+    askRef.current += 1;
+    cleanupPlayer();
+    setCurrentSource(null);
+    setVideoUrl('');
+    setTrouble('');
+    setPanel('');
+  };
+
+  const handleSourceClick = async (source: Room) => {
     // 立即清理旧的播放器
     cleanupPlayer();
+    const ask = (askRef.current += 1);
 
     setCurrentSource(source);
+    setVideoUrl(''); // 同一间再试一次，网址没变也要重建播放器
+    setOriginalVideoUrl('');
     setIsVideoLoading(true);
-    setErrorMessage(null);
+    setTrouble('');
     setStreamInfo(null);
 
-    // 更新 URL 参数
-    const newSearchParams = new URLSearchParams(searchParams.toString());
-    newSearchParams.set('platform', source.platform);
-    newSearchParams.set('roomId', source.roomId);
-    router.replace(`/web-live?${newSearchParams.toString()}`);
+    // 更新 URL 参数。按卡片进来的网址已经是这一间，不用再换
+    if (
+      searchParams.get('platform') !== source.platform ||
+      searchParams.get('roomId') !== source.roomId
+    ) {
+      const newSearchParams = new URLSearchParams(searchParams.toString());
+      newSearchParams.set('platform', source.platform);
+      newSearchParams.set('roomId', source.roomId);
+      router.replace(`/web-live?${newSearchParams.toString()}`);
+    }
 
     try {
-      const res = await fetch(`/api/web-live/stream?platform=${source.platform}&roomId=${source.roomId}`);
-      if (res.ok) {
-        const data = await res.json();
+      const data = await fetchRoom(source);
+      if (ask !== askRef.current) return;
 
-        // 等待 DOM 渲染完成后再设置 videoUrl
-        const waitForDom = () => {
-          if (artRef.current) {
-            setVideoUrl(data.url);
-            setOriginalVideoUrl(data.originalUrl || data.url);
-          } else {
-            requestAnimationFrame(waitForDom);
-          }
-        };
-
-        // 使用 requestAnimationFrame 等待下一帧
-        requestAnimationFrame(waitForDom);
-
-        // 保存主播信息
-        if (data.name || data.title) {
-          setStreamInfo({
-            name: data.name,
-            title: data.title
-          });
+      // 等待 DOM 渲染完成后再设置 videoUrl
+      const waitForDom = () => {
+        if (ask !== askRef.current) return;
+        if (artRef.current) {
+          setVideoUrl(data.url);
+          setOriginalVideoUrl(data.originalUrl || data.url);
+        } else {
+          requestAnimationFrame(waitForDom);
         }
-      } else {
-        const data = await res.json();
-        setErrorMessage(data.error || '获取直播流失败');
-      }
+      };
+
+      // 使用 requestAnimationFrame 等待下一帧
+      requestAnimationFrame(waitForDom);
+      setStreamInfo(data);
     } catch (err) {
+      if (ask !== askRef.current) return;
       console.error('获取直播流失败:', err);
-      setErrorMessage(err instanceof Error ? err.message : '获取直播流失败');
-    } finally {
+      setTrouble(knownRoom(source)?.off ? 'idle' : 'off');
       setIsVideoLoading(false);
     }
   };
 
-  const getRoomUrl = (source: any) => {
-    if (source.platform === 'huya') {
-      return `https://huya.com/${source.roomId}`;
-    }
-    if (source.platform === 'bilibili') {
-      return `https://live.bilibili.com/${source.roomId}`;
-    }
-    if (source.platform === 'douyin') {
-      return `https://live.douyin.com/${source.roomId}`;
-    }
-    return '';
-  };
+  const { features } = useSite();
+  const watchRoom = useWatchRoomContextSafe();
 
-  const platforms = Array.from(new Set(sources.map(s => s.platform)));
-
-  // 根据选中的平台筛选房间
-  const filteredSources = selectedPlatform
-    ? sources.filter(s => s.platform === selectedPlatform)
-    : sources;
-
-  // 处理平台点击
-  const handlePlatformClick = (platform: string) => {
-    setSelectedPlatform(platform);
-    setActiveTab('rooms');
-  };
-
-  // 清除平台筛选
-  const clearPlatformFilter = () => {
-    setSelectedPlatform(null);
-  };
-
-  // 初始化加载样式的步骤模型（说明见文件顶部）
-  const activeLiveStepIdx = Math.max(
-    0,
-    WEB_LIVE_LOADING_STEPS.indexOf(loadingStage)
+  const watchLive = features.live && (
+    <Btn kind='p' href='/live'>
+      看電視直播
+    </Btn>
   );
-  // 方格/魔法阵不出现 emoji：阶段语义由描边图标承担，文案只留纯中文
-  const plainLoadingMessage = loadingMessage
-    .replace(/^[^一-龥]+/, '')
-    .replace(/[\s.．。]+$/, '');
-  // 蒙层只有个布尔量，没有子阶段可跟，固定停在「加载」这一格
-  const playerStepIdx = 0;
 
   // 如果功能未启用，显示提示
   if (isWebLiveEnabled === false) {
     return (
-      <PageLayout title='網路直播' back='/more' wide>
-        <div className='flex items-center justify-center min-h-screen bg-transparent'>
-          <div className='text-center max-w-md mx-auto px-6'>
-            <div className='relative mb-8'>
-              <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                <AlertTriangle className='w-12 h-12 text-white' />
-                <div className='absolute -inset-2 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl opacity-20 animate-pulse'></div>
-              </div>
-            </div>
-
-            <div className='space-y-4'>
-              <h3 className='text-2xl font-bold text-gray-900 dark:text-gray-100'>功能未启用</h3>
-              <div className='bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-lg p-4'>
-                <p className='text-sm text-gray-700 dark:text-gray-300 leading-relaxed'>
-                  网络直播功能当前未启用。请联系管理员在管理面板中开启此功能。
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </PageLayout>
+      <LiveFrame value='webLive'>
+        <Empty
+          icon={RadioTower}
+          title='網路直播沒有開'
+          acts={
+            <>
+              {watchLive}
+              {features.admin && <Btn href='/admin?s=weblive'>到後台打開</Btn>}
+            </>
+          }
+        >
+          {features.admin
+            ? '在後台打開網路直播，加好房間就能看。'
+            : '要看的話，請站長在後台打開。'}
+        </Empty>
+      </LiveFrame>
     );
   }
 
   if (loading) {
     return (
-      <PageLayout title='網路直播' back='/more' wide>
-        {/* fixed 铺满视口：main 在移动端有 3rem 顶距和底部安全区，
-            用 min-h-screen 会把内容整体压到视口中心偏下 */}
-        <div className='mtv-load-overlay fixed inset-0 flex items-center justify-center pointer-events-none'>
-          <div className='text-center max-w-md mx-auto px-6'>
-            {/* 三种加载款式（旧版那一套各页自备） */}
-            <LoadingStyle
-              steps={WEB_LIVE_LOADING_STEPS.map(
-                (k) => WEB_LIVE_LOADING_STEP_META[k]
-              )}
-              activeStepIdx={activeLiveStepIdx}
-              message={plainLoadingMessage}
-              legacy={
-                <>
-                  {/* 动画直播图标 */}
-                  <div className='relative mb-8'>
-                    <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                      <div className='text-white text-4xl'>📺</div>
-                      {/* 旋转光环 */}
-                      <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-                    </div>
-
-                    {/* 浮动粒子效果 */}
-                    <div className='absolute top-0 left-0 w-full h-full pointer-events-none'>
-                      <div className='absolute top-2 left-2 w-2 h-2 bg-green-400 rounded-full animate-bounce'></div>
-                      <div
-                        className='absolute top-4 right-4 w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce'
-                        style={{ animationDelay: '0.5s' }}
-                      ></div>
-                      <div
-                        className='absolute bottom-3 left-6 w-1 h-1 bg-lime-400 rounded-full animate-bounce'
-                        style={{ animationDelay: '1s' }}
-                      ></div>
-                    </div>
-                  </div>
-
-                  {/* 进度指示器 */}
-                  <div className='mb-6 w-80 mx-auto'>
-                    <div className='flex justify-center space-x-2 mb-4'>
-                      <div
-                        className={`w-3 h-3 rounded-full transition-all duration-500 ${loadingStage === 'loading' ? 'bg-green-500 scale-125' : 'bg-green-500'}`}
-                      ></div>
-                      <div
-                        className={`w-3 h-3 rounded-full transition-all duration-500 ${loadingStage === 'fetching' ? 'bg-green-500 scale-125' : 'bg-green-500'}`}
-                      ></div>
-                      <div
-                        className={`w-3 h-3 rounded-full transition-all duration-500 ${loadingStage === 'ready' ? 'bg-green-500 scale-125' : 'bg-gray-300'}`}
-                      ></div>
-                    </div>
-
-                    {/* 进度条 */}
-                    <div className='w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden'>
-                      <div
-                        className='h-full bg-gradient-to-r from-green-500 to-emerald-600 rounded-full transition-all duration-1000 ease-out'
-                        style={{
-                          width: loadingStage === 'loading' ? '33%' : loadingStage === 'fetching' ? '66%' : '100%',
-                        }}
-                      ></div>
-                    </div>
-                  </div>
-
-                  {/* 加载消息 */}
-                  <div className='space-y-2'>
-                    <p className='text-xl font-semibold text-gray-800 dark:text-gray-200 animate-pulse'>
-                      {loadingMessage}
-                    </p>
-                  </div>
-                </>
-              }
-            />
+      <LiveFrame value='webLive'>
+        <LiveLoading stage={loadingStage} message='正在讀取直播房間'>
+          <div className='ui-pb-gd'>
+            <Skel kind='b' count={8} />
           </div>
-        </div>
-      </PageLayout>
+        </LiveLoading>
+      </LiveFrame>
+    );
+  }
+
+  if (failed) {
+    return (
+      <LiveFrame value='webLive'>
+        <LiveError
+          stage={loadingStage}
+          title={
+            failed === 'denied' ? '你的帳號不能看網路直播' : '讀不到直播房間'
+          }
+          acts={
+            failed === 'denied' ? (
+              watchLive
+            ) : (
+              <Btn kind='p' icon={RefreshCw} onClick={fetchSources}>
+                重新整理
+              </Btn>
+            )
+          }
+        >
+          {failed === 'denied'
+            ? '要看的話，請站長幫你打開。'
+            : '檢查網路後重新整理。一直這樣，請告訴站長。'}
+        </LiveError>
+      </LiveFrame>
+    );
+  }
+
+  const platform = searchParams.get('platform');
+  const roomId = searchParams.get('roomId');
+  // 網址寫了哪一間就先擺好那一間，不要先閃一下清單
+  const room =
+    currentSource ??
+    sources.find((s) => s.platform === platform && s.roomId === roomId);
+  const locked = webLiveSync.shouldDisableControls;
+
+  if (!room) {
+    const platforms = Array.from(new Set(sources.map((s) => s.platform)));
+    return (
+      <LiveFrame value='webLive'>
+        {!sources.length ? (
+          <Empty
+            icon={RadioTower}
+            title='還沒有可以看的房間'
+            acts={
+              <>
+                {watchLive}
+                {features.admin && (
+                  <Btn href='/admin?s=weblive'>到後台加房間</Btn>
+                )}
+              </>
+            }
+          >
+            站長在後台加好房間，這裡就會出現。{watchLive && '你可以先看電視直播。'}
+          </Empty>
+        ) : (
+          <>
+            {platform && roomId && (
+              <Note title='找不到這個房間'>
+                站長可能已經拿掉了，先看看其他房間。
+              </Note>
+            )}
+            {locked && <Note title='觀影室裡由房主選房間'>房主換到哪一間，你這裡就跟著換。</Note>}
+            <ScrollRow
+              className='ui-pb-pf'
+              role='group'
+              aria-label='選平台'
+            >
+              <Chip
+                on={!selectedPlatform}
+                count={sources.length}
+                onClick={() => setSelectedPlatform(null)}
+              >
+                全部平台
+              </Chip>
+              {platforms.map((name) => (
+                <Chip
+                  key={name}
+                  on={selectedPlatform === name}
+                  count={sources.filter((s) => s.platform === name).length}
+                  onClick={() => setSelectedPlatform(name)}
+                >
+                  {platformName(name)}
+                </Chip>
+              ))}
+            </ScrollRow>
+            <div className='ui-grid ui-pb-rooms'>
+              {sources
+                .filter((s) => !selectedPlatform || s.platform === selectedPlatform)
+                .map((s) => (
+                  <RoomCard key={s.key} room={s} disabled={locked} />
+                ))}
+            </div>
+          </>
+        )}
+      </LiveFrame>
+    );
+  }
+
+  const info = streamInfo ?? knownRoom(room);
+  const title = info?.title || room.name;
+  const who = info?.name || room.name;
+  const others = sources.filter((s) => s.key !== room.key);
+  const { isInRoom } = webLiveSync;
+  const tab = isInRoom ? activeTab : 'rooms';
+  const unread = watchRoom?.unread ?? 0;
+  const webUrl = isInRoom ? undefined : roomUrl(room);
+  const about = (
+    <>
+      {platformName(room.platform)}
+      {info?.online !== undefined && (
+        <>
+          {'　'}
+          <span className='ui-num'>{people(info.online)}</span> 人在看
+        </>
+      )}
+    </>
+  );
+
+  let off: ReactNode;
+  if (trouble === 'player') {
+    off = (
+      <Off
+        title='播放器沒有載入'
+        acts={
+          <Btn
+            kind='p'
+            icon={RefreshCw}
+            onClick={() => window.location.reload()}
+          >
+            重新整理
+          </Btn>
+        }
+      >
+        檢查網路後重新整理。
+      </Off>
+    );
+  } else if (trouble) {
+    off = (
+      <Off
+        icon={trouble === 'idle' ? RadioTower : undefined}
+        title={trouble === 'idle' ? `${who}還沒開播` : `${who}現在看不到`}
+        acts={
+          <>
+            {others.length > 0 && !locked && (
+              <Btn kind='p' href='/web-live'>
+                看其他房間
+              </Btn>
+            )}
+            <Btn onClick={() => handleSourceClick(room)}>再試一次</Btn>
+            {trouble === 'off' && webUrl && (
+              <Btn icon={Globe} href={webUrl} newTab>
+                到原本的網頁看
+              </Btn>
+            )}
+          </>
+        }
+      >
+        {trouble === 'idle'
+          ? '開播後再回來看，也可以先看其他房間。'
+          : '平台沒有給畫面。等一下再試，也可以先看其他房間。'}
+      </Off>
     );
   }
 
   return (
-    <PageLayout title='網路直播' back='/more' wide>
-      <div className='flex flex-col gap-3 py-4 px-5 lg:px-[3rem] 2xl:px-20'>
-        <div className='py-1'>
-          <h1 className='text-xl font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2 max-w-[80%]'>
-            <Radio className='w-5 h-5 text-blue-500 flex-shrink-0' />
-            <div className='min-w-0 flex-1'>
-              <div className='truncate'>
-                {currentSource?.name || '网络直播'}
-              </div>
-            </div>
-          </h1>
+    <PageLayout
+      wide
+      active='live'
+      title={who}
+      sub={about}
+      back='/web-live'
+      zone={null}
+      className='ui-pb-w ui-pb-lv ui-v-play'
+    >
+      <div className={clsx('ui-play', isChannelListCollapsed && 'ui-pb-fold')}>
+        <div className='ui-play-v'>
+          {/* 說明蓋上來時只藏不拆，播放器才不會重建 */}
+          <div className='ui-pl' hidden={Boolean(off)}>
+            <div
+              ref={artRef}
+              data-art-mobile-fullscreen-web='true'
+              className='ui-pb-art'
+            />
+            {(isVideoLoading || !currentSource) && <PlayerWait />}
+          </div>
+          {off}
         </div>
-
-        <div className='space-y-2'>
-          <div className='hidden lg:flex justify-end'>
-            <button
-              onClick={() => setIsChannelListCollapsed(!isChannelListCollapsed)}
-              className='group relative flex items-center space-x-1.5 px-3 py-1.5 rounded-full bg-white/80 hover:bg-white dark:bg-gray-800/80 dark:hover:bg-gray-800 backdrop-blur-sm border border-gray-200/50 dark:border-gray-700/50 shadow-sm hover:shadow-md transition-all duration-200'
-            >
-              <svg
-                className={`w-3.5 h-3.5 text-gray-500 dark:text-gray-400 transition-transform duration-200 ${isChannelListCollapsed ? 'rotate-180' : 'rotate-0'}`}
-                fill='none'
-                stroke='currentColor'
-                viewBox='0 0 24 24'
-              >
-                <path strokeLinecap='round' strokeLinejoin='round' strokeWidth='2' d='M9 5l7 7-7 7' />
-              </svg>
-              <span className='text-xs font-medium text-gray-600 dark:text-gray-300'>
-                {isChannelListCollapsed ? '显示' : '隐藏'}
+        <div className='ui-play-i ui-pb-i'>
+          <div className='ui-pb-t'>
+            <h2 className='ui-only-d'>{title}</h2>
+            <p>
+              <b className='ui-only-m'>{title}</b>
+              <span className='ui-only-d ui-dim'>
+                {who !== title && who + '　'}
+                {about}
               </span>
-              <div className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full transition-all duration-200 ${isChannelListCollapsed ? 'bg-orange-400 animate-pulse' : 'bg-green-400'}`}></div>
-            </button>
+            </p>
           </div>
-
-          <div className={`grid gap-4 lg:h-[500px] xl:h-[650px] 2xl:h-[750px] transition-all duration-300 ease-in-out ${isChannelListCollapsed ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-4'}`}>
-            <div className={`h-full transition-all duration-300 ease-in-out ${isChannelListCollapsed ? 'col-span-1' : 'md:col-span-3'}`}>
-              <div className='relative w-full h-[300px] lg:h-full'>
-                <div
-                  ref={artRef}
-                  data-art-mobile-fullscreen-web='true'
-                  className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30'
-                ></div>
-
-                {errorMessage && (
-                  <div className='absolute inset-0 bg-black/90 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[600] transition-all duration-300'>
-                    <div className='text-center max-w-md mx-auto px-6'>
-                      {/* 错误图标：跟其他页面失败态同款，遮罩是深色底所以钉暗色 */}
-                      <div className='relative mb-4 lg:mb-8'>
-                        {/* 三种失败款式（旧版那一套各页自备） */}
-                        <LoadingErrorStyle
-                          steps={WEB_LIVE_PLAYER_STEPS}
-                          activeStepIdx={playerStepIdx}
-                          message={errorMessage}
-                          onDark
-                          legacy={
-                            <>
-                              <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                                <div className='text-white text-4xl'>⚠️</div>
-                                <div className='absolute -inset-2 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl opacity-20 animate-pulse'></div>
-                              </div>
-                            </>
-                          }
-                        />
-                      </div>
-                      <div className='space-y-2 lg:space-y-4'>
-                        <h3 className='text-xl font-semibold text-white'>获取直播流失败</h3>
-                        <div className='mtv-err-box bg-orange-500/20 border border-orange-500/30 rounded-lg p-4'>
-                          <p className='text-orange-300 font-medium'>{errorMessage}</p>
-                        </div>
-                        <p className='text-sm text-gray-300'>请尝试其他房间</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {isVideoLoading && (
-                  <div className='absolute inset-0 bg-black/85 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[500] transition-all duration-300'>
-                    <div className='text-center max-w-md mx-auto px-6'>
-                      {/* 三种加载款式（旧版那一套各页自备） */}
-                      <LoadingStyle
-                        steps={WEB_LIVE_PLAYER_STEPS}
-                        activeStepIdx={playerStepIdx}
-                        message='加载中'
-                        onDark
-                        legacy={
-                          <>
-                            <div className='relative mb-8'>
-                              <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                                <div className='text-white text-4xl'>📺</div>
-                                <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-                              </div>
-                            </div>
-                            <div className='space-y-2'>
-                              <p className='text-xl font-semibold text-white animate-pulse'>🔄 加载中...</p>
-                            </div>
-                          </>
-                        }
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <PwaSafariPrompt className='mt-3 px-2 lg:flex-shrink-0' />
-
-              {/* 外部播放器按钮 */}
-              {currentSource && !webLiveSync.isInRoom && (
-                <div className='mt-3 px-2 lg:flex-shrink-0 flex justify-end'>
-                  <div className='bg-white/50 dark:bg-gray-800/50 backdrop-blur-sm rounded-lg p-2 border border-gray-200/50 dark:border-gray-700/50 w-full lg:w-auto overflow-x-auto'>
-                    <div className='flex gap-1.5 justify-end lg:flex-wrap items-center'>
-                      {/* 网页播放 */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          const roomUrl = getRoomUrl(currentSource);
-                          if (roomUrl) {
-                            window.open(roomUrl, '_blank');
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='网页播放'
-                      >
-                        <svg
-                          className='w-4 h-4 flex-shrink-0 text-gray-700 dark:text-gray-200'
-                          fill='none'
-                          stroke='currentColor'
-                          viewBox='0 0 24 24'
-                          xmlns='http://www.w3.org/2000/svg'
-                        >
-                          <path
-                            strokeLinecap='round'
-                            strokeLinejoin='round'
-                            strokeWidth={2}
-                            d='M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25'
-                          />
-                        </svg>
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          网页播放
-                        </span>
-                      </button>
-
-                      {/* PotPlayer */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (originalVideoUrl) {
-                            window.open(`potplayer://${originalVideoUrl}`, '_blank');
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='PotPlayer'
-                      >
-                        <img
-                          src='/players/potplayer.png'
-                          alt='PotPlayer'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          PotPlayer
-                        </span>
-                      </button>
-
-                      {/* VLC */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (originalVideoUrl) {
-                            window.open(`vlc://${originalVideoUrl}`, '_blank');
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='VLC'
-                      >
-                        <img
-                          src='/players/vlc.png'
-                          alt='VLC'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          VLC
-                        </span>
-                      </button>
-
-                      {/* MPV */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (originalVideoUrl) {
-                            window.open(`mpv://${originalVideoUrl}`, '_blank');
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='MPV'
-                      >
-                        <img
-                          src='/players/mpv.png'
-                          alt='MPV'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          MPV
-                        </span>
-                      </button>
-
-                      {/* MX Player */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (originalVideoUrl) {
-                            window.open(
-                              `intent://${originalVideoUrl}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(
-                                currentSource?.name || '直播'
-                              )};end`,
-                              '_blank'
-                            );
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='MX Player'
-                      >
-                        <img
-                          src='/players/mxplayer.png'
-                          alt='MX Player'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          MX Player
-                        </span>
-                      </button>
-
-                      {/* nPlayer */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (originalVideoUrl) {
-                            window.open(`nplayer-${originalVideoUrl}`, '_blank');
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='nPlayer'
-                      >
-                        <img
-                          src='/players/nplayer.png'
-                          alt='nPlayer'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          nPlayer
-                        </span>
-                      </button>
-
-                      {/* IINA */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (originalVideoUrl) {
-                            window.open(
-                              `iina://weblink?url=${encodeURIComponent(originalVideoUrl)}`,
-                              '_blank'
-                            );
-                          }
-                        }}
-                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
-                        title='IINA'
-                      >
-                        <img
-                          src='/players/iina.png'
-                          alt='IINA'
-                          className='w-4 h-4 flex-shrink-0'
-                        />
-                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
-                          IINA
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* 直播信息显示 */}
-              {streamInfo && (streamInfo.name || streamInfo.title) && (
-                <div className='mt-3 px-2'>
-                  <div className='space-y-1.5'>
-                    {streamInfo.title && (
-                      <div className='text-lg font-medium text-black dark:text-white line-clamp-2'>
-                        {streamInfo.title}
-                      </div>
-                    )}
-                    {streamInfo.name && (
-                      <div className='text-base text-black dark:text-white'>
-                        {streamInfo.name}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className={`h-[300px] lg:h-full md:overflow-hidden transition-all duration-300 ease-in-out ${isChannelListCollapsed ? 'md:col-span-1 lg:hidden lg:opacity-0 lg:scale-95' : 'md:col-span-1 lg:opacity-100 lg:scale-100'}`}>
-              <div className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
-                <div className='flex mb-1 -mx-6 flex-shrink-0'>
-                  <div
-                    onClick={() => setActiveTab('rooms')}
-                    className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium ${activeTab === 'rooms' ? 'text-green-600 dark:text-green-400' : 'text-gray-700 hover:text-green-600 bg-black/5 dark:bg-white/5 dark:text-gray-300 dark:hover:text-green-400 hover:bg-black/3 dark:hover:bg-white/3'}`}
-                  >
-                    房间
-                  </div>
-                  <div
-                    onClick={() => setActiveTab('platforms')}
-                    className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium ${activeTab === 'platforms' ? 'text-green-600 dark:text-green-400' : 'text-gray-700 hover:text-green-600 bg-black/5 dark:bg-white/5 dark:text-gray-300 dark:hover:text-green-400 hover:bg-black/3 dark:hover:bg-white/3'}`}
-                  >
-                    平台
-                  </div>
-                </div>
-
-                {activeTab === 'rooms' && (
-                  <div className='flex-1 overflow-y-auto space-y-2 pb-4 mt-4'>
-                    {selectedPlatform && (
-                      <div className='mb-3 flex items-center justify-between px-2 py-2 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800'>
-                        <div className='flex items-center gap-2'>
-                          <span className='text-xs text-green-700 dark:text-green-300'>筛选平台:</span>
-                          <span className='text-sm font-medium text-green-800 dark:text-green-200'>
-                            {selectedPlatform === 'huya' ? '虎牙' : selectedPlatform === 'bilibili' ? '哔哩哔哩' : selectedPlatform === 'douyin' ? '抖音' : selectedPlatform}
-                          </span>
-                        </div>
-                        <button
-                          onClick={clearPlatformFilter}
-                          className='text-xs text-green-700 dark:text-green-300 hover:text-green-900 dark:hover:text-green-100 underline'
-                        >
-                          清除筛选
-                        </button>
-                      </div>
-                    )}
-                    {filteredSources.length > 0 ? (
-                      filteredSources.map((source) => {
-                        const isActive = source.key === currentSource?.key;
-                        return (
-                          <button
-                            key={source.key}
-                            onClick={() => handleSourceClick(source)}
-                            disabled={webLiveSync.shouldDisableControls}
-                            className={`w-full p-3 rounded-lg text-left transition-all duration-200 ${isActive ? 'bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700' : 'hover:bg-gray-100 dark:hover:bg-gray-700'} ${webLiveSync.shouldDisableControls ? 'opacity-50 cursor-not-allowed' : ''}`}
-                          >
-                            <div className='flex items-center gap-3'>
-                              <div className='w-10 h-10 bg-gray-300 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0'>
-                                <Radio className='w-5 h-5 text-gray-500' />
-                              </div>
-                              <div className='flex-1 min-w-0'>
-                                <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate'>{source.name}</div>
-                                <div className='text-xs text-gray-500 dark:text-gray-400 mt-1'>房间ID: {source.roomId}</div>
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })
+          <div className='ui-row ui-pb-bt'>
+            {isChannelListCollapsed && (
+              <span className='ui-only-d'>
+                <Btn
+                  icon={PanelRightOpen}
+                  onClick={() => setIsChannelListCollapsed(false)}
+                >
+                  打開{isInRoom ? '聊天' : '房間清單'}
+                </Btn>
+              </span>
+            )}
+            <Btn icon={Ellipsis} onClick={() => setPanel('more')}>
+              更多
+            </Btn>
+          </div>
+          {isInRoom && <RoomTools />}
+        </div>
+        <div className='ui-play-p'>
+          {isInRoom ? (
+            <Tabs
+              label='直播面板'
+              value={tab}
+              onChange={setActiveTab}
+              items={[
+                {
+                  value: 'chat',
+                  label:
+                    unread && tab !== 'chat' ? (
+                      <>
+                        聊天 <b className='ui-num'>{unreadText(unread)}</b>
+                      </>
                     ) : (
-                      <div className='flex flex-col items-center justify-center py-12 text-center'>
-                        <div className='w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4'>
-                          <Radio className='w-8 h-8 text-gray-400 dark:text-gray-600' />
-                        </div>
-                        <p className='text-gray-500 dark:text-gray-400 font-medium'>
-                          {selectedPlatform ? '该平台暂无可用房间' : '暂无可用房间'}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                      '聊天'
+                    ),
+                },
+                { value: 'rooms', label: '其他房間' },
+              ]}
+            />
+          ) : (
+            <h2 className='ui-pb-one'>其他房間</h2>
+          )}
+          <div className='ui-play-b'>
+            {tab === 'chat' && watchRoom?.currentRoom && (
+              <>
+                <Act
+                  className='ui-pb-room'
+                  href={roomHref(watchRoom.currentRoom, watchRoom.isOwner)}
+                >
+                  <Users className='ui-ic' aria-hidden />
+                  <span>
+                    和「{watchRoom.currentRoom.name}」的{' '}
+                    <span className='ui-num'>{watchRoom.members.length}</span>{' '}
+                    個人一起看
+                  </span>
+                  <ChevronRight className='ui-ic' aria-hidden />
+                </Act>
+                <RoomPeople />
+                <RoomChat />
+              </>
+            )}
+            {tab === 'rooms' && (
+              <>
+                {locked && (
+                  <p className='ui-pb-none'>觀影室裡由房主選房間。</p>
                 )}
-
-                {activeTab === 'platforms' && (
-                  <div className='flex flex-col h-full mt-4'>
-                    <div className='flex-1 overflow-y-auto space-y-2 pb-20'>
-                      {platforms.length > 0 ? (
-                        platforms.map((platform) => (
-                          <button
-                            key={platform}
-                            onClick={() => handlePlatformClick(platform)}
-                            disabled={webLiveSync.shouldDisableControls}
-                            className={`w-full flex items-start gap-3 px-2 py-3 rounded-lg bg-gray-200/50 dark:bg-white/10 hover:bg-gray-300/50 dark:hover:bg-white/20 transition-all duration-200 cursor-pointer ${webLiveSync.shouldDisableControls ? 'opacity-50 cursor-not-allowed' : ''}`}
-                          >
-                            <div className='w-12 h-12 bg-gray-200 dark:bg-gray-600 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden'>
-                              {platform === 'huya' ? (
-                                <img src='https://hd.huya.com/favicon.ico' alt='虎牙' className='w-8 h-8' />
-                              ) : platform === 'bilibili' ? (
-                                <img src='https://www.bilibili.com/favicon.ico' alt='哔哩哔哩' className='w-8 h-8' />
-                              ) : platform === 'douyin' ? (
-                                <img src='https://lf1-cdn-tos.bytegoofy.com/goofy/ies/douyin_web/public/favicon.ico' alt='抖音' className='w-8 h-8' />
-                              ) : (
-                                <Radio className='w-6 h-6 text-gray-500' />
-                              )}
-                            </div>
-                            <div className='flex-1 min-w-0 text-left'>
-                              <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate'>
-                                {platform === 'huya' ? '虎牙' : platform === 'bilibili' ? '哔哩哔哩' : platform === 'douyin' ? '抖音' : platform}
-                              </div>
-                              <div className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                                {sources.filter(s => s.platform === platform).length} 个房间
-                              </div>
-                            </div>
-                          </button>
-                        ))
-                      ) : (
-                        <div className='flex flex-col items-center justify-center py-12 text-center'>
-                          <div className='w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4'>
-                            <Radio className='w-8 h-8 text-gray-400 dark:text-gray-600' />
-                          </div>
-                          <p className='text-gray-500 dark:text-gray-400 font-medium'>暂无可用平台</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                {others.length ? (
+                  <List className='ui-pb-rl'>
+                    {others.map((s) => (
+                      <RoomRow key={s.key} room={s} disabled={locked} />
+                    ))}
+                  </List>
+                ) : (
+                  <p className='ui-pb-none'>目前只有這一間房間。</p>
                 )}
-              </div>
-            </div>
+              </>
+            )}
           </div>
         </div>
+        {/* 右邊已經列出其他房間時，下面就不再列一次 */}
+        {others.length > 0 && (tab === 'chat' || isChannelListCollapsed) && (
+          <div className='ui-only-d ui-pb-below'>
+            <Sec title='其他房間' more='/web-live'>
+              <div className='ui-grid ui-pb-rooms'>
+                {others.slice(0, 4).map((s) => (
+                  <RoomCard key={s.key} room={s} disabled={locked} />
+                ))}
+              </div>
+            </Sec>
+          </div>
+        )}
       </div>
+      <LiveMore
+        panel={panel}
+        onPanel={setPanel}
+        name={title}
+        // 觀影室裡由房主控制，不給各自跳出去開
+        url={isInRoom ? undefined : originalVideoUrl}
+        webUrl={webUrl}
+        video={() => artPlayerRef.current?.video}
+        folded={isChannelListCollapsed}
+        foldName={isInRoom ? '聊天' : '房間清單'}
+        onFold={() => {
+          setIsChannelListCollapsed(!isChannelListCollapsed);
+          setPanel('');
+        }}
+      />
     </PageLayout>
   );
 }

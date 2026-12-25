@@ -1,7 +1,13 @@
 .ui-mg .ui-zone {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+}
+.ui-mg .ui-zr {
+  margin-left: auto;
+}
+/* 剛按下安全模式：不等伺服器，先把內容藏起來；開關自己在 ui-mg-hide 外面，可以再按 */
+[data-mg-hide] :is(.ui-mg .ui-page, .ui-mg-hide) {
+  visibility: hidden;
 }
 .ui-mg-gap {
   margin: 12px 0;
@@ -13,6 +19,10 @@
   color: inherit;
   margin: 0;
 }
+.ui-sec .ui-mg-fq {
+  max-width: 640px;
+  margin-top: 12px;
+}
 .ui-mg-tb {
   gap: 6px;
 }
@@ -21,6 +31,9 @@
 }
 .ui-mg-more {
   margin-top: 20px;
+}
+.ui-mg-end {
+  text-align: center;
 }
 .ui-mg-mid {
   display: grid;
@@ -46,11 +59,6 @@
 .ui-mg-fgs {
   margin-bottom: 16px;
 }
-.ui-mg-ad {
-  display: grid;
-  gap: 12px;
-  margin-bottom: 16px;
-}
 .ui-mg-af {
   display: grid;
   gap: 10px;
@@ -58,10 +66,6 @@
 }
 .ui-mg-bar b {
   white-space: nowrap;
-}
-.ui-mg-nw:not(:has(td input[type='checkbox']:not([role]):checked))
-  + .ui-mg-bar {
-  display: none;
 }
 .ui-mg-at .ui-see {
   min-height: 40px;
@@ -79,8 +83,11 @@
 .ui-mg-sb .ui-fd-b {
   min-width: 0;
 }
-.ui-mg-sb .ui-only-m .ui-sel {
+.ui-mg-sb .ui-sel {
   width: 100%;
+}
+.ui-mg-ct .ui-sel .ui-ic {
+  margin-left: auto;
 }
 .ui-mg-p {
   display: grid;
@@ -108,6 +115,9 @@
 .ui-mg-2 > * {
   min-width: 0;
 }
+:is(.ui-mg-2, .ui-mg-more) .ui-note {
+  margin-bottom: 16px;
+}
 .ui-mg-hit .ui-btn {
   justify-content: flex-start;
   padding: 0;
@@ -133,6 +143,7 @@
   font-weight: 600;
 }
 .ui-mg-by .ui-dim {
+  flex: none;
   font-weight: 400;
 }
 .ui-mg-by .ui-ic {
@@ -141,7 +152,7 @@
   color: var(--ink2);
   margin-left: -4px;
 }
-.ui-ds > p {
+.ui-ds:not(.ui-all) > p {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -151,31 +162,19 @@
   padding: 0;
   color: var(--accentText);
 }
-.ui-mg-fo .ui-fold-b {
-  padding: 0;
-  gap: 0;
-}
-.ui-mg-fo .ui-list {
-  border: 0;
-  border-radius: 0;
-}
-.ui-mg-bk[hidden],
-.ui-mg-lo[hidden],
-.ui-mg-row[hidden] {
-  display: none;
-}
-/* 共幾筆：數畫面上還在的那幾列，刪掉一筆就少一；那天全刪光，日期也收起來 */
-.ui-mg-day:not(:has(.ui-mg-row:not([hidden]))) {
-  display: none;
-}
-.ui-mg-hs {
-  counter-reset: mg-row;
-}
-.ui-mg-hs .ui-mg-row {
-  counter-increment: mg-row;
-}
-.ui-mg-ct0 .ui-num::before {
-  content: counter(mg-row);
+/* 紀錄裡沒有封面的書：封面的位置寫書名，蓋住沒有圖的圖示 */
+.ui-mg-nm {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  padding: 4px;
+  overflow: hidden;
+  background: var(--surface2);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .ui-mg-ch.ui-on {
   flex-wrap: wrap;
@@ -184,6 +183,15 @@
 }
 .ui-mg-ch .ui-bar {
   width: 100%;
+}
+/* 三位數的話數放得下，不會折成兩行 */
+.ui-mg-chl .ui-n {
+  width: auto;
+  min-width: 2rem;
+  white-space: nowrap;
+}
+.ui-mg-chl .ui-ep + .ui-ep::before {
+  left: calc(26px + 2rem);
 }
 .ui-mg-row > :is(a, button):first-child {
   flex: 1;
@@ -205,6 +213,15 @@
 }
 .ui-mg-row.ui-on .ui-li-t span {
   color: inherit;
+}
+.ui-mg-sm {
+  display: block;
+}
+/* 長按是開選單，不要跳出瀏覽器自己的連結選單或選字 */
+.ui-mg-press {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .ui-mg-m {
   display: flex;
@@ -238,10 +255,6 @@
 .ui-mg-bk + .ui-mg-bk,
 .ui-mg-lo + .ui-mg-lo {
   border-top: 1px solid var(--line);
-}
-.ui-mg-bk[hidden]:first-child + .ui-mg-bk,
-.ui-mg-lo[hidden]:first-child + .ui-mg-lo {
-  border-top: 0;
 }
 .ui-mg-bk > :is(a, button) {
   display: grid;
@@ -279,20 +292,134 @@
   background: var(--bg);
   position: relative;
 }
-.ui-mg-pg {
-  display: block;
+/* 連點兩下是放大圖片，不能讓瀏覽器先拿去放大整頁或選字 */
+.ui-mg-in,
+.ui-mg-in img,
+.ui-mg-z,
+.ui-mg-z img {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* 只給鍵盤和讀屏用：控制列平常是點畫面叫出來的 */
+.ui-mg-kb {
+  position: fixed;
+  left: 8px;
+  top: calc(8px + var(--safe-top));
+  z-index: 30;
+}
+.ui-mg-kb:not(:focus-visible) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* 往下捲 */
+.ui-mg-v {
+  display: flex;
+  flex-direction: column;
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-top: var(--safe-top);
+}
+.ui-mg-v .ui-mg-pg {
   width: 100%;
   height: auto;
-  font: 700 14px/1 sans-serif;
 }
-.ui-mg-ps {
-  display: block;
+.ui-mg-v.ui-org .ui-mg-f {
+  overflow-x: auto;
 }
-.ui-mg-ps.ui-only-d {
+.ui-mg-v.ui-org .ui-mg-pg {
+  width: auto;
+  max-width: none;
+  margin-inline: auto;
+}
+/* 左右滑：每一格就是一個螢幕寬 */
+.ui-mg-h {
+  display: flex;
+  height: 100dvh;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.ui-mg-h::-webkit-scrollbar {
   display: none;
 }
-.ui-mg-ps .ui-mg-pg + .ui-mg-pg {
-  margin-top: 8px;
+.ui-mg-h > * {
+  direction: ltr;
+  flex: none;
+  width: 100%;
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  overflow: auto;
+  padding-top: var(--safe-top);
+  scroll-snap-align: center;
+  /* 滑得再快也只過一頁 */
+  scroll-snap-stop: always;
+}
+.ui-mg-h .ui-mg-pg {
+  max-height: 100%;
+}
+/* 一次一頁、一次兩頁：整頁放進畫面 */
+.ui-mg-s {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding-top: var(--safe-top);
+}
+.ui-mg-s .ui-mg-f {
+  direction: ltr;
+  max-width: 100%;
+}
+.ui-mg-s.ui-two .ui-mg-f {
+  max-width: 50%;
+}
+.ui-mg-s .ui-mg-pg {
+  max-height: calc(100dvh - var(--safe-top));
+}
+.ui-mg-s .ui-mg-f:has(.ui-mg-ld, .ui-mg-bad) {
+  flex: 1 1 100%;
+}
+.ui-mg-s.ui-two .ui-mg-f:has(.ui-mg-ld, .ui-mg-bad) {
+  flex-basis: 50%;
+}
+/* 直放的手機：貼滿寬度，兩頁上下疊（閱讀器的 TALL_SCREEN 用同一個條件） */
+@media (max-aspect-ratio: 7/10) {
+  .ui-mg-s.ui-mg-s .ui-mg-f {
+    flex: none;
+    width: 100%;
+    max-width: 100%;
+  }
+  .ui-mg-s .ui-mg-pg {
+    width: 100%;
+    max-height: none;
+  }
+}
+.ui-mg-s.ui-org .ui-mg-f {
+  overflow-x: auto;
+}
+.ui-mg-in .ui-org .ui-mg-pg {
+  width: auto;
+  max-width: none;
+  max-height: none;
+}
+.ui-mg-ld {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 50dvh;
+  font-size: 0.875rem;
+  color: var(--ink2);
 }
 .ui-mg-no {
   position: fixed;
@@ -330,16 +457,18 @@
 .ui-mg-top .ui-ht {
   max-width: 56vw;
 }
+/* 提示原本在下面，會蓋住下面那一列的按鈕 */
+body:has(.ui-mg-bot) .ui-toast {
+  top: calc(68px + var(--safe-top));
+  bottom: auto;
+}
 .ui-mg-tap {
   padding-top: 4px;
   text-align: center;
   font-size: 0.875rem;
   color: var(--ink2);
 }
-.ui-mg-rd:has(.ui-mg-top) .ui-mg-ps.ui-only-m {
-  padding-top: calc(57px + var(--safe-top));
-}
-.ui-big .ui-mg-tn .ui-ic {
+html[data-size='xl'] .ui-mg-tn .ui-ic {
   display: none;
 }
 .ui-mg-bot {
@@ -366,7 +495,8 @@
 }
 .ui-mg-tl {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   margin-top: 8px;
 }
 .ui-mg-tl .ui-tool {
@@ -426,6 +556,34 @@
   gap: 10px;
   margin-bottom: 10px;
 }
+.ui-mg-ch {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+}
+/* 字放到最大：話名不切掉，頁數和日期放不下就換到下一行 */
+html[data-size='xl'] .ui-mg-chl .ui-ep {
+  flex-wrap: wrap;
+}
+html[data-size='xl'] .ui-mg-chl .ui-t {
+  flex-basis: 9rem;
+  white-space: normal;
+}
+html[data-size='xl'] .ui-mg-chl .ui-s {
+  margin-inline-start: auto;
+}
+.ui-mg-bot .ui-tool b {
+  text-align: center;
+}
+.ui-mg-sk .ui-ep i {
+  flex: 1;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--surface2);
+}
+.ui-mg-ask {
+  display: grid;
+  gap: 10px;
+}
 .ui-mg-en .ui-mg-ps {
   height: 44dvh;
   overflow: hidden;
@@ -434,17 +592,30 @@
 }
 .ui-mg-en .ui-mg-pg {
   flex: none;
+  width: 100%;
+  height: auto;
 }
+/* 下面留的空是控制列的高度，打開時才不會蓋住按鈕 */
 .ui-mg-eb {
   display: grid;
   gap: 12px;
-  padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+  width: 100%;
+  max-width: 432px;
+  margin-inline: auto;
+  padding: 24px 16px calc(240px + env(safe-area-inset-bottom));
   text-align: center;
 }
 .ui-mg-e2 {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
+}
+/* 並排時後面那顆吃掉剩的寬度，字大到折成兩行時各自拉滿 */
+.ui-mg-e2 > * {
+  flex: 1 0 auto;
+}
+.ui-mg-e2 > :last-child {
+  flex-grow: 99;
 }
 .ui-mg-bk1 {
   position: absolute;
@@ -458,41 +629,50 @@
   place-items: center;
   padding: 0 16px;
 }
-.ui-mg-ct1 .ui-bar {
+.ui-mg-wt .ui-bar {
   width: 220px;
 }
-.ui-mg-ct1 .ui-bar i {
+.ui-mg-wt .ui-bar i {
+  width: 33%;
   background: var(--accent);
 }
-.ui-mg-ct1 .ui-acts {
+.ui-mg-wt .ui-acts {
   flex-direction: column;
   align-items: center;
   gap: 18px;
 }
-.ui-mg-pf .ui-mg-ps {
-  height: 40dvh;
-  overflow: hidden;
-  display: flex;
-  align-items: flex-end;
-}
-.ui-mg-pf .ui-mg-pg {
-  flex: none;
-}
 .ui-mg-bad {
   display: grid;
   place-items: center;
+  width: 100%;
   min-height: 56dvh;
-  margin-top: 8px;
   background: var(--surface);
 }
-.ui-mg-zo {
-  height: 100dvh;
-  overflow: hidden;
+:is(.ui-mg-h, .ui-mg-s) .ui-mg-bad {
+  min-height: 100dvh;
 }
-.ui-mg-zo .ui-mg-pg {
-  width: 250%;
+.ui-mg-z {
+  position: fixed;
+  inset: 0;
+}
+.ui-mg-zb,
+.ui-mg-zs {
+  position: absolute;
+  inset: 0;
+}
+.ui-mg-zb {
+  background: var(--bg);
+}
+.ui-mg-zs {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ui-mg-zs > div {
+  position: relative;
+}
+.ui-mg-zs img {
+  position: absolute;
   max-width: none;
-  margin: -60% 0 0 -70%;
 }
 .ui-mg-zx {
   position: fixed;
@@ -531,10 +711,6 @@
     grid-template-columns: 1fr 1fr;
     gap: 6px 32px;
   }
-  .ui-mg-ad {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
   .ui-mg-af {
     grid-template-columns: 280px 1fr;
     align-items: center;
@@ -572,11 +748,8 @@
     display: flex;
     gap: 24px;
   }
-  .ui-ds > p {
+  .ui-ds:not(.ui-all) > p {
     display: block;
-  }
-  .ui-ds .ui-btn {
-    display: none;
   }
   .ui-chs .ui-sec {
     margin-top: 20px;
@@ -591,10 +764,11 @@
   .ui-chs .ui-ep:not(.ui-fold, :nth-child(3n + 2)) {
     border-left: 1px solid var(--line);
   }
-  .ui-chs .ui-mg-nf .ui-ep:nth-child(3n + 2) {
+  /* 最上面沒有「都看完了」那一列時，每列第一格往前移一格 */
+  .ui-chs .ui-list:not(:has(> .ui-fold:first-child)) .ui-ep:nth-child(3n + 2) {
     border-left: 1px solid var(--line);
   }
-  .ui-chs .ui-mg-nf .ui-ep:nth-child(3n + 1) {
+  .ui-chs .ui-list:not(:has(> .ui-fold:first-child)) .ui-ep:nth-child(3n + 1) {
     border-left: 0;
   }
   .ui-chs .ui-ep::before {
@@ -608,9 +782,14 @@
   .ui-chs .ui-sec-h .ui-tabs:not(.ui-seg) {
     flex: 1;
   }
-  .ui-chs .ui-sec-h .ui-seg {
+  /* 下面那行進度說明比按鈕長時，按鈕要跟著一樣寬 */
+  .ui-mg .ui-fa-go .ui-btn {
+    width: 100%;
+  }
+  .ui-chs .ui-sec-h > .ui-tabs.ui-seg {
     width: 240px;
     order: 3;
+    margin: 0 0 0 auto;
   }
   .ui-mg-sh {
     display: grid;
@@ -669,22 +848,6 @@
   }
   .ui-mg-hs .ui-li::before {
     left: 0;
-  }
-  .ui-mg-ps.ui-only-m {
-    display: none !important;
-  }
-  .ui-mg-ps.ui-two {
-    display: flex;
-    justify-content: center;
-    height: 100dvh;
-  }
-  .ui-mg-ps.ui-two .ui-mg-pg {
-    width: auto;
-    height: 100%;
-    margin: 0;
-  }
-  .ui-mg-ps.ui-two .ui-mg-pg:nth-child(n + 3) {
-    display: none;
   }
   .ui-mg-top {
     grid-template-columns: auto auto minmax(0, 1fr);
@@ -755,26 +918,15 @@
   .ui-mg-en .ui-mg-ps {
     height: 100dvh;
   }
-  .ui-mg-en .ui-mg-pg,
-  .ui-mg-pf .ui-mg-pg {
+  .ui-mg-en .ui-mg-pg {
     height: 100%;
     width: auto;
   }
-  .ui-mg-pf {
-    display: flex;
-    justify-content: center;
+  .ui-mg-eb {
+    padding-bottom: 120px;
   }
-  .ui-mg-pf .ui-mg-ps {
-    height: 100dvh;
-  }
-  .ui-mg-bad {
-    width: 600px;
-    min-height: 100dvh;
-    margin: 0;
-  }
-  .ui-mg-zo .ui-mg-pg {
-    width: 120%;
-    margin: -30% 0 0 -8%;
+  .ui-mg-en .ui-mg-eb {
+    padding-block: 80px;
   }
   .ui-mg-mid {
     max-width: 720px;

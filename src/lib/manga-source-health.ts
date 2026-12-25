@@ -98,38 +98,21 @@ export function recordMangaSourceHealth(
   return next;
 }
 
-/** 給選單顯示用的短標籤 */
-export function formatMangaSourceHealth(
-  health: MangaSourceHealth | undefined
-): string | null {
-  if (!health) return null;
-  // 逾時與失效分開講：前者是「這次太慢」，後者是「這個來源不能用」。
-  if (health.failed) return health.timedOut ? '逾時' : '失效';
-  if (typeof health.elapsedMs !== 'number') return null;
-  if (health.elapsedMs < 1500) return `${(health.elapsedMs / 1000).toFixed(1)}s`;
-  return `${(health.elapsedMs / 1000).toFixed(1)}s 慢`;
-}
-
 /** 選單項目要顯示的狀態；tone 決定顏色，label 是文字 */
 export interface MangaSourceStatusLabel {
   label: string;
   tone: 'good' | 'slow' | 'bad';
-  /** 資料是管理員測的（authoritative）還是本機被動累積的 */
-  source: 'probe' | 'passive';
 }
 
-/** probe 的單一能力結果 → 標籤；probe 缺席回 null */
-function fromProbe(
-  ok: boolean,
-  ms: number
-): MangaSourceStatusLabel {
-  if (!ok) return { label: '失效', tone: 'bad', source: 'probe' };
+const UNREACHABLE: MangaSourceStatusLabel = { label: '連不上', tone: 'bad' };
+
+const speedLabel = (ms: number): MangaSourceStatusLabel => {
+  const fast = ms < 1500;
   return {
-    label: ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`,
-    tone: ms < 1500 ? 'good' : 'slow',
-    source: 'probe',
+    label: [fast ? '快' : '慢', `${(ms / 1000).toFixed(1)} 秒`].join('　'),
+    tone: fast ? 'good' : 'slow',
   };
-}
+};
 
 /**
  * 推薦頁（熱門／最新瀏覽）的來源燈號。
@@ -144,7 +127,7 @@ export function formatMangaPopularStatus(
   probe: MangaSourceProbeSummary | undefined
 ): MangaSourceStatusLabel | null {
   if (!probe) return null;
-  return fromProbe(probe.popularOk, probe.popularMs);
+  return probe.popularOk ? speedLabel(probe.popularMs) : UNREACHABLE;
 }
 
 /**
@@ -162,13 +145,14 @@ export function formatMangaSearchStatus(
   probe: MangaSourceProbeSummary | undefined,
   health: MangaSourceHealth | undefined
 ): MangaSourceStatusLabel | null {
-  if (probe) return fromProbe(probe.searchOk, probe.searchMs);
-
-  const passive = formatMangaSourceHealth(health);
-  if (!passive) return null;
-  return {
-    label: passive,
-    tone: health?.failed ? (health.timedOut ? 'slow' : 'bad') : 'good',
-    source: 'passive',
-  };
+  if (probe) {
+    return probe.searchOk ? speedLabel(probe.searchMs) : UNREACHABLE;
+  }
+  // 太慢和連不上分開講：前者是「上次沒等到」，後者是「這個來源不能用」
+  if (health?.failed) {
+    return health.timedOut ? { label: '上次等太久', tone: 'slow' } : UNREACHABLE;
+  }
+  return typeof health?.elapsedMs === 'number'
+    ? speedLabel(health.elapsedMs)
+    : null;
 }

@@ -1,26 +1,10 @@
 'use client';
 
-import {
-  BookOpen,
-  ChevronRight,
-  ChevronUp,
-  Gauge,
-  Headphones,
-  Loader2,
-  Moon,
-  Pause,
-  Play,
-  SkipBack,
-  SkipForward,
-  Square,
-  Sun,
-  Volume2,
-  Waves,
-  X,
-} from 'lucide-react';
+import { BookX, ExternalLink, FileText, LoaderCircle } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+
+import '@/styles/ui/books.css';
 
 import { saveBookReadRecord } from '@/lib/book.db.client';
 import {
@@ -28,46 +12,47 @@ import {
   BookChapterContent,
   BookReadManifest,
   BookReadRecord,
-  BookTtsProgress,
-  BookTtsVoice,
 } from '@/lib/book.types';
 import {
   buildBookCacheKey,
+  deleteCachedBookFile,
   enforceBookCacheLimit,
   getCachedBookFile,
   putCachedBookFile,
   touchCachedBookFile,
 } from '@/lib/book-cache.client';
 import {
+  BookRouteCacheItem,
+  buildBookDetailPath,
   cacheBookDetail,
   getBookRouteCache,
 } from '@/lib/book-route-cache.client';
-import {
-  buildBookTtsCacheKey,
-  enforceBookTtsCacheLimit,
-  getCachedBookTtsChunk,
-  putCachedBookTtsChunk,
-  touchCachedBookTtsChunk,
-} from '@/lib/book-tts-cache.client';
-import {
-  getBookTtsProgress,
-  saveBookTtsProgress,
-} from '@/lib/book-tts-progress.client';
-import { cn } from '@/lib/cn';
 
+import { Btn, Empty, toast } from '@/components/ui';
+
+import { chapterHtml } from './chapter-html';
+import { watchPastEnd } from './past-end';
 import {
-  LIBRARY_BUTTON,
-  LIBRARY_FIELD,
-  LIBRARY_GHOST_BUTTON,
-  LIBRARY_MUTED,
-  LIBRARY_PAGE,
-  LIBRARY_PROGRESS_BAR,
-  LIBRARY_PROGRESS_TRACK,
-  READER_ICON_BUTTON,
-  READER_PLAY_BUTTON,
-  READER_SHEET,
-  READER_SLIDER,
-} from '@/components/media/library';
+  ChapterEnd,
+  openHint,
+  Opening,
+  ReaderFrame,
+  ReadFailed,
+  SettingsSheet,
+  TocSheet,
+  useReaderPanel,
+  VoiceSheet,
+} from './ReaderFrame';
+import { ReaderMode, ReaderSettings, useReaderSettings } from './settings';
+import {
+  chapterStops,
+  isSameTocTarget,
+  normalizeHrefForMatch,
+  stopAt,
+  tocChapters,
+  TocItem,
+} from './toc';
+import { useBookTts } from './useBookTts';
 
 declare global {
   interface Window {
@@ -77,28 +62,39 @@ declare global {
 }
 
 interface EpubLocation {
-  start?: { cfi?: string; href?: string; displayed?: { chapter?: string } };
+  start?: {
+    cfi?: string;
+    href?: string;
+    index?: number;
+    displayed?: { chapter?: string };
+  };
   end?: { cfi?: string };
-}
-
-interface TocItem {
-  id?: string;
-  label: string;
-  href: string;
-  subitems?: TocItem[];
 }
 
 interface EpubNavigation {
   toc?: TocItem[];
 }
 
-interface EpubThemes {
-  fontSize?: (value: string) => void;
-  default?: (styles: Record<string, Record<string, string>>) => void;
-  override?: (name: string, value: string) => void;
+interface EpubSection {
+  href: string;
+  /** 讀過的章節才有 */
+  document?: Document;
+  prev?: () => EpubSection | undefined;
+  next?: () => EpubSection | undefined;
+}
+
+interface EpubContents {
+  document: Document;
+  cfiFromRange: (range: Range) => string;
+}
+
+interface EpubView {
+  /** 字變多變少後，把這一章的書頁撐到剛好 */
+  expand: () => void;
 }
 
 interface EpubBookInstance {
+  on?: (event: 'openFailed', callback: () => void) => void;
   renderTo: (
     element: HTMLElement,
     options: Record<string, string | boolean>
@@ -111,55 +107,33 @@ interface EpubBookInstance {
     navigation?: Promise<EpubNavigation>;
   };
   navigation?: EpubNavigation;
+  spine?: {
+    spineItems?: EpubSection[];
+    get: (target?: number | string) => EpubSection | null;
+    hooks?: {
+      content: { register: (hook: (page: Document) => void) => void };
+    };
+  };
   ready?: Promise<unknown>;
   destroy?: () => void;
 }
 
 interface EpubRendition {
   display: (target?: string) => Promise<void>;
-  on: (event: 'relocated', callback: (location: EpubLocation) => void) => void;
-  currentLocation?: () => EpubLocation;
+  on: {
+    (event: 'relocated', callback: (location: EpubLocation) => void): void;
+    (event: 'click', callback: (event: MouseEvent) => void): void;
+  };
+  getContents?: () => EpubContents[];
+  getRange?: (cfi: string) => Range | undefined;
+  views?: () => { forEach: (visit: (view: EpubView) => void) => void };
+  reportLocation?: () => void;
+  /** 還沒開始排版時沒有 */
+  manager?: unknown;
+  resize?: () => void;
   prev?: () => void;
   next?: () => void;
   destroy?: () => void;
-  themes?: EpubThemes;
-}
-
-type ReaderTheme = 'light' | 'sepia' | 'dark';
-type ReaderMode = 'paginated' | 'scrolled';
-type FileLoadState =
-  | 'preparing'
-  | 'checking-cache'
-  | 'downloading'
-  | 'opening'
-  | 'ready';
-
-interface ReaderSettings {
-  fontSize: number;
-  lineHeight: number;
-  theme: ReaderTheme;
-  mode: ReaderMode;
-}
-
-interface TtsChunk {
-  index: number;
-  text: string;
-  start: number;
-  end: number;
-}
-
-interface TtsSettings {
-  voice: string;
-  rate: string;
-  pitch: string;
-  volume: string;
-  autoPlayNext: boolean;
-}
-
-interface TtsVoicesCache {
-  voices: BookTtsVoice[];
-  defaults?: Partial<TtsSettings>;
-  savedAt: number;
 }
 
 interface ScrolledReadingPosition {
@@ -170,102 +144,9 @@ interface ScrolledReadingPosition {
   updatedAt: number;
 }
 
-type TtsStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
-
-const SETTINGS_STORAGE_KEY = 'books_epub_reader_settings';
 const SCROLLED_POSITION_STORAGE_KEY = 'books_epub_scrolled_positions';
-const TTS_SETTINGS_STORAGE_KEY = 'books_tts_settings';
-const TTS_VOICES_STORAGE_KEY = 'books_tts_voices_cache';
-const DEFAULT_SETTINGS: ReaderSettings = {
-  fontSize: 100,
-  lineHeight: 1.7,
-  theme: 'light',
-  mode: 'paginated',
-};
-const DEFAULT_TTS_SETTINGS: TtsSettings = {
-  voice: '',
-  rate: '+0%',
-  pitch: '+0Hz',
-  volume: '+0%',
-  autoPlayNext: true,
-};
 const SAVE_INTERVAL_MS = 10000;
 const CHAPTER_SAVE_INTERVAL_MS = 20000;
-const TTS_RATE_STEPS = [-20, -10, 0, 10, 20, 35];
-const TTS_PITCH_STEPS = [-10, 0, 10, 20];
-const TTS_VOLUME_STEPS = [-10, 0, 10, 20];
-
-const THEME_STYLES: Record<
-  ReaderTheme,
-  { bodyBg: string; bodyColor: string; panelBg: string }
-> = {
-  // 与 tailwind 的 colors.library 同一套暖纸色：浅色是纸，护眼是更暖的纸，深色是墨。
-  light: { bodyBg: '#fdfbf6', bodyColor: '#2a241d', panelBg: '#fdfbf6' },
-  sepia: { bodyBg: '#f5f0e6', bodyColor: '#3b322a', panelBg: '#f5f0e6' },
-  dark: { bodyBg: '#13100d', bodyColor: '#ece3d5', panelBg: '#13100d' },
-};
-
-function loadTtsSettings(): TtsSettings {
-  if (typeof window === 'undefined') return DEFAULT_TTS_SETTINGS;
-  try {
-    const raw = localStorage.getItem(TTS_SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_TTS_SETTINGS;
-    return {
-      ...DEFAULT_TTS_SETTINGS,
-      ...(JSON.parse(raw) as Partial<TtsSettings>),
-    };
-  } catch {
-    return DEFAULT_TTS_SETTINGS;
-  }
-}
-
-function loadCachedTtsVoices(): TtsVoicesCache | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(TTS_VOICES_STORAGE_KEY);
-    if (!raw) return null;
-    const cache = JSON.parse(raw) as Partial<TtsVoicesCache>;
-    if (!Array.isArray(cache.voices) || cache.voices.length === 0) return null;
-    return {
-      voices: cache.voices,
-      defaults: cache.defaults || {},
-      savedAt: typeof cache.savedAt === 'number' ? cache.savedAt : 0,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function saveCachedTtsVoices(cache: Omit<TtsVoicesCache, 'savedAt'>) {
-  if (typeof window === 'undefined' || cache.voices.length === 0) return;
-  localStorage.setItem(
-    TTS_VOICES_STORAGE_KEY,
-    JSON.stringify({ ...cache, savedAt: Date.now() })
-  );
-}
-
-function applyTtsDefaults(
-  settings: TtsSettings,
-  defaults?: Partial<TtsSettings>
-): TtsSettings {
-  return {
-    ...settings,
-    voice: settings.voice || defaults?.voice || '',
-    rate: settings.rate || defaults?.rate || '+0%',
-    pitch: settings.pitch || defaults?.pitch || '+0Hz',
-    volume: settings.volume || defaults?.volume || '+0%',
-  };
-}
-
-function parseSignedNumber(value: string, _suffix: '%' | 'Hz') {
-  const match = value.match(/([+-]?\d+)(?:%|Hz)/);
-  if (!match) return 0;
-  return Number(match[1] || 0);
-}
-
-function formatSignedValue(value: number, suffix: '%' | 'Hz') {
-  return `${value >= 0 ? '+' : ''}${value}${suffix}`;
-}
 
 function loadScriptOnce(selector: string, src: string, errorMessage: string) {
   return new Promise<void>((resolve, reject) => {
@@ -295,7 +176,11 @@ function loadScriptOnce(selector: string, src: string, errorMessage: string) {
       script.dataset.loaded = 'true';
       resolve();
     };
-    script.onerror = () => reject(new Error(errorMessage));
+    script.onerror = () => {
+      // 留著壞掉的標籤，再試一次就會一直等它載入
+      script.remove();
+      reject(new Error(errorMessage));
+    };
     document.body.appendChild(script);
   });
 }
@@ -315,20 +200,6 @@ async function loadEpubScript() {
       'https://cdn.jsdelivr.net/npm/epubjs/dist/epub.min.js',
       'epub.js 加载失败'
     );
-  }
-}
-
-function loadReaderSettings(): ReaderSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...(JSON.parse(raw) as Partial<ReaderSettings>),
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
   }
 }
 
@@ -510,83 +381,27 @@ function getScrolledPositionFromRecord(
   };
 }
 
-function getWindowScrollMetrics() {
-  if (typeof window === 'undefined' || typeof document === 'undefined')
-    return null;
-  const root = document.scrollingElement || document.documentElement;
-  const scrollTop = Math.max(
-    0,
-    window.scrollY || root?.scrollTop || document.body?.scrollTop || 0
-  );
-  const scrollHeight = Math.max(
-    root?.scrollHeight || 0,
-    document.documentElement?.scrollHeight || 0,
-    document.body?.scrollHeight || 0
-  );
-  const clientHeight =
-    root?.clientHeight || document.documentElement?.clientHeight || window.innerHeight || 0;
-  const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
-  return { scrollTop, scrollHeight, clientHeight, maxScrollTop };
+/** 左右翻頁時字框自己捲；上下捲動時捲整頁，這個站捲的是 body */
+function getChapterScroller(node: HTMLDivElement | null) {
+  return node?.closest('.ui-flow') ? document.body : node;
 }
 
 function getChapterScrollMetrics(node: HTMLDivElement | null) {
-  const nodeScrollHeight = node?.scrollHeight || 0;
-  const nodeClientHeight = node?.clientHeight || 0;
-  const nodeScrollTop = Math.max(0, node?.scrollTop || 0);
-  const nodeMaxScrollTop = Math.max(0, nodeScrollHeight - nodeClientHeight);
-  const windowMetrics = getWindowScrollMetrics();
-
-  if (
-    windowMetrics &&
-    windowMetrics.maxScrollTop > 0 &&
-    (windowMetrics.scrollTop > 0 || nodeMaxScrollTop <= 0)
-  ) {
-    return windowMetrics;
-  }
-
+  const {
+    scrollTop = 0,
+    scrollHeight = 0,
+    clientHeight = 0,
+  } = getChapterScroller(node) ?? {};
   return {
-    scrollTop: nodeScrollTop,
-    scrollHeight: nodeScrollHeight,
-    clientHeight: nodeClientHeight,
-    maxScrollTop: nodeMaxScrollTop,
+    scrollTop: Math.max(0, scrollTop),
+    scrollHeight,
+    clientHeight,
+    maxScrollTop: Math.max(0, scrollHeight - clientHeight),
   };
 }
 
 function setChapterScrollTop(node: HTMLDivElement | null, top: number) {
-  const metrics = getChapterScrollMetrics(node);
-  const targetTop = Math.max(0, Math.min(metrics.maxScrollTop, top));
-  const windowMetrics = getWindowScrollMetrics();
-  if (
-    windowMetrics &&
-    metrics.scrollHeight === windowMetrics.scrollHeight &&
-    metrics.clientHeight === windowMetrics.clientHeight
-  ) {
-    window.scrollTo({ top: targetTop, behavior: 'auto' });
-    return;
-  }
-  node?.scrollTo({ top: targetTop, behavior: 'auto' });
-}
-
-function flattenToc(items: TocItem[]): TocItem[] {
-  return items.flatMap((item) => [item, ...flattenToc(item.subitems || [])]);
-}
-
-function tocItemIsActive(item: TocItem, currentHref: string): boolean {
-  return (
-    isSameTocTarget(currentHref, item.href) ||
-    (item.subitems || []).some((subitem) =>
-      tocItemIsActive(subitem, currentHref)
-    )
-  );
-}
-
-function findTocLabelByHref(items: TocItem[], currentHref: string): string {
-  for (const item of items) {
-    if (isSameTocTarget(currentHref, item.href)) return item.label;
-    const nested = findTocLabelByHref(item.subitems || [], currentHref);
-    if (nested) return nested;
-  }
-  return '';
+  getChapterScroller(node)?.scrollTo({ top, behavior: 'auto' });
 }
 
 async function fetchJsonWithRetry<T>(
@@ -664,34 +479,19 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
   const [chapters, setChapters] = useState<BookChapter[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [chapter, setChapter] = useState<BookChapterContent | null>(null);
-  const [tocOpen, setTocOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
-  const [loading, setLoading] = useState(true);
+  const [settings, changeSettings] = useReaderSettings();
   const [chaptersLoaded, setChaptersLoaded] = useState(false);
-  const [error, setError] = useState('');
-  const [ttsVoices, setTtsVoices] = useState<BookTtsVoice[]>([]);
-  const [ttsAvailable, setTtsAvailable] = useState(false);
-  const [ttsSettings, setTtsSettings] = useState<TtsSettings>(() =>
-    loadTtsSettings()
-  );
-  const [ttsStatus, setTtsStatus] = useState<TtsStatus>('idle');
-  const [ttsError, setTtsError] = useState('');
-  const [ttsChunks, setTtsChunks] = useState<TtsChunk[]>([]);
-  const [ttsCurrentChunkIndex, setTtsCurrentChunkIndex] = useState(0);
-  const [ttsLoadingChunkIndex, setTtsLoadingChunkIndex] = useState<
-    number | null
-  >(null);
-  const [ttsBarVisible, setTtsBarVisible] = useState(false);
-  const [ttsPanelOpen, setTtsPanelOpen] = useState(false);
-  const [ttsCurrentTime, setTtsCurrentTime] = useState(0);
-  const [ttsDuration, setTtsDuration] = useState(0);
-  const [ttsSeekValue, setTtsSeekValue] = useState(0);
-  const [ttsSeeking, setTtsSeeking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  /** 這一章讀到哪，0–1 */
+  const [chapterRatio, setChapterRatio] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const restoredChapterPositionRef = useRef(false);
   const chapterSaveTimerRef = useRef<number | null>(null);
   const pendingChapterRestoreRatioRef = useRef<number | null>(null);
+  /** 往回翻到上一章時停在那一章的最後一頁 */
+  const landAtEndRef = useRef(false);
   const lastChapterScrollMetricsRef = useRef<ReturnType<
     typeof getChapterScrollMetrics
   > | null>(null);
@@ -700,139 +500,19 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
   const lastChapterSavedLocatorValueRef = useRef(
     manifest.lastRecord?.locator?.value || ''
   );
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const ttsChunksRef = useRef<TtsChunk[]>([]);
-  const ttsCurrentChunkIndexRef = useRef(0);
-  const ttsStatusRef = useRef<TtsStatus>('idle');
-  const ttsSettingsRef = useRef<TtsSettings>(DEFAULT_TTS_SETTINGS);
-  const ttsSeekingRef = useRef(false);
-  const ttsResumeTimeRef = useRef(0);
   const currentChapterHref = chapters[currentIndex]?.href || '';
   const currentChapterTitle =
     chapters[currentIndex]?.title || chapter?.title || '';
 
+  const content = chapter?.content || '';
+  const hasImage = /<img\b/i.test(content);
+  /** 圖文章節顯示出來的那塊，聽書唸這裡的字 */
+  const htmlRef = useRef<HTMLDivElement>(null);
+  const flow = settings.mode === 'scrolled';
+
   useEffect(() => {
     currentIndexRef.current = currentIndex;
   }, [currentIndex]);
-
-  useEffect(() => {
-    setSettings(loadReaderSettings());
-  }, []);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined')
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-  }, [settings]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined')
-      localStorage.setItem(
-        TTS_SETTINGS_STORAGE_KEY,
-        JSON.stringify(ttsSettings)
-      );
-    ttsSettingsRef.current = ttsSettings;
-  }, [ttsSettings]);
-
-  useEffect(() => {
-    ttsChunksRef.current = ttsChunks;
-  }, [ttsChunks]);
-  useEffect(() => {
-    ttsCurrentChunkIndexRef.current = ttsCurrentChunkIndex;
-  }, [ttsCurrentChunkIndex]);
-  useEffect(() => {
-    ttsStatusRef.current = ttsStatus;
-  }, [ttsStatus]);
-  useEffect(() => {
-    ttsSeekingRef.current = ttsSeeking;
-    if (!ttsSeeking) setTtsSeekValue(ttsCurrentTime);
-  }, [ttsCurrentTime, ttsSeeking]);
-
-  const stopTts = useCallback((clearQueue = false) => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
-    }
-    setTtsCurrentTime(0);
-    setTtsDuration(0);
-    setTtsSeekValue(0);
-    setTtsSeeking(false);
-    setTtsLoadingChunkIndex(null);
-    setTtsStatus('idle');
-    if (clearQueue) {
-      setTtsChunks([]);
-      ttsChunksRef.current = [];
-      setTtsCurrentChunkIndex(0);
-      ttsCurrentChunkIndexRef.current = 0;
-    }
-  }, []);
-
-  useEffect(() => {
-    const handleToggleChapters = () => {
-      setTocOpen((prev) => !prev);
-      setSettingsOpen(false);
-      setTtsPanelOpen(false);
-    };
-    const handleToggleSettings = () => {
-      setSettingsOpen((prev) => !prev);
-      setTocOpen(false);
-      setTtsPanelOpen(false);
-    };
-    const handleToggleTts = () => {
-      setTtsBarVisible((prev) => !prev);
-      setTocOpen(false);
-      setSettingsOpen(false);
-    };
-    window.addEventListener('books-read-toggle-chapters', handleToggleChapters);
-    window.addEventListener('books-read-toggle-settings', handleToggleSettings);
-    window.addEventListener('books-read-toggle-tts', handleToggleTts);
-    return () => {
-      window.removeEventListener(
-        'books-read-toggle-chapters',
-        handleToggleChapters
-      );
-      window.removeEventListener(
-        'books-read-toggle-settings',
-        handleToggleSettings
-      );
-      window.removeEventListener('books-read-toggle-tts', handleToggleTts);
-    };
-  }, []);
-
-  useEffect(() => {
-    const cachedVoices = loadCachedTtsVoices();
-    if (cachedVoices) {
-      setTtsAvailable(true);
-      setTtsVoices(cachedVoices.voices);
-      setTtsSettings((prev) => applyTtsDefaults(prev, cachedVoices.defaults));
-      return;
-    }
-    let cancelled = false;
-    fetch('/api/books/tts/voices')
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || '获取朗读配置失败');
-        if (cancelled) return;
-        setTtsAvailable(true);
-        setTtsVoices(json.voices || []);
-        setTtsSettings((prev) => applyTtsDefaults(prev, json.defaults));
-        saveCachedTtsVoices({
-          voices: json.voices || [],
-          defaults: json.defaults || {},
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setTtsAvailable(false);
-          setTtsVoices([]);
-          setTtsError(err.message || '朗读能力不可用');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const buildChapterReadRecord = useCallback(
     (item: BookChapter, index: number): BookReadRecord => {
@@ -890,7 +570,8 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
   const persistChapterProgress = useCallback(
     (index = currentIndexRef.current) => {
       const item = chapters[index];
-      if (!item) return;
+      // 還沒捲回上次的位置就存，會把進度蓋成章首
+      if (!item || !restoredChapterPositionRef.current) return;
       const record = buildChapterReadRecord(item, index);
       if (record.locator.value === lastChapterSavedLocatorValueRef.current)
         return;
@@ -923,8 +604,7 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     lastChapterSavedAtRef.current = 0;
     lastChapterSavedLocatorValueRef.current =
       manifest.lastRecord?.locator?.value || '';
-    setLoading(true);
-    setError('');
+    setFailed(false);
     const url =
       manifest.chaptersUrl ||
       `/api/books/read/chapters?sourceId=${encodeURIComponent(
@@ -945,26 +625,21 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
         const savedIndex = list.findIndex((item) => item.href === savedHref);
         setCurrentIndex(savedIndex >= 0 ? savedIndex : 0);
       })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err.message || '获取目录失败');
-          setChaptersLoaded(true);
-        }
+      .catch(() => {
+        if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [initialChapterHref, manifest]);
+  }, [initialChapterHref, manifest, listAttempt]);
 
   useEffect(() => {
     const item = chapters[currentIndex];
-    if (!item) {
-      if (chaptersLoaded && chapters.length === 0) setLoading(false);
-      return;
-    }
-    stopTts(true);
-    setLoading(true);
-    setError('');
+    if (!item) return;
+    let cancelled = false;
+    setChapter(null);
+    setFailed(false);
+    setChapterRatio(0);
     lastChapterScrollMetricsRef.current = null;
     setChapterScrollTop(scrollRef.current, 0);
     pendingChapterRestoreRatioRef.current = null;
@@ -979,6 +654,7 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
       { cache: 'no-store' }
     )
       .then((json) => {
+        if (cancelled) return;
         const shouldRestore =
           !restoredChapterPositionRef.current &&
           !initialChapterHref &&
@@ -992,170 +668,72 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
           title: (json as BookChapterContent).title || item.title,
         });
       })
-      .catch((err) => setError(err.message || '获取章节失败'))
-      .finally(() => setLoading(false));
-  }, [
-    chapters,
-    chaptersLoaded,
-    currentIndex,
-    initialChapterHref,
-    manifest,
-    persistChapterProgress,
-    stopTts,
-  ]);
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chapters, currentIndex, initialChapterHref, manifest, attempt]);
 
-  useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent('books-read-update-header', {
-        detail: {
-          title: manifest.book.title,
-          subtitle:
-            currentChapterTitle ||
-            manifest.book.author ||
-            (settings.mode === 'scrolled' ? '滚动阅读' : '翻页阅读'),
-          backHref: `/books/detail?sourceId=${encodeURIComponent(
-            manifest.book.sourceId
-          )}&bookId=${encodeURIComponent(manifest.book.id)}`,
-        },
-      })
-    );
-  }, [manifest, currentChapterTitle, settings.mode]);
+  const openChapter = useCallback(
+    (index: number, atEnd = false) => {
+      persistChapterProgress();
+      landAtEndRef.current = atEnd;
+      setCurrentIndex(index);
+    },
+    [persistChapterProgress]
+  );
 
-  const goPrevChapter = useCallback(() => {
-    persistChapterProgress();
-    setCurrentIndex((prev) => Math.max(0, prev - 1));
-  }, [persistChapterProgress]);
-  const goNextChapter = useCallback(() => {
-    persistChapterProgress();
-    setCurrentIndex((prev) => Math.min(chapters.length - 1, prev + 1));
-  }, [chapters.length, persistChapterProgress]);
+  const turnPage = (direction: 1 | -1) => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const { clientHeight, maxScrollTop, scrollTop } =
+      getChapterScrollMetrics(node);
+    if (direction > 0 && scrollTop >= maxScrollTop - 8) {
+      if (currentIndex < chapters.length - 1) openChapter(currentIndex + 1);
+      return;
+    }
+    if (direction < 0 && scrollTop <= 8) {
+      if (currentIndex > 0) openChapter(currentIndex - 1, true);
+      return;
+    }
+    // 純文字的一頁剛好是整數行，整頁翻不會漏字；有圖的留一點重疊
+    const page = hasImage ? Math.max(240, clientHeight * 0.88) : clientHeight;
+    setChapterScrollTop(node, scrollTop + page * direction);
+  };
 
-  const turnPage = useCallback(
-    (direction: 1 | -1) => {
+  const scrollToRatio = useCallback(
+    (target: number) => {
       const node = scrollRef.current;
       if (!node) return;
-      if (settings.mode === 'scrolled') return;
-      const metrics = getChapterScrollMetrics(node);
-      const delta = Math.max(240, metrics.clientHeight * 0.88) * direction;
-      const nextTop = Math.max(
-        0,
-        Math.min(metrics.maxScrollTop, metrics.scrollTop + delta)
-      );
-      if (direction > 0 && metrics.scrollTop >= metrics.maxScrollTop - 8) {
-        if (currentIndex < chapters.length - 1) goNextChapter();
-        return;
-      }
-      if (direction < 0 && metrics.scrollTop <= 8) {
-        if (currentIndex > 0) goPrevChapter();
-        return;
-      }
-      setChapterScrollTop(node, nextTop);
+      const top = getChapterScrollMetrics(node).maxScrollTop * target;
+      // 左右翻頁要停在整行上，字才不會被切一半
+      const line =
+        hasImage || node.scrollHeight <= node.clientHeight
+          ? 0
+          : parseFloat(getComputedStyle(node).lineHeight);
+      setChapterScrollTop(node, line ? Math.round(top / line) * line : top);
     },
-    [chapters.length, currentIndex, goNextChapter, goPrevChapter, settings.mode]
+    [hasImage]
   );
 
-  const getChapterPlainText = useCallback(() => {
-    const html = chapter?.content || '';
-    if (!html) return '';
-    if (typeof document === 'undefined')
-      return sanitizeTtsText(html.replace(/<[^>]*>/g, ' '));
-    const div = document.createElement('div');
-    div.innerHTML = html;
-    div.querySelectorAll('script,style,img').forEach((node) => node.remove());
-    return sanitizeTtsText(div.innerText || div.textContent || '');
-  }, [chapter]);
-
-  const fetchTtsChunkAudioUrl = useCallback(
-    async (chunk: TtsChunk, chapterHref: string) => {
-      if (!manifest) throw new Error('书籍信息未准备好');
-      const response = await fetch('/api/books/tts/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceId: manifest.book.sourceId,
-          bookId: manifest.book.id,
-          chapterHref,
-          text: chunk.text,
-          voice: ttsSettingsRef.current.voice,
-          rate: ttsSettingsRef.current.rate,
-          pitch: ttsSettingsRef.current.pitch,
-          volume: ttsSettingsRef.current.volume,
-        }),
-      });
-      const json = await response.json();
-      if (!response.ok) throw new Error(json.error || '朗读音频生成失败');
-      return URL.createObjectURL(
-        decodeBase64Audio(json.audioBase64 || '', json.mimeType || 'audio/mpeg')
-      );
+  const ui = useReaderPanel(flow, turnPage);
+  const tts = useBookTts({
+    sourceId: manifest.book.sourceId,
+    bookId: manifest.book.id,
+    chapterHref: currentChapterHref,
+    chapterTitle: currentChapterTitle,
+    getText: () => {
+      if (hasImage) return htmlRef.current?.innerText ?? null;
+      return chapter && content;
     },
-    [manifest]
-  );
-
-  const playTtsChunk = useCallback(
-    async (index: number) => {
-      const chunks = ttsChunksRef.current;
-      const chunk = chunks[index];
-      if (!chunk || !currentChapterHref) return;
-      try {
-        setTtsError('');
-        setTtsLoadingChunkIndex(index);
-        setTtsStatus('loading');
-        const url = await fetchTtsChunkAudioUrl(chunk, currentChapterHref);
-        if (!audioRef.current) audioRef.current = new Audio();
-        audioRef.current.src = url;
-        await audioRef.current.play();
-        ttsCurrentChunkIndexRef.current = index;
-        setTtsCurrentChunkIndex(index);
-        setTtsStatus('playing');
-        setTtsLoadingChunkIndex(null);
-      } catch (err) {
-        setTtsStatus('error');
-        setTtsLoadingChunkIndex(null);
-        setTtsError((err as Error).message || '朗读失败');
-      }
-    },
-    [currentChapterHref, fetchTtsChunkAudioUrl]
-  );
-
-  const bootstrapTts = useCallback(async () => {
-    if (!ttsAvailable) return;
-    if (!currentChapterHref) {
-      setTtsError('当前章节尚未定位，稍后再试');
-      setTtsStatus('error');
-      return;
-    }
-    const text = getChapterPlainText();
-    if (!text) {
-      setTtsError('当前章节没有可朗读文本');
-      setTtsStatus('error');
-      return;
-    }
-    const chunks = chunkTtsText(text, 1200);
-    setTtsChunks(chunks);
-    ttsChunksRef.current = chunks;
-    setTtsCurrentChunkIndex(0);
-    ttsCurrentChunkIndexRef.current = 0;
-    await playTtsChunk(0);
-  }, [currentChapterHref, getChapterPlainText, playTtsChunk, ttsAvailable]);
-
-  const toggleTtsPlayback = useCallback(async () => {
-    if (!ttsAvailable) return;
-    if (ttsStatus === 'playing') {
-      audioRef.current?.pause();
-      setTtsStatus('paused');
-      return;
-    }
-    if (ttsStatus === 'paused' && audioRef.current) {
-      await audioRef.current.play();
-      setTtsStatus('playing');
-      return;
-    }
-    await bootstrapTts();
-  }, [bootstrapTts, ttsAvailable, ttsStatus]);
+  });
 
   useEffect(() => {
-    if (loading || !chapter || restoredChapterPositionRef.current) return;
+    if (!chapter || restoredChapterPositionRef.current) return;
     const savedRatio = pendingChapterRestoreRatioRef.current;
+    openHint(!initialChapterHref && (currentIndex > 0 || !!savedRatio));
     if (savedRatio === null) {
       restoredChapterPositionRef.current = true;
       persistChapterProgress();
@@ -1175,7 +753,7 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
         window.setTimeout(() => restore(attempt + 1), 100);
         return;
       }
-      setChapterScrollTop(node, maxScrollTop * savedRatio);
+      scrollToRatio(savedRatio);
       restoredChapterPositionRef.current = true;
       pendingChapterRestoreRatioRef.current = null;
       window.setTimeout(() => persistChapterProgress(), 0);
@@ -1185,26 +763,69 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     return () => {
       cancelled = true;
     };
-  }, [chapter, loading, persistChapterProgress]);
+  }, [
+    chapter,
+    currentIndex,
+    initialChapterHref,
+    persistChapterProgress,
+    scrollToRatio,
+  ]);
+
+  // 調字級、行距、翻頁方式或轉螢幕以後，留在原本讀的地方
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node || !chapter) return;
+    if (landAtEndRef.current) {
+      landAtEndRef.current = false;
+      scrollToRatio(1);
+    }
+    const keep = () => {
+      const last = lastChapterScrollMetricsRef.current;
+      if (last?.maxScrollTop) scrollToRatio(last.scrollTop / last.maxScrollTop);
+    };
+    keep();
+    // 上下捲動時圖片一張張載入也會改變高度，那時不能動它
+    if (flow) return;
+    const watch = new ResizeObserver(keep);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [chapter, flow, scrollToRatio, settings.fontSize, settings.lineHeight]);
+
+  useEffect(() => {
+    const page = scrollRef.current?.closest('main');
+    if (!flow || !page || currentIndex >= chapters.length - 1) return;
+    return watchPastEnd(
+      [page],
+      () => {
+        const { maxScrollTop, scrollTop } = getChapterScrollMetrics(
+          scrollRef.current
+        );
+        return maxScrollTop - scrollTop <= 8;
+      },
+      () => openChapter(currentIndex + 1)
+    );
+  }, [chapter, chapters.length, currentIndex, flow, openChapter]);
 
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     const handleScroll = () => {
-      lastChapterScrollMetricsRef.current = getChapterScrollMetrics(
-        scrollRef.current
+      const metrics = getChapterScrollMetrics(scrollRef.current);
+      lastChapterScrollMetricsRef.current = metrics;
+      setChapterRatio(
+        metrics.maxScrollTop ? metrics.scrollTop / metrics.maxScrollTop : 0
       );
       scheduleChapterProgressSave();
     };
     node.addEventListener('scroll', handleScroll, {
       passive: true,
     });
-    window.addEventListener('scroll', handleScroll, {
+    document.body.addEventListener('scroll', handleScroll, {
       passive: true,
     });
     return () => {
       node.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('scroll', handleScroll);
+      document.body.removeEventListener('scroll', handleScroll);
       if (chapterSaveTimerRef.current) {
         window.clearTimeout(chapterSaveTimerRef.current);
         chapterSaveTimerRef.current = null;
@@ -1214,7 +835,6 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
   }, [
     chapter,
     currentChapterHref,
-    loading,
     persistChapterProgress,
     scheduleChapterProgressSave,
   ]);
@@ -1233,758 +853,125 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     };
   }, [persistChapterProgress]);
 
-  useEffect(() => {
-    if (!audioRef.current) audioRef.current = new Audio();
-    const audio = audioRef.current;
-    const handleEnded = () => {
-      setTtsCurrentTime(0);
-      setTtsSeekValue(0);
-      const next = ttsCurrentChunkIndexRef.current + 1;
-      if (next < ttsChunksRef.current.length) void playTtsChunk(next);
-      else setTtsStatus('idle');
-    };
-    const handleTimeUpdate = () => {
-      setTtsCurrentTime(audio.currentTime || 0);
-      setTtsDuration(audio.duration || 0);
-      if (!ttsSeekingRef.current) setTtsSeekValue(audio.currentTime || 0);
-    };
-    const handlePause = () => {
-      if (!audio.ended && ttsStatusRef.current === 'playing')
-        setTtsStatus('paused');
-    };
-    const handleLoadedMetadata = () => {
-      if (ttsResumeTimeRef.current > 0 && audio.duration > 0)
-        audio.currentTime = Math.min(
-          ttsResumeTimeRef.current,
-          Math.max(0, audio.duration - 0.25)
-        );
-      ttsResumeTimeRef.current = 0;
-      setTtsDuration(audio.duration || 0);
-    };
-    audio.addEventListener('ended', handleEnded);
-    audio.addEventListener('timeupdate', handleTimeUpdate);
-    audio.addEventListener('pause', handlePause);
-    audio.addEventListener('loadedmetadata', handleLoadedMetadata);
-    return () => {
-      audio.removeEventListener('ended', handleEnded);
-      audio.removeEventListener('timeupdate', handleTimeUpdate);
-      audio.removeEventListener('pause', handlePause);
-      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      stopTts(true);
-    };
-  }, [playTtsChunk, stopTts]);
-
-  const selectedVoice = ttsVoices.find(
-    (item) => item.shortName === ttsSettings.voice
+  const toc = useMemo(
+    () => chapters.map((item) => ({ label: item.title, href: item.href })),
+    [chapters]
   );
-  const currentChunk = ttsChunks[ttsCurrentChunkIndex];
-  const ttsRateValue = parseSignedNumber(ttsSettings.rate, '%');
-  const ttsPitchValue = parseSignedNumber(ttsSettings.pitch, 'Hz');
-  const ttsVolumeValue = parseSignedNumber(ttsSettings.volume, '%');
-  const displayedTtsTime = ttsSeeking ? ttsSeekValue : ttsCurrentTime;
-  const ttsChunkPercent =
-    ttsChunks.length > 0
-      ? ((ttsCurrentChunkIndex + 1) / ttsChunks.length) * 100
-      : 0;
-  const palette = THEME_STYLES[settings.theme];
+  const body = useMemo(() => {
+    if (!chapter) return null;
+    if (hasImage) {
+      return <div ref={htmlRef}>{chapterHtml(content)}</div>;
+    }
+    const lines = content
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (lines[0] === chapter.title) lines.shift();
+    return lines.map((line, index) => <p key={index}>{line}</p>);
+  }, [chapter, content, hasImage]);
+  /** 整章都是圖的（漫畫、插圖集）把圖放滿，不印章名 */
+  const pictures =
+    hasImage && content.replace(/<[^>]*>/g, '').trim().length < 100;
 
-  if (error) return <div className='p-4 text-sm text-red-500'>{error}</div>;
-  if (!chaptersLoaded || (loading && !chapter)) {
+  const { book } = manifest;
+  const backHref = buildBookDetailPath(book.sourceId, book.id);
+
+  if (chapters.length === 0) {
+    const retry = () => setListAttempt((count) => count + 1);
     return (
-      <div className={cn('flex h-[calc(100vh-3.5rem)] items-center justify-center px-4', LIBRARY_PAGE)}>
-        <div className='flex flex-col items-center gap-4 text-center'>
-          <div className='reader-book-loader'>
-            <BookOpen className='h-10 w-10' strokeWidth={1.75} />
-          </div>
-          <div className='text-sm text-library-muted dark:text-library-night-muted'>
-            章节加载中...
-          </div>
-        </div>
-      </div>
+      <ReaderFrame
+        title={book.title}
+        sub={failed || chaptersLoaded ? '打不開' : '正在打開'}
+        backHref={backHref}
+      >
+        {failed ? (
+          <ReadFailed title='這本書打不開' onRetry={retry}>
+            書庫沒有回應，或網路剛好斷了。你讀到哪裡都還留著。
+          </ReadFailed>
+        ) : chaptersLoaded ? (
+          <ReadFailed title='書庫還沒有這本書的章節' onRetry={retry}>
+            書庫找得到這本書，但沒有給任何一章，可能還沒上架。可以晚點再來，或先看別本。
+          </ReadFailed>
+        ) : (
+          <Opening
+            title={book.title}
+            cover={book.cover}
+            heading='正在打開這本書'
+          />
+        )}
+      </ReaderFrame>
     );
   }
-  if (!chapters.length) {
-    return (
-      <div className='mx-auto max-w-2xl p-4'>
-        <div className='rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200'>
-          暂无章节。该 Legado 源返回的是章节/图片接口，不是 EPUB
-          文件；如果详情接口显示章节数为
-          0，说明源站当前还没放出可读章节，请换一本有章节的结果再试。
-        </div>
-      </div>
-    );
-  }
+
+  const onPrev =
+    currentIndex > 0 ? () => openChapter(currentIndex - 1) : undefined;
+  const onNext =
+    currentIndex < chapters.length - 1
+      ? () => openChapter(currentIndex + 1)
+      : undefined;
+  const retry = () => setAttempt((count) => count + 1);
 
   return (
-    <div
-      className='relative h-[calc(100vh-3.5rem)] overflow-hidden'
-      style={{ backgroundColor: palette.panelBg, color: palette.bodyColor }}
-    >
-      {tocOpen && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              className='fixed inset-0 z-40 bg-black/30'
-              onClick={() => setTocOpen(false)}
-            >
-              <div
-                className='absolute right-0 top-0 h-screen w-[22rem] max-w-[88vw] overflow-y-auto border-l border-library-edge bg-library-card shadow-xl dark:border-library-night-edge dark:bg-library-night-card'
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className='space-y-2 p-4'>
-                  {chapters.map((item, index) => {
-                    const active = index === currentIndex;
-                    return (
-                      <button
-                        key={`${item.href}-${item.order}-${index}`}
-                        onClick={() => {
-                          persistChapterProgress();
-                          setCurrentIndex(index);
-                          setTocOpen(false);
-                        }}
-                        className={`block w-full rounded-md border px-4 py-3 text-left text-sm transition-colors duration-200 ${
-                          active
-                            ? 'border-library-ochre bg-library-ochre text-white dark:border-library-night-ochre dark:bg-library-night-ochre'
-                            : 'border-library-edge text-library-ink hover:bg-library-ochre-tint hover:text-library-ochre dark:border-library-night-edge dark:text-library-night-ink dark:hover:bg-library-night-ochre-tint dark:hover:text-library-night-ochre'
-                        }`}
-                        title={item.title}
-                      >
-                        {item.title}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
-
-      {settingsOpen && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              className='fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4'
-              onClick={() => setSettingsOpen(false)}
-            >
-              <div
-                className={cn(READER_SHEET, 'w-full max-w-sm p-5')}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className='mb-4'>
-                  <div className='text-base font-semibold text-library-ink dark:text-library-night-ink'>
-                    阅读设置
-                  </div>
-                  <div className='mt-1 text-xs text-library-muted'>
-                    Legado 源支持翻页和滚动阅读
-                  </div>
-                </div>
-                <div className='space-y-6 p-1 text-sm'>
-                  <div>
-                    <div className='mb-2 font-medium'>阅读模式</div>
-                    <div className='grid grid-cols-2 gap-2'>
-                      {(
-                        [
-                          {
-                            key: 'paginated',
-                            label: '翻页模式',
-                            desc: '左右点击翻页/章节',
-                          },
-                          {
-                            key: 'scrolled',
-                            label: '滚动模式',
-                            desc: '上下连续滚动',
-                          },
-                        ] as { key: ReaderMode; label: string; desc: string }[]
-                      ).map((mode) => (
-                        <button
-                          key={mode.key}
-                          onClick={() =>
-                            setSettings((prev) => ({ ...prev, mode: mode.key }))
-                          }
-                          className={`rounded-md border px-3 py-3 text-left ${
-                            settings.mode === mode.key
-                              ? 'border-library-ochre bg-library-ochre-tint text-library-ochre dark:border-library-night-ochre dark:bg-library-night-ochre-tint dark:text-library-night-ochre'
-                              : 'border-library-edge dark:border-library-night-edge'
-                          }`}
-                        >
-                          <div className='font-medium'>{mode.label}</div>
-                          <div className='mt-1 text-xs opacity-70'>
-                            {mode.desc}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='mb-2 font-medium'>主题</div>
-                    <div className='grid grid-cols-3 gap-2'>
-                      {(['light', 'sepia', 'dark'] as ReaderTheme[]).map(
-                        (theme) => (
-                          <button
-                            key={theme}
-                            onClick={() =>
-                              setSettings((prev) => ({ ...prev, theme }))
-                            }
-                            className={`rounded-md border px-3 py-2 ${
-                              settings.theme === theme
-                                ? 'border-library-ochre bg-library-ochre-tint text-library-ochre dark:border-library-night-ochre dark:bg-library-night-ochre-tint dark:text-library-night-ochre'
-                                : 'border-library-edge dark:border-library-night-edge'
-                            }`}
-                          >
-                            {theme === 'light'
-                              ? '浅色'
-                              : theme === 'sepia'
-                              ? '护眼'
-                              : '深色'}
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='mb-2 flex items-center justify-between font-medium'>
-                      字号 <span>{settings.fontSize}%</span>
-                    </div>
-                    <input
-                      type='range'
-                      min='85'
-                      max='140'
-                      step='5'
-                      value={settings.fontSize}
-                      onChange={(e) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          fontSize: Number(e.target.value),
-                        }))
-                      }
-                      className={READER_SLIDER}
-                    />
-                  </div>
-                  <div>
-                    <div className='mb-2 flex items-center justify-between font-medium'>
-                      行距 <span>{settings.lineHeight.toFixed(1)}</span>
-                    </div>
-                    <input
-                      type='range'
-                      min='1.4'
-                      max='2.2'
-                      step='0.1'
-                      value={settings.lineHeight}
-                      onChange={(e) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          lineHeight: Number(e.target.value),
-                        }))
-                      }
-                      className={READER_SLIDER}
-                    />
-                  </div>
-                  <div className='flex justify-end'>
-                    <button
-                      type='button'
-                      className={cn(LIBRARY_BUTTON, 'px-4 py-2')}
-                      onClick={() => setSettingsOpen(false)}
-                    >
-                      完成
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
-
-      {settings.mode === 'paginated' && !tocOpen && !settingsOpen ? (
-        <>
-          <button
-            aria-label='上一页'
-            className='absolute inset-y-0 left-0 z-10 w-[28%] cursor-pointer bg-transparent'
-            onClick={() => turnPage(-1)}
-          />
-          <button
-            aria-label='下一页'
-            className='absolute inset-y-0 right-0 z-10 w-[28%] cursor-pointer bg-transparent'
-            onClick={() => turnPage(1)}
-          />
-        </>
-      ) : null}
-
-      <div
-        ref={scrollRef}
-        className='h-full overflow-y-auto px-4 py-6'
-        style={{
-          scrollSnapType:
-            settings.mode === 'paginated' ? 'y mandatory' : undefined,
+    <>
+      <ReaderFrame
+        title={book.title}
+        sub={currentChapterTitle}
+        backHref={backHref}
+        settings={settings}
+        reading={{
+          ui,
+          percent: ((currentIndex + chapterRatio) / chapters.length) * 100,
+          chapterNo: currentIndex + 1,
+          chapterCount: chapters.length,
+          turnPage,
+          onPrev,
+          onNext,
+          tts,
         }}
       >
-        <article
-          className='mx-auto max-w-3xl text-library-ink dark:text-library-night-ink'
-          style={{
-            fontSize: `${settings.fontSize}%`,
-            lineHeight: settings.lineHeight,
-            color: palette.bodyColor,
-          }}
-        >
-          {loading ? (
-            <div className='flex min-h-[45vh] items-center justify-center px-4'>
-              <div className={cn(READER_SHEET, 'px-6 py-5 text-center shadow-sm')}>
-                <Loader2 className='mx-auto h-6 w-6 animate-spin text-library-ochre dark:text-library-night-ochre' />
-                <div className='mt-3 text-sm font-medium text-library-muted dark:text-library-night-muted'>
-                  加载中...
-                </div>
-              </div>
-            </div>
-          ) : chapter?.content?.includes('<img') ? (
+        {failed ? (
+          <ReadFailed title='這一章打不開' onRetry={retry}>
+            書庫沒有把這一章傳過來，或網路剛好斷了。可以再試一次，或先看別章。
+          </ReadFailed>
+        ) : !chapter ? (
+          <p className='ui-empty ui-dim' role='status'>
+            <LoaderCircle className='ui-ic ui-spin' aria-hidden />
+            正在打開這一章
+          </p>
+        ) : !content.trim() ? (
+          <ReadFailed title='這一章沒有內容' onRetry={retry}>
+            書庫傳回來是空的，可能還沒上架。可以再試一次，或先看別章。
+          </ReadFailed>
+        ) : (
+          <>
             <div
-              className='space-y-2 [&_img]:mx-auto [&_img]:block [&_img]:max-w-full'
-              dangerouslySetInnerHTML={{ __html: chapter.content }}
-            />
-          ) : chapter?.content ? (
-            <div className='whitespace-pre-wrap'>{chapter.content}</div>
-          ) : (
-            <div className='flex min-h-[45vh] items-center justify-center px-4'>
-              <div className={cn(READER_SHEET, 'border-dashed px-6 py-5 text-center shadow-sm')}>
-                <BookOpen className='mx-auto h-7 w-7 text-library-ochre dark:text-library-night-ochre' />
-                <div className='mt-3 text-sm font-medium text-library-muted dark:text-library-night-muted'>
-                  本章暂无内容
-                </div>
-              </div>
-            </div>
-          )}
-        </article>
-        {settings.mode === 'scrolled' ? (
-          <div className='mx-auto mt-5 flex max-w-3xl justify-between gap-3 pb-8'>
-            <button
-              disabled={currentIndex <= 0}
-              onClick={goPrevChapter}
-              className={cn(LIBRARY_GHOST_BUTTON, 'px-4 py-2 disabled:opacity-50')}
+              ref={scrollRef}
+              className={pictures ? 'ui-bk-tx ui-bk-pic' : 'ui-bk-tx'}
             >
-              上一章
-            </button>
-            <button
-              disabled={currentIndex >= chapters.length - 1}
-              onClick={goNextChapter}
-              className={cn(LIBRARY_BUTTON, 'px-4 py-2 disabled:opacity-50')}
-            >
-              下一章
-            </button>
-          </div>
-        ) : null}
-      </div>
-
-      {ttsBarVisible ? (
-        <>
-          <div className='absolute inset-x-0 bottom-3 z-20 mx-auto w-[min(94vw,34rem)]'>
-            <div className={cn(READER_SHEET, 'overflow-hidden')}>
-              <div className='px-2 pt-2'>
-                <input
-                  type='range'
-                  min={0}
-                  max={Math.max(ttsDuration, 0)}
-                  step={0.1}
-                  value={Math.min(ttsSeekValue, Math.max(ttsDuration, 0))}
-                  disabled={!ttsAvailable || ttsDuration <= 0}
-                  onPointerDown={() => setTtsSeeking(true)}
-                  onChange={(e) => setTtsSeekValue(Number(e.target.value))}
-                  onPointerUp={(e) => {
-                    const next = Number((e.target as HTMLInputElement).value);
-                    if (audioRef.current && Number.isFinite(next))
-                      audioRef.current.currentTime = next;
-                    setTtsCurrentTime(next);
-                    setTtsSeeking(false);
-                  }}
-                  className={READER_SLIDER}
-                />
-              </div>
-              <div className='px-3 py-2.5'>
-                <div className='flex items-center gap-2'>
-                  <button
-                    type='button'
-                    onClick={() => void toggleTtsPlayback()}
-                    disabled={!ttsAvailable || ttsLoadingChunkIndex !== null}
-                    className={cn(READER_PLAY_BUTTON, 'h-10 w-10')}
-                  >
-                    {ttsLoadingChunkIndex !== null ? (
-                      <Loader2 className='h-4 w-4 animate-spin' />
-                    ) : ttsStatus === 'playing' ? (
-                      <Pause className='h-4 w-4' />
-                    ) : (
-                      <Play className='h-4 w-4' />
-                    )}
-                  </button>
-                  <div className='min-w-0 flex-1'>
-                    <div className='truncate text-sm font-medium text-library-ink dark:text-library-night-ink'>
-                      {currentChapterTitle || '语音朗读'}
-                    </div>
-                    <div className='mt-0.5 flex items-center gap-2 text-[11px] text-library-muted dark:text-library-night-muted'>
-                      <span>
-                        {!ttsAvailable
-                          ? '服务异常'
-                          : ttsStatus === 'playing'
-                          ? '正在播放'
-                          : ttsStatus === 'paused'
-                          ? '已暂停'
-                          : ttsLoadingChunkIndex !== null
-                          ? '生成语音中...'
-                          : '待播放'}
-                      </span>
-                      {ttsChunks.length > 0 ? (
-                        <span>
-                          {ttsCurrentChunkIndex + 1}/{ttsChunks.length}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <button
-                    type='button'
-                    onClick={() => setTtsPanelOpen((prev) => !prev)}
-                    className={cn(READER_ICON_BUTTON, 'h-9 w-9')}
-                  >
-                    <ChevronUp
-                      className={`h-4 w-4 transition-transform ${
-                        ttsPanelOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
-                <div className='mt-2 flex items-center justify-between text-[11px] text-library-muted'>
-                  <span>{selectedVoice?.displayName || '默认音色'}</span>
-                  <span>
-                    {formatDurationTime(displayedTtsTime)} /{' '}
-                    {formatDurationTime(ttsDuration || 0)}
-                  </span>
-                </div>
-              </div>
+              {!pictures && <h2>{chapter.title}</h2>}
+              {body}
             </div>
-          </div>
-          {ttsPanelOpen ? (
-            <div className='absolute inset-x-0 bottom-20 z-30 mx-auto w-[min(94vw,34rem)]'>
-              <div className={cn(READER_SHEET, 'p-4 shadow-2xl')}>
-                <div className='mb-3 flex items-center justify-between'>
-                  <div className='flex items-center gap-2 text-sm font-medium text-library-ink dark:text-library-night-ink'>
-                    <Headphones className='h-4 w-4 text-library-ochre dark:text-library-night-ochre' />
-                    听书控制
-                  </div>
-                  <button
-                    type='button'
-                    onClick={() => setTtsPanelOpen(false)}
-                    className={cn(READER_ICON_BUTTON, 'h-8 w-8')}
-                  >
-                    <X className='h-4 w-4' />
-                  </button>
-                </div>
-                <div className={cn('mb-4 flex items-center justify-between rounded-md px-3 py-2 text-xs', LIBRARY_PAGE, LIBRARY_MUTED)}>
-                  <span className='truncate'>
-                    {currentChunk?.text.slice(0, 28) || '当前章节可开始朗读'}
-                  </span>
-                  <span className='ml-2 shrink-0'>
-                    {Math.round(ttsChunkPercent)}%
-                  </span>
-                </div>
-                <div className='mb-4 flex items-center justify-center gap-3'>
-                  <button
-                    type='button'
-                    aria-label='上一段'
-                    onClick={() => {
-                      const next = Math.max(0, ttsCurrentChunkIndex - 1);
-                      if (ttsChunks[next]) void playTtsChunk(next);
-                    }}
-                    disabled={
-                      ttsCurrentChunkIndex <= 0 || ttsChunks.length === 0
-                    }
-                    className={cn(READER_ICON_BUTTON, 'h-11 w-11')}
-                  >
-                    <SkipBack className='h-5 w-5' />
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => void toggleTtsPlayback()}
-                    disabled={!ttsAvailable || ttsLoadingChunkIndex !== null}
-                    className={cn(READER_PLAY_BUTTON, 'h-14 w-14 shadow-lg')}
-                  >
-                    {ttsLoadingChunkIndex !== null ? (
-                      <Loader2 className='h-5 w-5 animate-spin' />
-                    ) : ttsStatus === 'playing' ? (
-                      <Pause className='h-5 w-5' />
-                    ) : (
-                      <Play className='h-5 w-5' />
-                    )}
-                  </button>
-                  <button
-                    type='button'
-                    aria-label='下一段'
-                    onClick={() => {
-                      const next = ttsCurrentChunkIndex + 1;
-                      if (ttsChunks[next]) void playTtsChunk(next);
-                    }}
-                    disabled={
-                      ttsCurrentChunkIndex >= ttsChunks.length - 1 ||
-                      ttsChunks.length === 0
-                    }
-                    className={cn(READER_ICON_BUTTON, 'h-11 w-11')}
-                  >
-                    <SkipForward className='h-5 w-5' />
-                  </button>
-                  <button
-                    type='button'
-                    aria-label='停止'
-                    onClick={() => stopTts(true)}
-                    disabled={ttsStatus === 'idle' && ttsChunks.length === 0}
-                    className={cn(READER_ICON_BUTTON, 'h-11 w-11')}
-                  >
-                    <Square className='h-4 w-4' />
-                  </button>
-                </div>
-                <select
-                  value={ttsSettings.voice}
-                  onChange={(e) => {
-                    stopTts(true);
-                    setTtsSettings((prev) => ({
-                      ...prev,
-                      voice: e.target.value,
-                    }));
-                  }}
-                  className={cn(LIBRARY_FIELD, 'mb-4 px-3 py-2')}
-                >
-                  {ttsVoices.map((voice) => (
-                    <option key={voice.shortName} value={voice.shortName}>
-                      {voice.displayName || voice.shortName}
-                    </option>
-                  ))}
-                </select>
-                <label className='mb-3 block text-xs text-library-muted'>
-                  语速 {ttsSettings.rate}
-                  <input
-                    type='range'
-                    min={0}
-                    max={TTS_RATE_STEPS.length - 1}
-                    step={1}
-                    value={Math.max(0, TTS_RATE_STEPS.indexOf(ttsRateValue))}
-                    onChange={(e) => {
-                      stopTts(true);
-                      setTtsSettings((prev) => ({
-                        ...prev,
-                        rate: formatSignedValue(
-                          TTS_RATE_STEPS[Number(e.target.value)] ?? 0,
-                          '%'
-                        ),
-                      }));
-                    }}
-                    className={READER_SLIDER}
-                  />
-                </label>
-                <label className='mb-3 block text-xs text-library-muted'>
-                  音调 {ttsSettings.pitch}
-                  <input
-                    type='range'
-                    min={0}
-                    max={TTS_PITCH_STEPS.length - 1}
-                    step={1}
-                    value={Math.max(0, TTS_PITCH_STEPS.indexOf(ttsPitchValue))}
-                    onChange={(e) => {
-                      stopTts(true);
-                      setTtsSettings((prev) => ({
-                        ...prev,
-                        pitch: formatSignedValue(
-                          TTS_PITCH_STEPS[Number(e.target.value)] ?? 0,
-                          'Hz'
-                        ),
-                      }));
-                    }}
-                    className={READER_SLIDER}
-                  />
-                </label>
-                <label className='block text-xs text-library-muted'>
-                  音量 {ttsSettings.volume}
-                  <input
-                    type='range'
-                    min={0}
-                    max={TTS_VOLUME_STEPS.length - 1}
-                    step={1}
-                    value={Math.max(
-                      0,
-                      TTS_VOLUME_STEPS.indexOf(ttsVolumeValue)
-                    )}
-                    onChange={(e) => {
-                      stopTts(true);
-                      setTtsSettings((prev) => ({
-                        ...prev,
-                        volume: formatSignedValue(
-                          TTS_VOLUME_STEPS[Number(e.target.value)] ?? 0,
-                          '%'
-                        ),
-                      }));
-                    }}
-                    className={READER_SLIDER}
-                  />
-                </label>
-                {ttsError ? (
-                  <div className='mt-3 text-xs text-red-500'>{ttsError}</div>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-    </div>
+            {flow && (
+              <ChapterEnd
+                onPrev={onPrev}
+                onNext={onNext}
+                nextTitle={chapters[currentIndex + 1]?.title}
+              />
+            )}
+          </>
+        )}
+      </ReaderFrame>
+      <TocSheet
+        ui={ui}
+        bookTitle={book.title}
+        items={toc}
+        current={toc[currentIndex]}
+        onOpen={(item) => openChapter(toc.indexOf(item))}
+      />
+      <SettingsSheet ui={ui} settings={settings} onChange={changeSettings} />
+      <VoiceSheet ui={ui} tts={tts} />
+    </>
   );
-}
-
-function normalizeHrefForMatch(href?: string) {
-  if (!href) return '';
-  try {
-    const normalized = decodeURIComponent(href).replace(/\\/g, '/').trim();
-    return normalized
-      .split('#')[0]
-      .split('?')[0]
-      .replace(/^\.\//, '')
-      .replace(/^\//, '');
-  } catch {
-    return href
-      .split('#')[0]
-      .split('?')[0]
-      .replace(/^\.\//, '')
-      .replace(/^\//, '')
-      .trim();
-  }
-}
-
-function isSameTocTarget(currentHref?: string, tocHref?: string) {
-  const current = normalizeHrefForMatch(currentHref);
-  const target = normalizeHrefForMatch(tocHref);
-  if (!current || !target) return false;
-  return (
-    current === target || current.endsWith(target) || target.endsWith(current)
-  );
-}
-
-function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function formatDurationTime(value: number) {
-  const totalSeconds = Math.max(0, Math.floor(value || 0));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(
-    2,
-    '0'
-  )}`;
-}
-
-function sanitizeTtsText(text: string): string {
-  return text
-    .replace(/\u00a0/g, ' ')
-    .replace(/\r/g, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
-}
-
-function chunkTtsText(text: string, maxChars: number): TtsChunk[] {
-  const normalized = sanitizeTtsText(text);
-  if (!normalized) return [];
-
-  const paragraphs = normalized
-    .split(/\n{2,}/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-  const chunks: TtsChunk[] = [];
-  let buffer = '';
-  let start = 0;
-  let cursor = 0;
-
-  const flush = () => {
-    const value = buffer.trim();
-    if (!value) return;
-    chunks.push({
-      index: chunks.length,
-      text: value,
-      start,
-      end: start + value.length,
-    });
-    cursor = start + value.length;
-    buffer = '';
-    start = cursor;
-  };
-
-  const appendPiece = (piece: string) => {
-    const trimmed = piece.trim();
-    if (!trimmed) return;
-    const next = buffer ? `${buffer}\n\n${trimmed}` : trimmed;
-    if (next.length <= maxChars) {
-      if (!buffer) start = cursor;
-      buffer = next;
-      cursor += trimmed.length;
-      return;
-    }
-
-    if (buffer) flush();
-    if (trimmed.length <= maxChars) {
-      buffer = trimmed;
-      start = cursor;
-      cursor += trimmed.length;
-      return;
-    }
-
-    const sentences = trimmed
-      .split(/(?<=[。！？!?；;])/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-    let local = '';
-    let localStart = cursor;
-    for (const sentence of sentences) {
-      const maybe = local ? `${local}${sentence}` : sentence;
-      if (maybe.length <= maxChars) {
-        if (!local) localStart = cursor;
-        local = maybe;
-        cursor += sentence.length;
-      } else {
-        if (local) {
-          chunks.push({
-            index: chunks.length,
-            text: local,
-            start: localStart,
-            end: localStart + local.length,
-          });
-          local = '';
-        }
-        if (sentence.length <= maxChars) {
-          local = sentence;
-          localStart = cursor;
-          cursor += sentence.length;
-        } else {
-          for (let i = 0; i < sentence.length; i += maxChars) {
-            const part = sentence.slice(i, i + maxChars);
-            chunks.push({
-              index: chunks.length,
-              text: part,
-              start: cursor,
-              end: cursor + part.length,
-            });
-            cursor += part.length;
-          }
-        }
-      }
-    }
-    if (local) {
-      chunks.push({
-        index: chunks.length,
-        text: local,
-        start: localStart,
-        end: localStart + local.length,
-      });
-    }
-  };
-
-  for (const paragraph of paragraphs) {
-    appendPiece(paragraph);
-  }
-  flush();
-  return chunks;
 }
 
 function getRenditionOptions(mode: ReaderMode) {
@@ -2005,205 +992,97 @@ function getRenditionOptions(mode: ReaderMode) {
       };
 }
 
-function decodeBase64Audio(base64: string, mimeType: string) {
-  const binary = typeof window === 'undefined' ? '' : window.atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
+const PAGE_STYLE_ID = 'reader-page-style';
+
+/** 套進書頁的樣式。iframe 裡讀不到網站的 css 變數，所以帶量好的顏色和字級進去 */
+function buildPageStyle(paper: Element, settings: ReaderSettings) {
+  const { backgroundColor, color, fontFamily, fontSize } =
+    getComputedStyle(paper);
+  const link = getComputedStyle(paper).getPropertyValue('--pa');
+  const darkPaper =
+    settings.theme === 'dark' ||
+    (settings.theme === 'site' &&
+      document.documentElement.classList.contains('dark'));
+  return `
+html { font-family: ${fontFamily}; }
+body {
+  background: ${backgroundColor} !important;
+  color: ${color} !important;
+  font-size: ${fontSize} !important;
+  line-height: ${settings.lineHeight} !important;
+  ${
+    settings.mode === 'scrolled'
+      ? 'padding-inline: max(20px, calc(50% - 19em)) !important;'
+      : 'padding-block: 24px 8px !important;'
   }
-  return new Blob([bytes], { type: mimeType || 'audio/mpeg' });
+}
+p, li { line-height: inherit !important; }
+:where(p) { margin: 0; text-indent: 2em; text-align: justify; }
+a[href] {
+  color: ${link} !important;
+  text-decoration: underline;
+}
+${
+  // 書自己指定的黑字、白底，在深色的紙上會看不見
+  darkPaper
+    ? 'body * { color: inherit !important; background-color: transparent !important; }'
+    : ''
+}
+@media (hover: none) {
+  body { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+}`;
+}
+
+/**
+ * epub.js 用空白分字，中文整段沒有空白，記下來的是段落開頭，重開會退回前一頁。
+ * 這裡改成畫面上真正的第一個字。
+ */
+function firstVisibleCfi(rendition: EpubRendition, cfi: string) {
+  const text = rendition.getRange?.(cfi)?.startContainer;
+  const page = rendition
+    .getContents?.()
+    .find((item) => item.document === text?.ownerDocument);
+  const frame = page?.document.defaultView?.frameElement;
+  const box = frame?.closest('.epub-container')?.getBoundingClientRect();
+  if (text?.nodeType !== Node.TEXT_NODE || !page || !frame || !box) return cfi;
+
+  const { left, top } = frame.getBoundingClientRect();
+  const range = page.document.createRange();
+  const isPast = (index: number) => {
+    range.setStart(text, index);
+    range.setEnd(text, index + 1);
+    const char = range.getBoundingClientRect();
+    return left + char.left < box.left - 1 || top + char.bottom <= box.top;
+  };
+  let low = 0;
+  let high = (text.textContent || '').length - 1;
+  if (high < 1 || !isPast(low)) return cfi;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (isPast(middle)) low = middle + 1;
+    else high = middle;
+  }
+  if (isPast(low)) return cfi;
+  range.collapse(true);
+  return page.cfiFromRange(range);
 }
 
 export default function BookReadPage() {
   const searchParams = useSearchParams();
   const sourceId = searchParams.get('sourceId') || '';
   const bookId = searchParams.get('bookId') || '';
-  const cached = useMemo(
-    () => (sourceId && bookId ? getBookRouteCache(sourceId, bookId) : null),
-    [sourceId, bookId]
-  );
+  const [known, setKnown] = useState<BookRouteCacheItem | null>(null);
   const [manifest, setManifest] = useState<BookReadManifest | null>(null);
-  const [error, setError] = useState('');
-  const [ready, setReady] = useState(false);
-  const [fileLoadState, setFileLoadState] =
-    useState<FileLoadState>('preparing');
-  const [downloadedBytes, setDownloadedBytes] = useState(0);
-  const [totalBytes, setTotalBytes] = useState<number | null>(null);
-  const [cacheHit, setCacheHit] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [tocOpen, setTocOpen] = useState(false);
-  const [tocExpandOverrides, setTocExpandOverrides] = useState<
-    Record<string, boolean>
-  >({});
-  const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
-  const [ttsSettings, setTtsSettings] = useState<TtsSettings>(() =>
-    loadTtsSettings()
-  );
-  const [tocItems, setTocItems] = useState<TocItem[]>([]);
-  const [currentHref, setCurrentHref] = useState('');
-  const [currentChapter, setCurrentChapter] = useState('');
-  const [, setProgressPercent] = useState(0);
-  const [restoredMessage, setRestoredMessage] = useState('');
-  const [pdfBlobUrl, setPdfBlobUrl] = useState('');
-  const [ttsVoices, setTtsVoices] = useState<BookTtsVoice[]>([]);
-  const [ttsAvailable, setTtsAvailable] = useState(false);
-  const [ttsStatus, setTtsStatus] = useState<TtsStatus>('idle');
-  const [ttsError, setTtsError] = useState('');
-  const [ttsChunks, setTtsChunks] = useState<TtsChunk[]>([]);
-  const [ttsCurrentChunkIndex, setTtsCurrentChunkIndex] = useState(0);
-  const [ttsLoadingChunkIndex, setTtsLoadingChunkIndex] = useState<
-    number | null
-  >(null);
-  const [ttsCurrentChapterHref, setTtsCurrentChapterHref] = useState('');
-  const [ttsCurrentChapterTitle, setTtsCurrentChapterTitle] = useState('');
-  const [ttsBarVisible, setTtsBarVisible] = useState(false);
-  const [ttsPanelOpen, setTtsPanelOpen] = useState(false);
-  const [ttsCurrentTime, setTtsCurrentTime] = useState(0);
-  const [ttsDuration, setTtsDuration] = useState(0);
-  const [ttsSeekValue, setTtsSeekValue] = useState(0);
-  const [ttsSeeking, setTtsSeeking] = useState(false);
-  const [scrolledBottomReached, setScrolledBottomReached] = useState(false);
-  const viewerRef = useRef<HTMLDivElement | null>(null);
-  const pendingScrolledRestoreRef = useRef<ScrolledReadingPosition | null>(
-    null
-  );
-  const restoreTargetRef = useRef<string | undefined>(undefined);
-  const scrollListenerCleanupRef = useRef<(() => void) | null>(null);
-  const scrolledAutoAdvanceLockRef = useRef(false);
-  const scrolledTouchStartYRef = useRef<number | null>(null);
-  const scrolledBottomReachedRef = useRef(false);
-  const nextChapterHrefRef = useRef('');
-  const bindScrolledIframeListenerRef = useRef<() => void>(() => undefined);
-  const applyPendingScrolledRestoreRef = useRef<() => void>(() => undefined);
-  const tocScrollRef = useRef<HTMLDivElement | null>(null);
-  const tocItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const bookRef = useRef<EpubBookInstance | null>(null);
-  const renditionRef = useRef<EpubRendition | null>(null);
-  const pendingRecordRef = useRef<BookReadRecord | null>(null);
-  const pendingRecordDirtyRef = useRef(false);
-  const saveInFlightRef = useRef(false);
-  const lastLocationRef = useRef<EpubLocation | null>(null);
-  const settingsRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
-  const lastProgressRef = useRef(0);
-  const lastChapterRef = useRef('');
-  const locationsReadyRef = useRef(false);
-  const tocItemsRef = useRef<TocItem[]>([]);
-  const currentHrefRef = useRef('');
-  const currentChapterRef = useRef('');
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const ttsChunkAudioUrlRef = useRef<Record<number, string>>({});
-  const ttsChunkBlobCacheRef = useRef<
-    Record<number, { url: string; text: string }>
-  >({});
-  const ttsChunksRef = useRef<TtsChunk[]>([]);
-  const ttsSettingsRef = useRef<TtsSettings>(DEFAULT_TTS_SETTINGS);
-  const ttsCurrentChunkIndexRef = useRef(0);
-  const ttsCurrentChapterHrefRef = useRef('');
-  const ttsCurrentChapterTitleRef = useRef('');
-  const ttsStatusRef = useRef<TtsStatus>('idle');
-  const ttsSeekingRef = useRef(false);
-  const ttsPrefetchedFromChunkRef = useRef<number | null>(null);
-  const ttsPrefetchFnRef = useRef<(fromIndex: number) => void>(() => undefined);
-  const ttsResumeTimeRef = useRef<number>(0);
-
-  useEffect(() => {
-    setSettings(loadReaderSettings());
-  }, []);
-
-  useEffect(() => {
-    settingsRef.current = settings;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    }
-  }, [settings]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(
-        TTS_SETTINGS_STORAGE_KEY,
-        JSON.stringify(ttsSettings)
-      );
-    }
-    ttsSettingsRef.current = ttsSettings;
-  }, [ttsSettings]);
-
-  useEffect(() => {
-    ttsStatusRef.current = ttsStatus;
-  }, [ttsStatus]);
-
-  useEffect(() => {
-    currentHrefRef.current = currentHref;
-  }, [currentHref]);
-
-  useEffect(() => {
-    currentChapterRef.current = currentChapter;
-  }, [currentChapter]);
-
-  useEffect(() => {
-    ttsSeekingRef.current = ttsSeeking;
-    if (!ttsSeeking) {
-      setTtsSeekValue(ttsCurrentTime);
-    }
-  }, [ttsCurrentTime, ttsSeeking]);
-
-  useEffect(() => {
-    scrolledBottomReachedRef.current = scrolledBottomReached;
-  }, [scrolledBottomReached]);
-
-  useEffect(() => {
-    const handleToggleSettings = () => {
-      if (manifest?.format === 'chapters') return;
-      setSettingsOpen((prev) => !prev);
-      setTocOpen(false);
-    };
-
-    window.addEventListener('books-read-toggle-settings', handleToggleSettings);
-    return () => {
-      window.removeEventListener(
-        'books-read-toggle-settings',
-        handleToggleSettings
-      );
-    };
-  }, [manifest?.format]);
-
-  useEffect(() => {
-    const handleToggleChapters = () => {
-      if (manifest?.format === 'chapters') return;
-      setTocOpen((prev) => !prev);
-      setSettingsOpen(false);
-    };
-
-    window.addEventListener('books-read-toggle-chapters', handleToggleChapters);
-    return () => {
-      window.removeEventListener(
-        'books-read-toggle-chapters',
-        handleToggleChapters
-      );
-    };
-  }, [manifest?.format]);
-
-  useEffect(() => {
-    const handleToggleTts = () => {
-      if (manifest?.format === 'chapters') return;
-      setTtsBarVisible((prev) => {
-        const next = !prev;
-        if (!next) {
-          setTtsPanelOpen(false);
-        }
-        return next;
-      });
-      setSettingsOpen(false);
-      setTocOpen(false);
-    };
-
-    window.addEventListener('books-read-toggle-tts', handleToggleTts);
-    return () => {
-      window.removeEventListener('books-read-toggle-tts', handleToggleTts);
-    };
-  }, [manifest?.format]);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!sourceId || !bookId) return;
+    let cancelled = false;
+    const cached = getBookRouteCache(sourceId, bookId);
+    setKnown(cached);
+    setManifest(null);
+    setFailed(false);
     fetch('/api/books/read/manifest', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2221,46 +1100,203 @@ export default function BookReadPage() {
     })
       .then(async (res) => {
         const json = await res.json();
-        if (!res.ok) throw new Error(json.error || '获取阅读信息失败');
+        if (!res.ok) throw new Error(json.error);
+        if (cancelled) return;
         setManifest(json);
         cacheBookDetail(json.book);
       })
-      .catch((err) => setError(err.message || '获取阅读信息失败'));
-  }, [sourceId, bookId, cached]);
-
-  useEffect(() => {
-    if (!manifest || manifest.format !== 'epub') return;
-    const cachedVoices = loadCachedTtsVoices();
-    if (cachedVoices) {
-      setTtsAvailable(true);
-      setTtsVoices(cachedVoices.voices);
-      setTtsSettings((prev) => applyTtsDefaults(prev, cachedVoices.defaults));
-      return;
-    }
-    let cancelled = false;
-    fetch('/api/books/tts/voices')
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || '获取朗读配置失败');
-        if (cancelled) return;
-        setTtsAvailable(true);
-        setTtsVoices(json.voices || []);
-        setTtsSettings((prev) => applyTtsDefaults(prev, json.defaults));
-        saveCachedTtsVoices({
-          voices: json.voices || [],
-          defaults: json.defaults || {},
-        });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setTtsAvailable(false);
-        setTtsVoices([]);
-        setTtsError(err.message || '朗读能力不可用');
+      .catch(() => {
+        if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [manifest]);
+  }, [sourceId, bookId, attempt]);
+
+  if (manifest?.format === 'chapters')
+    return <ChapterReader manifest={manifest} />;
+  if (manifest?.format === 'pdf') return <PdfReader manifest={manifest} />;
+  if (manifest) return <EpubReader manifest={manifest} />;
+
+  if (!sourceId || !bookId) {
+    return (
+      <ReaderFrame title='打不開' backHref='/books'>
+        <Empty
+          icon={BookX}
+          title='不知道要打開哪一本書'
+          acts={
+            <Btn kind='p' href='/books'>
+              去書庫找書
+            </Btn>
+          }
+        >
+          這個網址少了書的資料，從書庫重新點一次就好。
+        </Empty>
+      </ReaderFrame>
+    );
+  }
+  const title = known?.title || '電子書';
+  return (
+    <ReaderFrame
+      title={title}
+      sub={failed ? '打不開' : '正在打開'}
+      backHref={buildBookDetailPath(sourceId, bookId)}
+    >
+      {failed ? (
+        <BookFailed onRetry={() => setAttempt((count) => count + 1)} />
+      ) : (
+        <Opening title={title} cover={known?.cover} heading='正在打開' />
+      )}
+    </ReaderFrame>
+  );
+}
+
+function BookFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <ReadFailed title='這本書打不開' onRetry={onRetry}>
+      書庫沒有把檔案傳過來，可能是檔案移走了，或網路剛好斷了。你讀到哪裡都還留著。
+    </ReadFailed>
+  );
+}
+
+function PdfReader({ manifest }: { manifest: BookReadManifest }) {
+  const { book } = manifest;
+  const [url, setUrl] = useState('');
+  const [received, setReceived] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let objectUrl = '';
+    let cancelled = false;
+    setUrl('');
+    setFailed(false);
+    setReceived(0);
+    setTotal(null);
+    downloadBookWithProgress(manifest, (nextReceived, nextTotal) => {
+      if (cancelled) return;
+      setReceived(nextReceived);
+      setTotal(nextTotal);
+    })
+      .then((blob) => {
+        if (cancelled) return;
+        // 書庫說是網頁的話，照原本的類型打開會在網站裡跑它的程式
+        objectUrl = URL.createObjectURL(
+          blob.slice(0, blob.size, 'application/pdf')
+        );
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [manifest, attempt]);
+
+  return (
+    <ReaderFrame
+      title={book.title}
+      sub={failed ? '打不開' : url ? 'PDF 檔' : '正在打開'}
+      backHref={buildBookDetailPath(book.sourceId, book.id)}
+      tools={
+        url && (
+          <Btn sm icon={ExternalLink} href={url} newTab>
+            <span className='ui-bk-w'>在</span>新分頁
+            <span className='ui-bk-w'>打開</span>
+          </Btn>
+        )
+      }
+    >
+      {failed ? (
+        <BookFailed onRetry={() => setAttempt((count) => count + 1)} />
+      ) : !url ? (
+        <Opening
+          title={book.title}
+          cover={book.cover}
+          heading='正在下載這本書'
+          received={received}
+          total={total}
+        >
+          PDF 不會存在這台裝置，每次打開都要下載。
+        </Opening>
+      ) : navigator.pdfViewerEnabled === false ? (
+        <Empty
+          icon={FileText}
+          title='這個瀏覽器不能直接看 PDF'
+          acts={
+            <Btn kind='p' icon={ExternalLink} href={url} newTab>
+              在新分頁打開
+            </Btn>
+          }
+        >
+          書已經下載好了，用新分頁打開，交給手機裡看 PDF 的 App。
+        </Empty>
+      ) : (
+        <>
+          <p className='ui-dim ui-bk-pn'>
+            PDF 照原本的版面顯示
+            <span className='ui-bk-m'>，字太小可以用兩指放大</span>
+            。這裡不會記住讀到哪一頁。
+          </p>
+          <iframe className='ui-bk-pdf' src={url} title={book.title} />
+        </>
+      )}
+    </ReaderFrame>
+  );
+}
+
+function EpubReader({ manifest }: { manifest: BookReadManifest }) {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [received, setReceived] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
+  /** 整本書已經存在這台裝置 */
+  const [stored, setStored] = useState(false);
+  const [settings, changeSettings] = useReaderSettings();
+  const [tocItems, setTocItems] = useState<TocItem[]>([]);
+  const [currentHref, setCurrentHref] = useState('');
+  /** 前後的檔案；目錄沒列到的（封面、拆成好幾個檔的長章）也接得下去 */
+  const [around, setAround] = useState<{ prev?: string; next?: string }>({});
+  const [progressPercent, setProgressPercent] = useState(0);
+  /** 上下捲動時已經到這一章的最底下 */
+  const [atEnd, setAtEnd] = useState(false);
+  const viewerRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrolledRestoreRef = useRef<ScrolledReadingPosition | null>(
+    null
+  );
+  const scrollListenerCleanupRef = useRef<(() => void) | null>(null);
+  const bindScrolledIframeListenerRef = useRef<() => void>(() => undefined);
+  const applyPendingScrolledRestoreRef = useRef<() => void>(() => undefined);
+  const tapRef = useRef<(event: MouseEvent) => void>(() => undefined);
+  const hintedRef = useRef(false);
+  const bookRef = useRef<EpubBookInstance | null>(null);
+  const renditionRef = useRef<EpubRendition | null>(null);
+  const pendingRecordRef = useRef<BookReadRecord | null>(null);
+  const pendingRecordDirtyRef = useRef(false);
+  const saveInFlightRef = useRef(false);
+  const lastLocationRef = useRef<EpubLocation | null>(null);
+  /** 打開設定時讀到哪；連調好幾次都回到這裡，才不會越調越前面 */
+  const placeRef = useRef('');
+  const settingsRef = useRef<ReaderSettings>(settings);
+  const lastProgressRef = useRef(0);
+  const lastChapterRef = useRef('');
+  const locationsReadyRef = useRef(false);
+  const tocItemsRef = useRef<TocItem[]>([]);
+  const currentHrefRef = useRef('');
+  const flow = settings.mode === 'scrolled';
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    currentHrefRef.current = currentHref;
+  }, [currentHref]);
 
   const buildReadRecord = useCallback(
     (
@@ -2268,7 +1304,6 @@ export default function BookReadPage() {
       nextProgress = 0,
       chapterTitle?: string
     ): BookReadRecord | null => {
-      if (!manifest) return null;
       const locatorValue = location?.start?.cfi || location?.end?.cfi || '';
       if (!locatorValue) return null;
       return {
@@ -2328,7 +1363,7 @@ export default function BookReadPage() {
 
   const persistScrolledPosition = useCallback(
     (fallbackHref?: string) => {
-      if (!manifest || settingsRef.current.mode !== 'scrolled') return;
+      if (settingsRef.current.mode !== 'scrolled') return;
       const metrics = getIframeScrollMetrics(viewerRef.current);
       const href =
         fallbackHref ||
@@ -2345,8 +1380,7 @@ export default function BookReadPage() {
       });
       // 章节标题走 ref：这个回调挂在阅读器初始化 effect 的依赖里，
       // 一旦它随当前章节变动，每翻一章都会把整本 EPUB 拆了重开。
-      const chapterTitle =
-        lastChapterRef.current || currentChapterRef.current || manifest.book.title;
+      const chapterTitle = lastChapterRef.current || manifest.book.title;
       pendingRecordRef.current = {
         sourceId: manifest.book.sourceId,
         sourceName: manifest.book.sourceName,
@@ -2396,6 +1430,8 @@ export default function BookReadPage() {
     );
     metrics.setScrollTop(targetScrollTop);
     pendingScrolledRestoreRef.current = null;
+    // 剛開好的第一次捲動 epub.js 不會回報，百分比要自己叫它重算
+    renditionRef.current?.reportLocation?.();
   }, []);
 
   useEffect(() => {
@@ -2414,386 +1450,69 @@ export default function BookReadPage() {
     void flushPendingReadRecord();
   }, [queueReadRecord, persistScrolledPosition, flushPendingReadRecord]);
 
-  const applyReaderTheme = useCallback((nextSettings: ReaderSettings) => {
-    const rendition = renditionRef.current;
-    if (!rendition?.themes) return;
-    const palette = THEME_STYLES[nextSettings.theme];
-    rendition.themes.default?.({
-      body: {
-        'background-color': palette.bodyBg,
-        color: palette.bodyColor,
-        'font-size': `${nextSettings.fontSize}%`,
-        'line-height': String(nextSettings.lineHeight),
-        'padding-left': '6px',
-        'padding-right': '6px',
-      },
-      p: { color: palette.bodyColor },
-      // 正文里的链接走赭石，深色模式下用亮一档的赭石，保证在墨底上仍可辨认。
-      a: { color: nextSettings.theme === 'dark' ? '#d9924a' : '#a8611f' },
+  const dressPages = useCallback((pages: Document[]) => {
+    const paper = viewerRef.current?.parentElement;
+    if (!paper) return;
+    const css = buildPageStyle(paper, settingsRef.current);
+    pages.forEach((page) => {
+      let style = page.getElementById(PAGE_STYLE_ID);
+      if (!style) {
+        style = page.createElement('style');
+        style.id = PAGE_STYLE_ID;
+        page.querySelector('head')?.append(style);
+      }
+      if (style.textContent !== css) style.textContent = css;
     });
-    rendition.themes.fontSize?.(`${nextSettings.fontSize}%`);
-    rendition.themes.override?.('line-height', String(nextSettings.lineHeight));
   }, []);
 
   useEffect(() => {
-    applyReaderTheme(settings);
-  }, [settings, applyReaderTheme]);
+    const dress = () => {
+      const shown = renditionRef.current?.getContents?.() ?? [];
+      // epub.js 會留著讀過的章節，翻回去時直接拿來排版
+      const kept = bookRef.current?.spine?.spineItems ?? [];
+      dressPages([...shown, ...kept].flatMap((item) => item.document ?? []));
+    };
+    dress();
+    const rendition = renditionRef.current;
+    if (rendition && placeRef.current) {
+      rendition.views?.().forEach((view) => view.expand());
+      rendition.display(placeRef.current).catch(() => undefined);
+    }
+    // 網站切換深淺、配色、字級時，書頁跟著換
+    const watch = new MutationObserver(dress);
+    watch.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-t', 'data-size'],
+    });
+    return () => watch.disconnect();
+  }, [settings, dressPages]);
 
   const navigateToTarget = useCallback(async (target?: string) => {
     if (!renditionRef.current) return;
     await renditionRef.current.display(target);
   }, []);
 
-  const captureCurrentEpubLocation = useCallback(() => {
-    const location = renditionRef.current?.currentLocation?.();
-    if (location?.start?.cfi || location?.end?.cfi) {
-      lastLocationRef.current = location;
-      currentHrefRef.current =
-        location.start?.href || currentHrefRef.current || '';
-      return location;
-    }
-    return lastLocationRef.current;
-  }, []);
-
-  const switchReaderMode = useCallback(
-    (mode: ReaderMode) => {
-      if (mode === settingsRef.current.mode) return;
-      captureCurrentEpubLocation();
-      persistCurrentProgress();
-      setSettings((prev) => ({ ...prev, mode }));
-    },
-    [captureCurrentEpubLocation, persistCurrentProgress]
-  );
-
-  const handleReaderTap = useCallback(
-    (zone: 'left' | 'center' | 'right') => {
-      if (!ready) return;
-      if (settings.mode === 'paginated' && zone === 'left') {
-        renditionRef.current?.prev?.();
-        return;
-      }
-      if (settings.mode === 'paginated' && zone === 'right') {
-        renditionRef.current?.next?.();
-        return;
-      }
-      setTocOpen(false);
-      setSettingsOpen(false);
-    },
-    [ready, settings.mode]
-  );
-
-  const cleanupTtsAudioUrls = useCallback(() => {
-    Object.values(ttsChunkBlobCacheRef.current).forEach((item) =>
-      URL.revokeObjectURL(item.url)
-    );
-    ttsChunkBlobCacheRef.current = {};
-    ttsChunkAudioUrlRef.current = {};
-  }, []);
-
-  const stopTts = useCallback(
-    (clearQueue = false) => {
-      const audio = audioRef.current;
-      if (audio) {
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load();
-      }
-      setTtsCurrentTime(0);
-      setTtsDuration(0);
-      setTtsSeekValue(0);
-      setTtsSeeking(false);
-      ttsPrefetchedFromChunkRef.current = null;
-      setTtsLoadingChunkIndex(null);
-      setTtsStatus('idle');
-      if (clearQueue) {
-        setTtsChunks([]);
-        ttsChunksRef.current = [];
-        setTtsCurrentChunkIndex(0);
-        ttsCurrentChunkIndexRef.current = 0;
-        setTtsCurrentChapterHref('');
-        ttsCurrentChapterHrefRef.current = '';
-        setTtsCurrentChapterTitle('');
-        ttsCurrentChapterTitleRef.current = '';
-        cleanupTtsAudioUrls();
-      }
-    },
-    [cleanupTtsAudioUrls]
-  );
-
-  const persistTtsProgress = useCallback(
-    (chunkIndex?: number) => {
-      if (!manifest) return;
-      const chunks = ttsChunksRef.current;
-      const currentIndex = chunkIndex ?? ttsCurrentChunkIndexRef.current;
-      const chunk = chunks[currentIndex];
-      if (
-        !chunk ||
-        !ttsCurrentChapterHrefRef.current ||
-        !ttsSettingsRef.current.voice
-      )
-        return;
-      const progress: BookTtsProgress = {
-        sourceId: manifest.book.sourceId,
-        bookId: manifest.book.id,
-        chapterHref: ttsCurrentChapterHrefRef.current,
-        chapterTitle: ttsCurrentChapterTitleRef.current || currentChapter,
-        chunkIndex: currentIndex,
-        charOffset: chunk.start,
-        currentTimeSec: audioRef.current?.currentTime || 0,
-        voice: ttsSettingsRef.current.voice,
-        rate: ttsSettingsRef.current.rate,
-        pitch: ttsSettingsRef.current.pitch,
-        volume: ttsSettingsRef.current.volume,
-        saveTime: Date.now(),
-      };
-      saveBookTtsProgress(progress);
-    },
-    [manifest, currentChapter]
-  );
-
-  const getCurrentSpineDocumentText = useCallback(() => {
-    const iframe = viewerRef.current?.querySelector('iframe');
-    const doc = iframe?.contentDocument;
-    const text =
-      doc?.body?.innerText || doc?.documentElement?.textContent || '';
-    return sanitizeTtsText(text);
-  }, []);
-
-  const fetchTtsChunkAudioUrl = useCallback(
-    async (chunk: TtsChunk, chapterHref: string) => {
-      const cached = ttsChunkBlobCacheRef.current[chunk.index];
-      if (cached?.text === chunk.text) return cached.url;
-      if (!manifest) throw new Error('书籍信息未准备好');
-      const { cacheKey, textHash } = await buildBookTtsCacheKey({
-        sourceId: manifest.book.sourceId,
-        bookId: manifest.book.id,
-        chapterHref,
-        chunkIndex: chunk.index,
-        text: chunk.text,
-        voice: ttsSettingsRef.current.voice,
-        rate: ttsSettingsRef.current.rate,
-        pitch: ttsSettingsRef.current.pitch,
-        volume: ttsSettingsRef.current.volume,
-      });
-
-      const persisted = await getCachedBookTtsChunk(cacheKey).catch(() => null);
-      if (persisted?.audioBlob) {
-        const url = URL.createObjectURL(persisted.audioBlob);
-        ttsChunkBlobCacheRef.current[chunk.index] = { url, text: chunk.text };
-        ttsChunkAudioUrlRef.current[chunk.index] = url;
-        void touchCachedBookTtsChunk(cacheKey).catch(() => undefined);
-        return url;
-      }
-
-      const response = await fetch('/api/books/tts/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceId: manifest.book.sourceId,
-          bookId: manifest.book.id,
-          chapterHref,
-          text: chunk.text,
-          voice: ttsSettingsRef.current.voice,
-          rate: ttsSettingsRef.current.rate,
-          pitch: ttsSettingsRef.current.pitch,
-          volume: ttsSettingsRef.current.volume,
-        }),
-      });
-      const json = await response.json();
-      if (!response.ok) throw new Error(json.error || '朗读音频生成失败');
-      const blob = decodeBase64Audio(
-        json.audioBase64 || '',
-        json.mimeType || 'audio/mpeg'
-      );
-      const url = URL.createObjectURL(blob);
-      if (cached?.url) URL.revokeObjectURL(cached.url);
-      ttsChunkBlobCacheRef.current[chunk.index] = { url, text: chunk.text };
-      ttsChunkAudioUrlRef.current[chunk.index] = url;
-      void putCachedBookTtsChunk({
-        cacheKey,
-        sourceId: manifest.book.sourceId,
-        bookId: manifest.book.id,
-        chapterHref,
-        chunkIndex: chunk.index,
-        textHash,
-        voice: ttsSettingsRef.current.voice,
-        rate: ttsSettingsRef.current.rate,
-        pitch: ttsSettingsRef.current.pitch,
-        volume: ttsSettingsRef.current.volume,
-        textPreview: chunk.text.slice(0, 80),
-        mimeType: json.mimeType || 'audio/mpeg',
-        audioBlob: blob,
-        size: blob.size,
-        createdAt: Date.now(),
-        lastAccessAt: Date.now(),
-      })
-        .then(() => enforceBookTtsCacheLimit())
-        .catch(() => undefined);
-      return url;
-    },
-    [manifest]
-  );
-
-  const prefetchTtsChunks = useCallback(
-    (fromIndex: number) => {
-      const chunks = ttsChunksRef.current;
-      const chapterHref = ttsCurrentChapterHrefRef.current;
-      if (!ttsSettingsRef.current.autoPlayNext || !chapterHref) return;
-      if (ttsPrefetchedFromChunkRef.current === fromIndex) return;
-      const nextIndex = fromIndex + 1;
-      if (nextIndex >= chunks.length) return;
-      ttsPrefetchedFromChunkRef.current = fromIndex;
-      void fetchTtsChunkAudioUrl(chunks[nextIndex], chapterHref).catch(
-        () => undefined
-      );
-    },
-    [fetchTtsChunkAudioUrl]
-  );
-
   useEffect(() => {
-    ttsPrefetchFnRef.current = prefetchTtsChunks;
-  }, [prefetchTtsChunks]);
-
-  const playTtsChunk = useCallback(
-    async (index: number) => {
-      const chunks = ttsChunksRef.current;
-      const chunk = chunks[index];
-      const chapterHref = ttsCurrentChapterHrefRef.current;
-      if (!chunk || !chapterHref || !manifest) return;
-      try {
-        setTtsError('');
-        setTtsLoadingChunkIndex(index);
-        setTtsStatus('loading');
-        const url = await fetchTtsChunkAudioUrl(chunk, chapterHref);
-        if (!audioRef.current) {
-          audioRef.current = new Audio();
-        }
-        audioRef.current.src = url;
-        ttsResumeTimeRef.current = 0;
-        const saved = getBookTtsProgress(
-          manifest.book.sourceId,
-          manifest.book.id
-        );
-        if (saved?.chapterHref === chapterHref && saved.chunkIndex === index) {
-          ttsResumeTimeRef.current = saved.currentTimeSec || 0;
-        }
-        await audioRef.current.play();
-        ttsCurrentChunkIndexRef.current = index;
-        setTtsCurrentChunkIndex(index);
-        setTtsStatus('playing');
-        setTtsLoadingChunkIndex(null);
-        persistTtsProgress(index);
-      } catch (error) {
-        setTtsStatus('error');
-        setTtsLoadingChunkIndex(null);
-        setTtsError((error as Error).message || '朗读失败');
-      }
-    },
-    [fetchTtsChunkAudioUrl, manifest, persistTtsProgress]
-  );
-
-  const bootstrapTtsForCurrentChapter = useCallback(
-    async (resume = true) => {
-      if (!manifest || manifest.format !== 'epub') return;
-      const chapterHref = currentHref || manifest.lastRecord?.chapterHref || '';
-      const chapterTitle =
-        findTocLabelByHref(tocItemsRef.current, chapterHref) ||
-        currentChapter ||
-        manifest.book.title;
-      if (!chapterHref) {
-        setTtsError('当前章节尚未定位，稍后再试');
-        setTtsStatus('error');
-        return;
-      }
-      const text = getCurrentSpineDocumentText();
-      if (!text) {
-        setTtsError('当前章节暂未提取到可朗读文本');
-        setTtsStatus('error');
-        return;
-      }
-      cleanupTtsAudioUrls();
-      const chunks = chunkTtsText(text, 1200);
-      if (chunks.length === 0) {
-        setTtsError('当前章节没有可朗读内容');
-        setTtsStatus('error');
-        return;
-      }
-      const saved = resume
-        ? getBookTtsProgress(manifest.book.sourceId, manifest.book.id)
-        : null;
-      const startIndex =
-        saved?.chapterHref === chapterHref
-          ? Math.min(saved.chunkIndex, chunks.length - 1)
-          : 0;
-      setTtsChunks(chunks);
-      ttsChunksRef.current = chunks;
-      setTtsCurrentChunkIndex(startIndex);
-      ttsCurrentChunkIndexRef.current = startIndex;
-      setTtsCurrentChapterHref(chapterHref);
-      ttsCurrentChapterHrefRef.current = chapterHref;
-      setTtsCurrentChapterTitle(chapterTitle);
-      ttsCurrentChapterTitleRef.current = chapterTitle;
-      await playTtsChunk(startIndex);
-    },
-    [
-      cleanupTtsAudioUrls,
-      currentChapter,
-      currentHref,
-      getCurrentSpineDocumentText,
-      manifest,
-      playTtsChunk,
-    ]
-  );
-
-  const toggleTtsPlayback = useCallback(async () => {
-    if (!ttsAvailable) return;
-    if (ttsStatus === 'playing') {
-      audioRef.current?.pause();
-      setTtsStatus('paused');
-      persistTtsProgress();
-      return;
-    }
-    if (ttsStatus === 'paused' && audioRef.current) {
-      try {
-        await audioRef.current.play();
-        setTtsStatus('playing');
-      } catch (error) {
-        setTtsStatus('error');
-        setTtsError((error as Error).message || '恢复播放失败');
-      }
-      return;
-    }
-    await bootstrapTtsForCurrentChapter(true);
-  }, [
-    bootstrapTtsForCurrentChapter,
-    persistTtsProgress,
-    ttsAvailable,
-    ttsStatus,
-  ]);
-
-  useEffect(() => {
-    if (!manifest || manifest.format !== 'epub' || !viewerRef.current) return;
+    if (!viewerRef.current) return;
     let destroyed = false;
-    const currentSessionCfi = lastLocationRef.current?.start?.cfi || undefined;
+    const currentSessionCfi =
+      placeRef.current || lastLocationRef.current?.start?.cfi || undefined;
     const currentSessionHref =
       currentHrefRef.current ||
       lastLocationRef.current?.start?.href ||
       undefined;
 
     setReady(false);
-    setRestoredMessage('');
+    setFailed(false);
     locationsReadyRef.current = false;
     lastLocationRef.current = null;
-    setProgressPercent(manifest.lastRecord?.progressPercent || 0);
-    setCurrentChapter(
-      manifest.lastRecord?.chapterTitle ||
-        manifest.lastRecord?.locator?.chapterTitle ||
-        ''
-    );
-    setFileLoadState('checking-cache');
-    setDownloadedBytes(0);
-    setTotalBytes(null);
-    setCacheHit(false);
+    // 位置還沒算好之前先用上次的，不然會被存成 0%
+    lastProgressRef.current =
+      lastProgressRef.current || manifest.lastRecord?.progressPercent || 0;
+    setProgressPercent(lastProgressRef.current);
+    setDownloading(false);
+    setReceived(0);
+    setTotal(null);
 
     const initialScrolledHref =
       currentSessionHref ||
@@ -2811,16 +1530,21 @@ export default function BookReadPage() {
           initialScrolledHref
         )
       : null;
+    // 關掉分頁時最後一次存檔可能沒送出去，這台裝置記的比較新就用它
+    const newestScrolledPosition =
+      (cachedScrolledPosition?.updatedAt ?? 0) >
+      (historyScrolledPosition?.updatedAt ?? 0)
+        ? cachedScrolledPosition
+        : historyScrolledPosition;
     pendingScrolledRestoreRef.current =
       settings.mode === 'scrolled' && !currentSessionCfi
-        ? historyScrolledPosition || cachedScrolledPosition
+        ? newestScrolledPosition
         : null;
-    restoreTargetRef.current =
+    const restoreTarget =
       settings.mode === 'scrolled'
         ? currentSessionCfi ||
           initialScrolledHref ||
-          historyScrolledPosition?.href ||
-          cachedScrolledPosition?.href ||
+          newestScrolledPosition?.href ||
           undefined
         : currentSessionCfi || manifest.lastRecord?.locator?.value || undefined;
 
@@ -2840,20 +1564,17 @@ export default function BookReadPage() {
         let fileBuffer: ArrayBuffer;
         const cached = await getCachedBookFile(cacheKey).catch(() => null);
         if (cached) {
-          setCacheHit(true);
-          setFileLoadState('opening');
-          setDownloadedBytes(cached.size);
-          setTotalBytes(cached.size);
+          setStored(true);
           await touchCachedBookFile(cacheKey).catch(() => undefined);
           fileBuffer = await cached.blob.arrayBuffer();
         } else {
-          setFileLoadState('downloading');
+          setDownloading(true);
           const blob = await downloadBookWithProgress(
             manifest,
-            (received, total) => {
+            (nextReceived, nextTotal) => {
               if (!destroyed) {
-                setDownloadedBytes(received);
-                setTotalBytes(total);
+                setReceived(nextReceived);
+                setTotal(nextTotal);
               }
             }
           );
@@ -2872,19 +1593,21 @@ export default function BookReadPage() {
             mimeType: blob.type || 'application/epub+zip',
             updatedAt: Date.now(),
             lastOpenTime: Date.now(),
-          }).catch(() => undefined);
+          })
+            .then(() => setStored(true))
+            .catch(() => undefined);
           await enforceBookCacheLimit().catch(() => undefined);
-          if (destroyed) return;
-          setFileLoadState('opening');
         }
 
         if (destroyed) return;
         const book = window.ePub(fileBuffer);
+        book.on?.('openFailed', () => {
+          // 檔案是壞的就不要留著，再試一次才會重新下載
+          void deleteCachedBookFile(cacheKey).catch(() => undefined);
+          if (!destroyed) setFailed(true);
+        });
         const readyFallbackTimer = window.setTimeout(() => {
-          if (!destroyed) {
-            setReady(true);
-            setFileLoadState('ready');
-          }
+          if (!destroyed) setReady(true);
         }, 4000);
 
         const rendition = book.renderTo(
@@ -2893,41 +1616,36 @@ export default function BookReadPage() {
         );
         bookRef.current = book;
         renditionRef.current = rendition;
-        applyReaderTheme(settingsRef.current);
+        // 排版前就先套好，否則翻到上次那一頁時算的是另一種字級的位置
+        book.spine?.hooks?.content.register((page) => dressPages([page]));
+        rendition.on('click', (event) => tapRef.current(event));
 
-        const restoreTarget = restoreTargetRef.current;
-        let restoreMessageShown = false;
-
-        rendition.on('relocated', (location: EpubLocation) => {
-          if (!destroyed) {
-            window.clearTimeout(readyFallbackTimer);
-            setReady(true);
-            setFileLoadState('ready');
-          }
-          if (restoreTarget && !restoreMessageShown) {
-            restoreMessageShown = true;
-            setRestoredMessage(
-              `已恢复到上次阅读位置（约 ${Math.round(
-                manifest.lastRecord?.progressPercent || 0
-              )}%）`
-            );
-            window.setTimeout(() => setRestoredMessage(''), 3000);
+        rendition.on('relocated', ({ start, end }: EpubLocation) => {
+          if (destroyed) return;
+          const location = {
+            start: start && {
+              ...start,
+              cfi: start.cfi && firstVisibleCfi(rendition, start.cfi),
+            },
+            end,
+          };
+          window.clearTimeout(readyFallbackTimer);
+          setReady(true);
+          if (!hintedRef.current) {
+            hintedRef.current = true;
+            openHint(!!restoreTarget);
           }
           lastLocationRef.current = location;
-          scrolledAutoAdvanceLockRef.current = false;
-          setScrolledBottomReached(false);
           window.requestAnimationFrame(() => {
             bindScrolledIframeListenerRef.current();
             applyPendingScrolledRestoreRef.current();
           });
-          const hrefLabel = location?.start?.href
-            ? findTocLabelByHref(tocItemsRef.current, location.start.href)
-            : '';
           const chapterTitle =
-            hrefLabel ||
-            location?.start?.displayed?.chapter ||
-            location?.start?.href ||
-            manifest.book.title;
+            stopAt(
+              chapterStops(tocItemsRef.current),
+              book.spine?.spineItems ?? [],
+              location?.start?.href
+            )?.label || manifest.book.title;
           const cfi = location?.start?.cfi || '';
           const computedProgress =
             locationsReadyRef.current && cfi
@@ -2945,34 +1663,35 @@ export default function BookReadPage() {
             manifest.lastRecord?.progressPercent ??
             0;
           setProgressPercent(normalizedProgress);
-          setCurrentChapter(chapterTitle);
           setCurrentHref(location?.start?.href || '');
+          const file = book.spine?.get(location?.start?.index);
+          setAround({ prev: file?.prev?.()?.href, next: file?.next?.()?.href });
           lastProgressRef.current = normalizedProgress;
           lastChapterRef.current = chapterTitle;
           queueReadRecord(location, normalizedProgress, chapterTitle);
         });
 
-        void navigateToTarget(restoreTarget).catch(() => {
-          if (!destroyed) {
-            setReady(true);
-            setFileLoadState('ready');
-          }
-        });
+        void navigateToTarget(restoreTarget)
+          // 書換過版本，上次的位置可能已經不在了，從頭開始
+          .catch(() => navigateToTarget())
+          .catch(() => {
+            if (!destroyed) setFailed(true);
+          });
 
         void (async () => {
-          try {
-            const navigation =
-              (await book.loaded?.navigation) || book.navigation;
-            if (!destroyed) setTocItems(navigation?.toc || []);
-          } catch {
-            if (!destroyed) setTocItems(book.navigation?.toc || []);
-          }
+          const navigation =
+            (await book.loaded?.navigation?.catch(() => null)) ||
+            book.navigation;
+          if (destroyed) return;
+          tocItemsRef.current = navigation?.toc || [];
+          setTocItems(tocItemsRef.current);
         })();
 
         void (async () => {
           try {
             await book.ready;
             await book.locations?.generate?.(480);
+            if (destroyed) return;
             locationsReadyRef.current = true;
             if (lastLocationRef.current?.start?.cfi) {
               const recomputed =
@@ -2988,9 +1707,8 @@ export default function BookReadPage() {
           }
         })();
       })
-      .catch((err) => {
-        setReady(false);
-        setError(err.message || '初始化 EPUB 阅读器失败');
+      .catch(() => {
+        if (!destroyed) setFailed(true);
       });
 
     return () => {
@@ -3000,11 +1718,14 @@ export default function BookReadPage() {
       persistCurrentProgress();
       renditionRef.current?.destroy?.();
       bookRef.current?.destroy?.();
+      renditionRef.current = null;
+      bookRef.current = null;
     };
   }, [
     manifest,
     settings.mode,
-    applyReaderTheme,
+    attempt,
+    dressPages,
     persistCurrentProgress,
     queueReadRecord,
     navigateToTarget,
@@ -3035,1087 +1756,191 @@ export default function BookReadPage() {
     };
   }, [flushPendingReadRecord, persistCurrentProgress]);
 
+  // 聽書列打開、轉螢幕都會改變書頁大小，要重新排版
   useEffect(() => {
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-    }
-    const audio = audioRef.current;
-    const handleEnded = () => {
-      setTtsCurrentTime(0);
-      setTtsSeekValue(0);
-      const nextIndex = ttsCurrentChunkIndexRef.current + 1;
-      if (nextIndex < ttsChunksRef.current.length) {
-        void playTtsChunk(nextIndex);
-        return;
-      }
-      setTtsStatus('idle');
-      persistTtsProgress(ttsCurrentChunkIndexRef.current);
-    };
-    const handlePause = () => {
-      if (!audio.ended && ttsStatusRef.current === 'playing') {
-        setTtsStatus('paused');
-      }
-    };
-    const handleTimeUpdate = () => {
-      const nextTime = audio.currentTime || 0;
-      const nextDuration = audio.duration || 0;
-      setTtsCurrentTime(nextTime);
-      setTtsDuration(nextDuration);
-      if (nextDuration > 0 && nextTime / nextDuration >= 0.6) {
-        ttsPrefetchFnRef.current(ttsCurrentChunkIndexRef.current);
-      }
-      if (!ttsSeekingRef.current) {
-        setTtsSeekValue(nextTime);
-      }
-    };
-    const handleLoadedMetadata = () => {
-      const nextDuration = audio.duration || 0;
-      if (ttsResumeTimeRef.current > 0 && nextDuration > 0) {
-        audio.currentTime = Math.min(
-          ttsResumeTimeRef.current,
-          Math.max(0, nextDuration - 0.25)
-        );
-        ttsResumeTimeRef.current = 0;
-      }
-      setTtsDuration(nextDuration);
-      if (!ttsSeekingRef.current) {
-        setTtsSeekValue(audio.currentTime || 0);
-      }
-    };
-    audio.addEventListener('ended', handleEnded);
-    audio.addEventListener('pause', handlePause);
-    audio.addEventListener('timeupdate', handleTimeUpdate);
-    audio.addEventListener('loadedmetadata', handleLoadedMetadata);
-    return () => {
-      audio.removeEventListener('ended', handleEnded);
-      audio.removeEventListener('pause', handlePause);
-      audio.removeEventListener('timeupdate', handleTimeUpdate);
-      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      persistTtsProgress();
-      stopTts(true);
-    };
-  }, [persistTtsProgress, playTtsChunk, stopTts]);
+    if (!ready || !viewerRef.current) return;
+    const watch = new ResizeObserver(() => {
+      if (renditionRef.current?.manager) renditionRef.current.resize?.();
+    });
+    watch.observe(viewerRef.current);
+    return () => watch.disconnect();
+  }, [ready]);
 
-  useEffect(() => {
-    ttsChunksRef.current = ttsChunks;
-  }, [ttsChunks]);
-
-  useEffect(() => {
-    ttsCurrentChunkIndexRef.current = ttsCurrentChunkIndex;
-  }, [ttsCurrentChunkIndex]);
-
-  useEffect(() => {
-    ttsCurrentChapterHrefRef.current = ttsCurrentChapterHref;
-  }, [ttsCurrentChapterHref]);
-
-  useEffect(() => {
-    ttsCurrentChapterTitleRef.current = ttsCurrentChapterTitle;
-  }, [ttsCurrentChapterTitle]);
-
-  useEffect(() => {
-    if (!ttsCurrentChapterHref || !currentHref) return;
-    if (!isSameTocTarget(ttsCurrentChapterHref, currentHref)) {
-      stopTts(true);
-    }
-  }, [currentHref, stopTts, ttsCurrentChapterHref]);
-
-  useEffect(() => {
-    if (!manifest || manifest.format !== 'pdf') return;
-    let revokedUrl = '';
-    let cancelled = false;
-    setFileLoadState('downloading');
-    setDownloadedBytes(0);
-    setTotalBytes(null);
-    setPdfBlobUrl('');
-
-    downloadBookWithProgress(manifest, (received, total) => {
-      if (!cancelled) {
-        setDownloadedBytes(received);
-        setTotalBytes(total);
-      }
-    })
-      .then(async (blob) => {
-        if (cancelled) return;
-        const objectUrl = URL.createObjectURL(blob);
-        revokedUrl = objectUrl;
-        setPdfBlobUrl(objectUrl);
-        setFileLoadState('ready');
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err.message || 'PDF 加载失败');
-      });
-
-    return () => {
-      cancelled = true;
-      if (revokedUrl) URL.revokeObjectURL(revokedUrl);
-    };
-  }, [manifest]);
-
-  useEffect(() => {
-    tocItemsRef.current = tocItems;
-  }, [tocItems]);
-
-  const flatToc = useMemo(() => flattenToc(tocItems), [tocItems]);
-  const activeTocHref = useMemo(
-    () =>
-      flatToc.find((item) => isSameTocTarget(currentHref, item.href))?.href ||
-      '',
-    [flatToc, currentHref]
+  /** 從開頭打開某一章 */
+  const openHref = useCallback(
+    (href: string) => {
+      persistScrolledPosition();
+      pendingScrolledRestoreRef.current = null;
+      // 目錄檔和內文放在不同資料夾時，目錄寫的路徑要先對回書裡的檔案
+      const file = bookRef.current?.spine?.spineItems?.find((item) =>
+        isSameTocTarget(item.href, href)
+      );
+      const target = file ? file.href + (href.match(/#.*/)?.[0] ?? '') : href;
+      navigateToTarget(target).catch(() =>
+        toast('這一章打不開，換一章看看', { bad: true })
+      );
+    },
+    [navigateToTarget, persistScrolledPosition]
   );
 
-  const currentTocLabel = useMemo(
-    () => findTocLabelByHref(tocItems, currentHref),
-    [tocItems, currentHref]
-  );
-
-  useEffect(() => {
-    if (!manifest) return;
-    window.dispatchEvent(
-      new CustomEvent('books-read-update-header', {
-        detail: {
-          title: manifest.book.title,
-          subtitle:
-            currentTocLabel ||
-            currentChapter ||
-            manifest.book.author ||
-            (settings.mode === 'scrolled' ? '滚动阅读' : '分页阅读'),
-          backHref: `/books/detail?sourceId=${encodeURIComponent(
-            manifest.book.sourceId
-          )}&bookId=${encodeURIComponent(manifest.book.id)}`,
-        },
-      })
-    );
-  }, [manifest, currentChapter, currentTocLabel, settings.mode]);
-
-  useEffect(() => {
-    if (!tocOpen || !activeTocHref) return;
-    const activeNode = tocItemRefs.current[activeTocHref];
-    if (!activeNode) return;
-    activeNode.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [tocOpen, activeTocHref]);
-  const nextChapterHref = useMemo(() => {
-    const index = flatToc.findIndex((item) =>
-      isSameTocTarget(currentHref, item.href)
-    );
-    if (index < 0) return flatToc[0]?.href || '';
-    return flatToc[index + 1]?.href || '';
-  }, [flatToc, currentHref]);
-
-  useEffect(() => {
-    nextChapterHrefRef.current = nextChapterHref;
-  }, [nextChapterHref]);
-
-  const goToNextChapter = useCallback(() => {
-    if (!nextChapterHref) return;
-    persistScrolledPosition();
-    pendingScrolledRestoreRef.current = {
-      href: nextChapterHref,
-      scrollTop: 0,
-      scrollHeight: 1,
-      clientHeight: 1,
-      updatedAt: Date.now(),
-    };
-    restoreTargetRef.current = nextChapterHref;
-    scrolledAutoAdvanceLockRef.current = true;
-    setScrolledBottomReached(false);
-    void navigateToTarget(nextChapterHref);
-  }, [nextChapterHref, navigateToTarget, persistScrolledPosition]);
   const bindScrolledIframeListener = useCallback(() => {
     scrollListenerCleanupRef.current?.();
     scrollListenerCleanupRef.current = null;
-    if (settingsRef.current.mode !== 'scrolled') return;
+    const viewer = viewerRef.current;
+    const metrics = getIframeScrollMetrics(viewer);
+    if (settingsRef.current.mode !== 'scrolled' || !viewer || !metrics) return;
 
-    let retryTimer = 0;
     let rafId = 0;
-
-    const attach = () => {
-      const metrics = getIframeScrollMetrics(viewerRef.current);
-      if (!metrics) {
-        retryTimer = window.setTimeout(attach, 120);
-        return;
-      }
-
-      const isAtBottom = () => {
-        const latestMetrics = getIframeScrollMetrics(viewerRef.current);
-        if (!latestMetrics) return false;
-        const distanceToBottom =
-          latestMetrics.scrollHeight -
-          latestMetrics.clientHeight -
-          latestMetrics.scrollTop;
-        return distanceToBottom <= 36;
-      };
-
-      const setBottomReached = (value: boolean) => {
-        if (scrolledBottomReachedRef.current === value) return;
-        scrolledBottomReachedRef.current = value;
-        setScrolledBottomReached(value);
-      };
-
-      const handleAdvanceIntent = () => {
-        if (!nextChapterHrefRef.current) return;
-        if (!isAtBottom()) return;
-        if (!scrolledBottomReachedRef.current) {
-          setBottomReached(true);
-          return;
-        }
-        if (scrolledAutoAdvanceLockRef.current) return;
-        goToNextChapter();
-      };
-
-      const handleScroll = () => {
-        if (rafId) window.cancelAnimationFrame(rafId);
-        rafId = window.requestAnimationFrame(() => {
-          const latestMetrics = getIframeScrollMetrics(viewerRef.current);
-          if (!latestMetrics) return;
-          persistScrolledPosition();
-          const distanceToBottom =
-            latestMetrics.scrollHeight -
-            latestMetrics.clientHeight -
-            latestMetrics.scrollTop;
-          if (distanceToBottom <= 36) {
-            setBottomReached(true);
-            scrolledAutoAdvanceLockRef.current = false;
-            return;
-          }
-          setBottomReached(false);
-          scrolledAutoAdvanceLockRef.current = false;
-        });
-      };
-
-      const handleWheel = (event: Event) => {
-        const wheel = event as WheelEvent;
-        if (wheel.deltaY > 24) handleAdvanceIntent();
-      };
-
-      const handleTouchStart = (event: Event) => {
-        const touch = (event as TouchEvent).touches[0];
-        scrolledTouchStartYRef.current = touch?.clientY ?? null;
-      };
-
-      const handleTouchMove = (event: Event) => {
-        const touch = (event as TouchEvent).touches[0];
-        const startY = scrolledTouchStartYRef.current;
-        if (touch && startY !== null && startY - touch.clientY > 28) {
-          handleAdvanceIntent();
-          scrolledTouchStartYRef.current = touch.clientY;
-        }
-      };
-
-      const handleTouchEnd = () => {
-        scrolledTouchStartYRef.current = null;
-      };
-
-      metrics.addScrollListener(handleScroll);
-      metrics.interactionTarget?.addEventListener('wheel', handleWheel, {
-        passive: true,
-      });
-      metrics.interactionTarget?.addEventListener(
-        'touchstart',
-        handleTouchStart,
-        { passive: true }
+    const isAtEnd = () => {
+      const latest = getIframeScrollMetrics(viewer);
+      return (
+        !!latest &&
+        latest.scrollHeight - latest.clientHeight - latest.scrollTop <= 36
       );
-      metrics.interactionTarget?.addEventListener(
-        'touchmove',
-        handleTouchMove,
-        { passive: true }
-      );
-      metrics.interactionTarget?.addEventListener('touchend', handleTouchEnd, {
-        passive: true,
-      });
-      viewerRef.current?.addEventListener('wheel', handleWheel, {
-        passive: true,
-      });
-      viewerRef.current?.addEventListener('touchstart', handleTouchStart, {
-        passive: true,
-      });
-      viewerRef.current?.addEventListener('touchmove', handleTouchMove, {
-        passive: true,
-      });
-      viewerRef.current?.addEventListener('touchend', handleTouchEnd, {
-        passive: true,
-      });
-      handleScroll();
-      scrollListenerCleanupRef.current = () => {
-        if (retryTimer) window.clearTimeout(retryTimer);
-        if (rafId) window.cancelAnimationFrame(rafId);
-        metrics.removeScrollListener(handleScroll);
-        metrics.interactionTarget?.removeEventListener('wheel', handleWheel);
-        metrics.interactionTarget?.removeEventListener(
-          'touchstart',
-          handleTouchStart
-        );
-        metrics.interactionTarget?.removeEventListener(
-          'touchmove',
-          handleTouchMove
-        );
-        metrics.interactionTarget?.removeEventListener(
-          'touchend',
-          handleTouchEnd
-        );
-        viewerRef.current?.removeEventListener('wheel', handleWheel);
-        viewerRef.current?.removeEventListener('touchstart', handleTouchStart);
-        viewerRef.current?.removeEventListener('touchmove', handleTouchMove);
-        viewerRef.current?.removeEventListener('touchend', handleTouchEnd);
-      };
     };
-
-    attach();
-  }, [goToNextChapter, persistScrolledPosition]);
+    const handleScroll = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        persistScrolledPosition();
+        setAtEnd(isAtEnd());
+      });
+    };
+    metrics.addScrollListener(handleScroll);
+    handleScroll();
+    const page = metrics.iframe?.contentDocument;
+    const stopWatching = watchPastEnd(
+      page ? [viewer, page] : [viewer],
+      isAtEnd,
+      () => {
+        if (around.next) openHref(around.next);
+      }
+    );
+    scrollListenerCleanupRef.current = () => {
+      window.cancelAnimationFrame(rafId);
+      metrics.removeScrollListener(handleScroll);
+      stopWatching();
+    };
+  }, [around.next, openHref, persistScrolledPosition]);
 
   useEffect(() => {
     bindScrolledIframeListenerRef.current = bindScrolledIframeListener;
   }, [bindScrolledIframeListener]);
 
-  // 翻到别的章节后，重新按「当前卷摊开」来折叠，上一次的手动开合不再沿用。
+  const stops = useMemo(() => chapterStops(tocItems), [tocItems]);
+  const chapters = useMemo(() => tocChapters(tocItems), [tocItems]);
+  const current = stopAt(
+    stops,
+    bookRef.current?.spine?.spineItems ?? [],
+    currentHref
+  );
+  const here = current ? stops.indexOf(current) : -1;
+  const prevHref = stops[here - 1]?.href || around.prev;
+  const nextHref = (here >= 0 && stops[here + 1]?.href) || around.next;
+
+  const turnPage = (step: 1 | -1) => {
+    if (step > 0) renditionRef.current?.next?.();
+    else renditionRef.current?.prev?.();
+  };
+  const ui = useReaderPanel(flow, turnPage);
   useEffect(() => {
-    setTocExpandOverrides((prev) =>
-      Object.keys(prev).length === 0 ? prev : {}
-    );
-  }, [currentHref]);
-
-  const renderTocItems = useCallback(
-    (items: TocItem[], depth = 0) =>
-      items.map((item, index) => {
-        const key = `${item.href || item.label}-${depth}-${index}`;
-        const active = tocItemIsActive(item, currentHref);
-        const children = item.subitems || [];
-        const expandable = children.length > 0;
-        // 卷默认收起来，只有当前章节所在的那一卷摊开；手动开合过的按手动的来。
-        const expanded = expandable
-          ? tocExpandOverrides[key] ?? active
-          : false;
-        const clickable = !!item.href;
-        return (
-          <div key={key} className='space-y-2'>
-            <button
-              ref={(node) => {
-                if (!item.href) return;
-                // 折叠会把子项卸载掉，别把已经不在页面上的节点留在表里。
-                if (node) tocItemRefs.current[item.href] = node;
-                else delete tocItemRefs.current[item.href];
-              }}
-              type='button'
-              aria-expanded={expandable ? expanded : undefined}
-              onClick={() => {
-                if (expandable) {
-                  setTocExpandOverrides((prev) => ({
-                    ...prev,
-                    [key]: !expanded,
-                  }));
-                  return;
-                }
-                if (!clickable) return;
-                persistScrolledPosition();
-                pendingScrolledRestoreRef.current = {
-                  href: item.href,
-                  scrollTop: 0,
-                  scrollHeight: 1,
-                  clientHeight: 1,
-                  updatedAt: Date.now(),
-                };
-                restoreTargetRef.current = item.href;
-                void navigateToTarget(item.href);
-                setTocOpen(false);
-              }}
-              disabled={!expandable && !clickable}
-              className={`group relative flex w-full items-center gap-2 rounded-md border px-4 py-3 text-left text-sm transition-colors duration-200 ${
-                expandable
-                  ? `font-medium ${
-                      active
-                        ? 'border-library-ochre text-library-ochre dark:border-library-night-ochre dark:text-library-night-ochre'
-                        : 'border-library-edge text-library-ink hover:bg-library-ochre-tint dark:border-library-night-edge dark:text-library-night-ink dark:hover:bg-library-night-ochre-tint'
-                    }`
-                  : active
-                  ? 'border-library-ochre bg-library-ochre text-white dark:border-library-night-ochre dark:bg-library-night-ochre'
-                  : 'border-library-edge text-library-ink hover:bg-library-ochre-tint hover:text-library-ochre dark:border-library-night-edge dark:text-library-night-ink dark:hover:bg-library-night-ochre-tint dark:hover:text-library-night-ochre'
-              } ${!expandable && !clickable ? 'cursor-default opacity-80' : ''}`}
-              style={{ paddingLeft: `${16 + depth * 14}px` }}
-            >
-              {expandable ? (
-                <ChevronRight
-                  className={`h-4 w-4 shrink-0 transition-transform duration-200 ${
-                    expanded ? 'rotate-90' : ''
-                  }`}
-                />
-              ) : null}
-              <span className='min-w-0 flex-1 truncate'>{item.label}</span>
-              <div className='pointer-events-none absolute bottom-full left-1/2 z-[100] mb-2 -translate-x-1/2 rounded-lg bg-library-ink px-3 py-2 text-sm text-library-paper opacity-0 invisible shadow-xl transition-all duration-200 ease-out group-hover:visible group-hover:opacity-100 dark:bg-library-night-card dark:text-library-night-ink whitespace-nowrap'>
-                <div className='text-sm'>{item.label}</div>
-              </div>
-            </button>
-            {expandable && expanded ? (
-              <div className='ml-2 space-y-2 border-l border-library-edge pl-2 dark:border-library-night-edge'>
-                {renderTocItems(children, depth + 1)}
-              </div>
-            ) : null}
-          </div>
-        );
-      }),
-    [
-      currentHref,
-      navigateToTarget,
-      persistScrolledPosition,
-      tocExpandOverrides,
-    ]
-  );
-
-  const showScrolledNextChapter =
-    ready &&
-    settings.mode === 'scrolled' &&
-    !tocOpen &&
-    !settingsOpen &&
-    scrolledBottomReached &&
-    !!nextChapterHref;
-
-  const progressLabel = totalBytes
-    ? `${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)}`
-    : formatBytes(downloadedBytes);
-  const ttsChunkPercent =
-    ttsChunks.length > 0
-      ? ((ttsCurrentChunkIndex + 1) / ttsChunks.length) * 100
-      : 0;
-  const selectedVoice = ttsVoices.find(
-    (item) => item.shortName === ttsSettings.voice
-  );
-  const currentChunk = ttsChunks[ttsCurrentChunkIndex];
-  const ttsRateValue = parseSignedNumber(ttsSettings.rate, '%');
-  const ttsPitchValue = parseSignedNumber(ttsSettings.pitch, 'Hz');
-  const ttsVolumeValue = parseSignedNumber(ttsSettings.volume, '%');
-  const displayedTtsTime = ttsSeeking ? ttsSeekValue : ttsCurrentTime;
-
-  if (error) return <div className='p-4 text-sm text-red-500'>{error}</div>;
-  if (!manifest) {
-    return (
-      <div className={cn('flex h-[calc(100vh-3.5rem)] items-center justify-center px-4', LIBRARY_PAGE)}>
-        <div className='flex flex-col items-center gap-4 text-center'>
-          <div className='reader-book-loader'>
-            <BookOpen className='h-10 w-10' strokeWidth={1.75} />
-          </div>
-          <div className='text-sm text-library-muted dark:text-library-night-muted'>
-            准备阅读器中...
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (manifest.format === 'chapters') {
-    return <ChapterReader manifest={manifest} />;
-  }
-
-  if (manifest.format === 'pdf') {
-    if (!pdfBlobUrl)
-      return (
-        <div className='p-4 text-sm text-library-muted'>
-          PDF 加载中... {progressLabel}
-        </div>
-      );
-    return (
-      <iframe
-        src={pdfBlobUrl}
-        className='h-[calc(100vh-4rem)] w-full bg-library-card dark:bg-library-night'
-        title={manifest.book.title}
-      />
-    );
-  }
+    tapRef.current = ui.tap;
+  });
+  useEffect(() => {
+    placeRef.current =
+      ui.panel === 'settings' ? lastLocationRef.current?.start?.cfi || '' : '';
+  }, [ui.panel]);
+  const { book } = manifest;
+  const tts = useBookTts({
+    sourceId: book.sourceId,
+    bookId: book.id,
+    chapterHref: currentHref,
+    chapterTitle: current?.label || book.title,
+    getText: () => {
+      const page = viewerRef.current?.querySelector('iframe')?.contentDocument;
+      if (!page?.body) return null;
+      return page.body.innerText || page.documentElement.textContent || '';
+    },
+  });
 
   return (
-    <div className={cn('flex h-[calc(100vh-3.5rem)] flex-col', LIBRARY_PAGE)}>
-      {restoredMessage ? (
-        <div className='absolute left-1/2 top-[4.5rem] z-30 -translate-x-1/2 rounded-full bg-library-ochre px-4 py-2 text-xs text-white shadow-lg dark:bg-library-night-ochre'>
-          {restoredMessage}
-        </div>
-      ) : null}
-
-      {!ready ? (
-        <div className='absolute inset-x-0 top-[3.5rem] z-10 p-4'>
-          <div className='mx-auto max-w-3xl space-y-4'>
-            <div className={cn(READER_SHEET, 'space-y-2 p-5 shadow-sm')}>
-              <div className='text-sm font-medium text-library-ink dark:text-library-night-ink'>
-                {fileLoadState === 'checking-cache'
-                  ? '检查本地缓存'
-                  : fileLoadState === 'downloading'
-                  ? '下载电子书'
-                  : fileLoadState === 'opening'
-                  ? '正在打开电子书'
-                  : '准备阅读器'}
-              </div>
-              <div className={cn(LIBRARY_PROGRESS_TRACK, 'h-2')}>
-                <div
-                  className={LIBRARY_PROGRESS_BAR}
-                  style={{
-                    width: totalBytes
-                      ? `${Math.min(
-                          100,
-                          (downloadedBytes / totalBytes) * 100
-                        )}%`
-                      : fileLoadState === 'opening'
-                      ? '92%'
-                      : fileLoadState === 'checking-cache'
-                      ? '20%'
-                      : '45%',
-                  }}
-                />
-              </div>
-              <div className='flex items-center justify-between text-xs text-library-muted dark:text-library-night-muted'>
-                <span>
-                  {cacheHit ? '已命中本地缓存' : '首次打开将缓存到当前浏览器'}
-                </span>
-                <span>{progressLabel}</span>
-              </div>
-            </div>
-            <div className={cn('rounded-lg p-6', LIBRARY_PAGE)}>
-              {fileLoadState === 'opening' ? (
-                <div className='flex min-h-32 flex-col items-center justify-center gap-4 text-center'>
-                  <div className='reader-book-loader'>
-                    <BookOpen className='h-10 w-10' strokeWidth={1.75} />
-                  </div>
-                  <div className='text-sm text-library-muted dark:text-library-night-muted'>
-                    正在打开电子书...
-                  </div>
-                </div>
-              ) : (
-                <div className='space-y-3 animate-pulse'>
-                  <div className='h-4 w-full rounded-sm bg-library-edge dark:bg-library-night-edge' />
-                  <div className='h-4 w-11/12 rounded-sm bg-library-edge dark:bg-library-night-edge' />
-                  <div className='h-4 w-10/12 rounded-sm bg-library-edge dark:bg-library-night-edge' />
-                  <div className='h-4 w-full rounded-sm bg-library-edge dark:bg-library-night-edge' />
-                  <div className='h-4 w-9/12 rounded-sm bg-library-edge dark:bg-library-night-edge' />
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {tocOpen && typeof document !== 'undefined'
-        ? createPortal(
+    <>
+      <ReaderFrame
+        title={book.title}
+        sub={failed ? '打不開' : ready ? current?.label : '正在打開'}
+        backHref={buildBookDetailPath(book.sourceId, book.id)}
+        settings={settings}
+        reading={
+          ready && !failed
+            ? {
+                ui,
+                percent: progressPercent,
+                chapterNo:
+                  (current && chapters.indexOf(current) + 1) || undefined,
+                chapterCount: chapters.length,
+                turnPage,
+                onPrev: prevHref ? () => openHref(prevHref) : undefined,
+                onNext: nextHref ? () => openHref(nextHref) : undefined,
+                tts,
+              }
+            : undefined
+        }
+      >
+        <div className='ui-bk-ep'>
+          <div ref={viewerRef} className='ui-bk-ev' />
+          {flow && (
             <div
-              className='fixed inset-0 z-40 bg-black/30'
-              onClick={() => setTocOpen(false)}
+              className={atEnd ? 'ui-bk-eb ui-on' : 'ui-bk-eb'}
+              // 用鍵盤走到這兩顆時，把蓋在上面的書頁捲到底
+              onFocus={() => {
+                const metrics = getIframeScrollMetrics(viewerRef.current);
+                metrics?.setScrollTop(metrics.scrollHeight);
+              }}
             >
-              <div
-                className='absolute right-0 top-0 h-screen w-[22rem] max-w-[88vw] overflow-y-auto border-l border-library-edge bg-library-card shadow-xl dark:border-library-night-edge dark:bg-library-night-card'
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className='p-4'>
-                  <div className='space-y-2' ref={tocScrollRef}>
-                    {tocItems.length === 0 ? (
-                      <div className='p-3 text-sm text-library-muted'>
-                        当前 EPUB 未提供目录
-                      </div>
-                    ) : (
-                      renderTocItems(tocItems)
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
-
-      {settingsOpen && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              className='fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4'
-              onClick={() => setSettingsOpen(false)}
+              <ChapterEnd
+                onPrev={
+                  around.prev ? () => openHref(around.prev || '') : undefined
+                }
+                onNext={
+                  around.next ? () => openHref(around.next || '') : undefined
+                }
+                nextTitle={
+                  stops.find((item) => isSameTocTarget(around.next, item.href))
+                    ?.label
+                }
+              />
+            </div>
+          )}
+        </div>
+        {failed ? (
+          <BookFailed onRetry={() => setAttempt((count) => count + 1)} />
+        ) : (
+          !ready && (
+            <Opening
+              title={book.title}
+              cover={book.cover}
+              heading={downloading ? '正在下載這本書' : '正在打開'}
+              received={received}
+              total={total}
             >
-              <div
-                className={cn(READER_SHEET, 'w-full max-w-sm p-5')}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className='mb-4'>
-                  <div className='text-base font-semibold text-library-ink dark:text-library-night-ink'>
-                    阅读设置
-                  </div>
-                  <div className='mt-1 text-xs text-library-muted'>
-                    可切换翻页或滚动阅读，默认翻页模式
-                  </div>
-                </div>
-                <div className='space-y-6 p-1 text-sm'>
-                  <div>
-                    <div className='mb-2 font-medium'>阅读模式</div>
-                    <div className='grid grid-cols-2 gap-2'>
-                      {(
-                        [
-                          {
-                            key: 'paginated',
-                            label: '翻页模式',
-                            desc: '左右点击翻页',
-                          },
-                          {
-                            key: 'scrolled',
-                            label: '滚动模式',
-                            desc: '上下连续滚动',
-                          },
-                        ] as { key: ReaderMode; label: string; desc: string }[]
-                      ).map((mode) => (
-                        <button
-                          key={mode.key}
-                          onClick={() => switchReaderMode(mode.key)}
-                          className={`rounded-md border px-3 py-3 text-left ${
-                            settings.mode === mode.key
-                              ? 'border-library-ochre bg-library-ochre-tint text-library-ochre dark:border-library-night-ochre dark:bg-library-night-ochre-tint dark:text-library-night-ochre'
-                              : 'border-library-edge dark:border-library-night-edge'
-                          }`}
-                        >
-                          <div className='font-medium'>{mode.label}</div>
-                          <div className='mt-1 text-xs opacity-70'>
-                            {mode.desc}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className='mb-2 font-medium'>主题</div>
-                    <div className='grid grid-cols-3 gap-2'>
-                      {(['light', 'sepia', 'dark'] as ReaderTheme[]).map(
-                        (theme) => (
-                          <button
-                            key={theme}
-                            onClick={() =>
-                              setSettings((prev) => ({ ...prev, theme }))
-                            }
-                            className={`rounded-md border px-3 py-2 ${
-                              settings.theme === theme
-                                ? 'border-library-ochre bg-library-ochre-tint text-library-ochre dark:border-library-night-ochre dark:bg-library-night-ochre-tint dark:text-library-night-ochre'
-                                : 'border-library-edge dark:border-library-night-edge'
-                            }`}
-                          >
-                            <div className='mb-1 flex justify-center'>
-                              {theme === 'dark' ? (
-                                <Moon className='h-4 w-4' />
-                              ) : (
-                                <Sun className='h-4 w-4' />
-                              )}
-                            </div>
-                            {theme === 'light'
-                              ? '浅色'
-                              : theme === 'sepia'
-                              ? '护眼'
-                              : '深色'}
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className='mb-2 flex items-center justify-between font-medium'>
-                      字号 <span>{settings.fontSize}%</span>
-                    </div>
-                    <input
-                      type='range'
-                      min='85'
-                      max='140'
-                      step='5'
-                      value={settings.fontSize}
-                      onChange={(e) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          fontSize: Number(e.target.value),
-                        }))
-                      }
-                      className={READER_SLIDER}
-                    />
-                  </div>
-
-                  <div>
-                    <div className='mb-2 flex items-center justify-between font-medium'>
-                      行距 <span>{settings.lineHeight.toFixed(1)}</span>
-                    </div>
-                    <input
-                      type='range'
-                      min='1.4'
-                      max='2.2'
-                      step='0.1'
-                      value={settings.lineHeight}
-                      onChange={(e) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          lineHeight: Number(e.target.value),
-                        }))
-                      }
-                      className={READER_SLIDER}
-                    />
-                  </div>
-
-                  <div className={cn('rounded-md p-4 text-xs', LIBRARY_PAGE, LIBRARY_MUTED)}>
-                    首次会缓存到当前浏览器，之后再次打开同一本书通常不需要重新整包下载。
-                    当前缓存状态：
-                    {cacheHit ? '已命中本地缓存' : '本次为网络加载'}。
-                  </div>
-
-                  <div className='flex justify-end'>
-                    <button
-                      type='button'
-                      className={cn(LIBRARY_BUTTON, 'px-4 py-2')}
-                      onClick={() => setSettingsOpen(false)}
-                    >
-                      完成
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body
+              {downloading && '第一次打開要先下載，之後就能直接打開。'}
+            </Opening>
           )
-        : null}
-
-      {manifest.format === 'epub' && ttsBarVisible ? (
-        <>
-          <div className='absolute inset-x-0 bottom-3 z-20 mx-auto w-[min(94vw,34rem)]'>
-            <div className={cn(READER_SHEET, 'overflow-hidden')}>
-              <div className='px-2 pt-2'>
-                <input
-                  type='range'
-                  min={0}
-                  max={Math.max(ttsDuration, 0)}
-                  step={0.1}
-                  value={Math.min(ttsSeekValue, Math.max(ttsDuration, 0))}
-                  disabled={!ttsAvailable || ttsDuration <= 0}
-                  onPointerDown={() => setTtsSeeking(true)}
-                  onMouseDown={() => setTtsSeeking(true)}
-                  onTouchStart={() => setTtsSeeking(true)}
-                  onChange={(e) => setTtsSeekValue(Number(e.target.value))}
-                  onPointerUp={(e) => {
-                    const nextTime = Number(
-                      (e.target as HTMLInputElement).value
-                    );
-                    if (audioRef.current && Number.isFinite(nextTime)) {
-                      audioRef.current.currentTime = nextTime;
-                    }
-                    setTtsCurrentTime(nextTime);
-                    setTtsSeekValue(nextTime);
-                    setTtsSeeking(false);
-                  }}
-                  onMouseUp={(e) => {
-                    const nextTime = Number(
-                      (e.target as HTMLInputElement).value
-                    );
-                    if (audioRef.current && Number.isFinite(nextTime)) {
-                      audioRef.current.currentTime = nextTime;
-                    }
-                    setTtsCurrentTime(nextTime);
-                    setTtsSeekValue(nextTime);
-                    setTtsSeeking(false);
-                  }}
-                  onTouchEnd={(e) => {
-                    const nextTime = Number(
-                      (e.target as HTMLInputElement).value
-                    );
-                    if (audioRef.current && Number.isFinite(nextTime)) {
-                      audioRef.current.currentTime = nextTime;
-                    }
-                    setTtsCurrentTime(nextTime);
-                    setTtsSeekValue(nextTime);
-                    setTtsSeeking(false);
-                  }}
-                  className={READER_SLIDER}
-                />
-              </div>
-              <div className='px-3 py-2.5'>
-                <div className='flex items-center gap-2'>
-                  <button
-                    type='button'
-                    onClick={() => void toggleTtsPlayback()}
-                    disabled={!ttsAvailable || ttsLoadingChunkIndex !== null}
-                    className={cn(READER_PLAY_BUTTON, 'h-10 w-10')}
-                  >
-                    {ttsLoadingChunkIndex !== null ? (
-                      <Loader2 className='h-4 w-4 animate-spin' />
-                    ) : ttsStatus === 'playing' ? (
-                      <Pause className='h-4 w-4' />
-                    ) : (
-                      <Play className='h-4 w-4' />
-                    )}
-                  </button>
-                  <div className='min-w-0 flex-1'>
-                    <div className='truncate text-sm font-medium text-library-ink dark:text-library-night-ink'>
-                      {ttsCurrentChapterTitle ||
-                        currentTocLabel ||
-                        currentChapter ||
-                        '语音朗读'}
-                    </div>
-                    <div className='mt-0.5 flex items-center gap-2 text-[11px] text-library-muted dark:text-library-night-muted'>
-                      <span className='truncate'>
-                        {!ttsAvailable
-                          ? '服务异常'
-                          : ttsLoadingChunkIndex !== null
-                          ? '生成语音中...'
-                          : ttsStatus === 'playing'
-                          ? '正在播放'
-                          : ttsStatus === 'paused'
-                          ? '已暂停'
-                          : '待播放'}
-                      </span>
-                      {ttsChunks.length > 0 ? (
-                        <span>
-                          {ttsCurrentChunkIndex + 1}/{ttsChunks.length}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <button
-                    type='button'
-                    onClick={() => setTtsPanelOpen((prev) => !prev)}
-                    className={cn(READER_ICON_BUTTON, 'h-9 w-9')}
-                  >
-                    <ChevronUp
-                      className={`h-4 w-4 transition-transform ${
-                        ttsPanelOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
-                <div className='mt-2 flex items-center justify-between text-[11px] text-library-muted'>
-                  <span>{selectedVoice?.displayName || '默认音色'}</span>
-                  <span>
-                    {formatDurationTime(displayedTtsTime)} /{' '}
-                    {formatDurationTime(ttsDuration || 0)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {ttsPanelOpen ? (
-            <div className='absolute inset-x-0 bottom-20 z-30 mx-auto w-[min(94vw,34rem)]'>
-              <div className={cn(READER_SHEET, 'p-4 shadow-2xl')}>
-                <div className='mb-3 flex items-center justify-between'>
-                  <div className='flex items-center gap-2 text-sm font-medium text-library-ink dark:text-library-night-ink'>
-                    <Headphones className='h-4 w-4 text-library-ochre dark:text-library-night-ochre' />
-                    听书控制
-                  </div>
-                  <button
-                    type='button'
-                    onClick={() => setTtsPanelOpen(false)}
-                    className={cn(READER_ICON_BUTTON, 'h-8 w-8')}
-                  >
-                    <X className='h-4 w-4' />
-                  </button>
-                </div>
-
-                <div className={cn('mb-4 flex items-center justify-between rounded-md px-3 py-2 text-xs', LIBRARY_PAGE, LIBRARY_MUTED)}>
-                  <span className='truncate'>
-                    {currentChunk?.text.slice(0, 28) || '当前章节可开始朗读'}
-                  </span>
-                  <span className='ml-2 shrink-0'>
-                    {Math.round(ttsChunkPercent)}%
-                  </span>
-                </div>
-
-                <div className='mb-4 flex items-center justify-center gap-3'>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      const next = Math.max(0, ttsCurrentChunkIndex - 1);
-                      if (ttsChunks[next]) void playTtsChunk(next);
-                    }}
-                    disabled={
-                      ttsCurrentChunkIndex <= 0 || ttsChunks.length === 0
-                    }
-                    className={cn(READER_ICON_BUTTON, 'h-11 w-11')}
-                  >
-                    <SkipBack className='h-5 w-5' />
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => void toggleTtsPlayback()}
-                    disabled={!ttsAvailable || ttsLoadingChunkIndex !== null}
-                    className={cn(READER_PLAY_BUTTON, 'h-14 w-14 shadow-lg')}
-                  >
-                    {ttsLoadingChunkIndex !== null ? (
-                      <Loader2 className='h-5 w-5 animate-spin' />
-                    ) : ttsStatus === 'playing' ? (
-                      <Pause className='h-5 w-5' />
-                    ) : (
-                      <Play className='h-5 w-5' />
-                    )}
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      const next = ttsCurrentChunkIndex + 1;
-                      if (ttsChunks[next]) void playTtsChunk(next);
-                    }}
-                    disabled={
-                      ttsCurrentChunkIndex >= ttsChunks.length - 1 ||
-                      ttsChunks.length === 0
-                    }
-                    className={cn(READER_ICON_BUTTON, 'h-11 w-11')}
-                  >
-                    <SkipForward className='h-5 w-5' />
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => stopTts(true)}
-                    disabled={ttsStatus === 'idle' && ttsChunks.length === 0}
-                    className={cn(READER_ICON_BUTTON, 'h-11 w-11')}
-                  >
-                    <Square className='h-4 w-4' />
-                  </button>
-                </div>
-
-                <div className='space-y-4'>
-                  <div>
-                    <div className='mb-2 flex items-center gap-2 text-xs text-library-muted dark:text-library-night-muted'>
-                      <Waves className='h-3.5 w-3.5' />
-                      <span>音色</span>
-                    </div>
-                    <select
-                      value={ttsSettings.voice}
-                      onChange={(e) => {
-                        stopTts(true);
-                        setTtsSettings((prev) => ({
-                          ...prev,
-                          voice: e.target.value,
-                        }));
-                      }}
-                      className={cn(LIBRARY_FIELD, 'px-3 py-2')}
-                    >
-                      {ttsVoices.map((voice) => (
-                        <option key={voice.shortName} value={voice.shortName}>
-                          {voice.displayName || voice.shortName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <label className='block'>
-                    <div className='mb-2 flex items-center justify-between text-xs text-library-muted dark:text-library-night-muted'>
-                      <span className='flex items-center gap-2'>
-                        <Gauge className='h-3.5 w-3.5' />
-                        语速
-                      </span>
-                      <span>{ttsSettings.rate}</span>
-                    </div>
-                    <input
-                      type='range'
-                      min={0}
-                      max={TTS_RATE_STEPS.length - 1}
-                      step={1}
-                      value={Math.max(0, TTS_RATE_STEPS.indexOf(ttsRateValue))}
-                      onChange={(e) => {
-                        stopTts(true);
-                        const nextValue =
-                          TTS_RATE_STEPS[Number(e.target.value)] ?? 0;
-                        setTtsSettings((prev) => ({
-                          ...prev,
-                          rate: formatSignedValue(nextValue, '%'),
-                        }));
-                      }}
-                      className={READER_SLIDER}
-                    />
-                  </label>
-
-                  <label className='block'>
-                    <div className='mb-2 flex items-center justify-between text-xs text-library-muted dark:text-library-night-muted'>
-                      <span className='flex items-center gap-2'>
-                        <Waves className='h-3.5 w-3.5' />
-                        音调
-                      </span>
-                      <span>{ttsSettings.pitch}</span>
-                    </div>
-                    <input
-                      type='range'
-                      min={0}
-                      max={TTS_PITCH_STEPS.length - 1}
-                      step={1}
-                      value={Math.max(
-                        0,
-                        TTS_PITCH_STEPS.indexOf(ttsPitchValue)
-                      )}
-                      onChange={(e) => {
-                        stopTts(true);
-                        const nextValue =
-                          TTS_PITCH_STEPS[Number(e.target.value)] ?? 0;
-                        setTtsSettings((prev) => ({
-                          ...prev,
-                          pitch: formatSignedValue(nextValue, 'Hz'),
-                        }));
-                      }}
-                      className={READER_SLIDER}
-                    />
-                  </label>
-
-                  <label className='block'>
-                    <div className='mb-2 flex items-center justify-between text-xs text-library-muted dark:text-library-night-muted'>
-                      <span className='flex items-center gap-2'>
-                        <Volume2 className='h-3.5 w-3.5' />
-                        音量
-                      </span>
-                      <span>{ttsSettings.volume}</span>
-                    </div>
-                    <input
-                      type='range'
-                      min={0}
-                      max={TTS_VOLUME_STEPS.length - 1}
-                      step={1}
-                      value={Math.max(
-                        0,
-                        TTS_VOLUME_STEPS.indexOf(ttsVolumeValue)
-                      )}
-                      onChange={(e) => {
-                        stopTts(true);
-                        const nextValue =
-                          TTS_VOLUME_STEPS[Number(e.target.value)] ?? 0;
-                        setTtsSettings((prev) => ({
-                          ...prev,
-                          volume: formatSignedValue(nextValue, '%'),
-                        }));
-                      }}
-                      className={READER_SLIDER}
-                    />
-                  </label>
-                </div>
-
-                {ttsError ? (
-                  <div className='mt-3 text-xs text-red-500'>{ttsError}</div>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-
-      {ready && !tocOpen && !settingsOpen && settings.mode === 'paginated' ? (
-        <>
-          <button
-            aria-label='上一页'
-            className='absolute inset-y-0 left-0 z-10 w-[28%] cursor-pointer bg-transparent'
-            onClick={() => handleReaderTap('left')}
-          />
-          <button
-            aria-label='下一页'
-            className='absolute inset-y-0 right-0 z-10 w-[28%] cursor-pointer bg-transparent'
-            onClick={() => handleReaderTap('right')}
-          />
-        </>
-      ) : null}
-
-      <div
-        ref={viewerRef}
-        className='relative min-h-0 flex-1 w-full'
-        style={{ backgroundColor: THEME_STYLES[settings.theme].panelBg }}
-        onClick={() => handleReaderTap('center')}
+        )}
+      </ReaderFrame>
+      <TocSheet
+        ui={ui}
+        bookTitle={book.title}
+        items={tocItems}
+        current={current}
+        onOpen={(item) => openHref(item.href)}
       />
-
-      {showScrolledNextChapter ? (
-        <div className='pointer-events-none fixed bottom-5 right-4 z-30'>
-          <button
-            type='button'
-            onClick={goToNextChapter}
-            aria-label='下一章'
-            className='pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-library-ochre/90 text-white shadow-lg dark:bg-library-night-ochre/90'
-          >
-            <ChevronRight className='h-5 w-5' />
-          </button>
-        </div>
-      ) : null}
-    </div>
+      <SettingsSheet
+        ui={ui}
+        settings={settings}
+        onChange={changeSettings}
+        stored={stored}
+      />
+      <VoiceSheet ui={ui} tts={tts} />
+    </>
   );
 }

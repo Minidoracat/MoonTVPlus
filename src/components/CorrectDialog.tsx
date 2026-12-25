@@ -66,8 +66,6 @@ interface CorrectDialogProps {
   onCorrect: () => void;
   /** openlist 改的是整個站，其他的只存在這台裝置 */
   source?: string;
-  useDrawer?: boolean;
-  drawerWidth?: string;
 }
 
 /** 輸入框裡的字，全站的繁簡轉換不會動，要自己先轉好 */

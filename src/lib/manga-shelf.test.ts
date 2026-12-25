@@ -3,7 +3,7 @@ import {
   type ShelfTab,
   findStaleShelf,
   selectShelfEntries,
-  shelfSubtitle,
+  shelfLines,
   staleSubtitle,
 } from '@/lib/manga-shelf';
 
@@ -158,25 +158,32 @@ describe('findStaleShelf', () => {
 
   it('副標題寫出最後讀得到的本地日期', () => {
     expect(staleSubtitle(new Date(2026, 10, 3, 0, 30).getTime())).toBe(
-      '11-03 后读不到'
+      '11-03 後讀不到'
     );
-    expect(staleSubtitle(0)).toBe('一直读不到章节');
+    expect(staleSubtitle(0)).toBe('一直讀不到章節');
   });
 });
 
-describe('shelfSubtitle', () => {
-  it('显示双边、单边章节或 fallback author', () => {
-    expect(
-      shelfSubtitle(
-        item('k', { lastChapterName: '第 3 话', latestChapterName: '第 9 话' })
-      )
-    ).toBe('已读 第 3 话 / 最新 第 9 话');
-    expect(shelfSubtitle(item('k', { lastChapterName: '第 3 话' }))).toBe(
-      '已读 第 3 话'
-    );
-    expect(shelfSubtitle(item('k', { latestChapterName: '第 9 话' }))).toBe(
-      '最新 第 9 话'
-    );
-    expect(shelfSubtitle(item('k', { author: '尾田' }))).toBe('尾田');
+describe('shelfLines', () => {
+  const read = { lastChapterName: '第3话' };
+  const latest = { latestChapterName: '第9话' };
+
+  it('看到哪、最新到哪各一行，已完結的寫全部到哪', () => {
+    expect(shelfLines(item('k', { ...read, ...latest }))).toEqual([
+      '看到第 3 話',
+      '最新第 9 話',
+    ]);
+    expect(shelfLines(item('k', { ...latest, status: '已完结' }))).toEqual([
+      '全部到第 9 話',
+    ]);
+  });
+
+  it('閱讀紀錄比書架記的新，以傳進來的為準', () => {
+    expect(shelfLines(item('k', read), '第5话')).toEqual(['看到第 5 話']);
+  });
+
+  it('兩個都不知道就寫作者，連作者都沒有就不寫', () => {
+    expect(shelfLines(item('k', { author: '尾田' }))).toEqual(['尾田']);
+    expect(shelfLines(item('k'))).toEqual([]);
   });
 });

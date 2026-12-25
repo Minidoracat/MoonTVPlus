@@ -12,12 +12,9 @@ import { type TMDBItem, getGenreNames } from '@/lib/tmdb.client';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import { Act, Btn, Note, Pic, Rail, Rate, Sec } from '@/components/ui';
 
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 
 interface TodayItem extends TMDBItem {
   /** 騰訊來源給的分類 */

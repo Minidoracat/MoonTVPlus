@@ -1,3 +1,5 @@
+import { act, renderHook } from '@testing-library/react';
+
 import {
   ALL,
   channelsIn,
@@ -6,6 +8,8 @@ import {
   LiveChannel,
   pickCommon,
   upcoming,
+  useGuide,
+  useLive,
 } from './live';
 
 jest.mock('@/lib/db.client', () => ({}));
@@ -88,5 +92,34 @@ describe('節目表', () => {
       ['下一節', false],
       ['深夜', false],
     ]);
+  });
+});
+
+describe('伺服器回來的不是 JSON', () => {
+  // 例：中間的代理回了一頁說明，狀態還是 200
+  const html = {
+    ok: true,
+    status: 200,
+    json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+  };
+  beforeEach(() => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn().mockResolvedValue(html);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('節目表寫讀不到，不會一直停在讀取中', async () => {
+    const { result } = renderHook(() => useGuide('a', channels[0]));
+    expect(result.current.state).toBe('loading');
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(result.current.state).toBe('failed');
+  });
+
+  it('直播來源寫看得懂的原因', async () => {
+    const { result } = renderHook(() => useLive());
+    await act(async () => undefined);
+    expect(result.current.error).toBe('現在讀不到直播來源，等一下再重新整理');
   });
 });

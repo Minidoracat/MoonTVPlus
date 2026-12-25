@@ -1,8 +1,13 @@
 'use client';
 
-import { Bookmark, ChevronDown } from 'lucide-react';
-import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { fetchMangaChapterSummaries } from '@/lib/db.client';
 import type {
@@ -10,88 +15,60 @@ import type {
   MangaSearchItem,
   MangaShelfItem,
 } from '@/lib/manga.types';
+import { shortSourceName } from '@/lib/manga-alternative';
 import {
   formatMangaChapterLine,
   mangaVersionKey,
 } from '@/lib/manga-search-view';
 import type { MangaSourceStatusLabel } from '@/lib/manga-source-health';
 
-import MangaSourceSheet from '@/components/manga/MangaSourceSheet';
-import ProxyImage from '@/components/ProxyImage';
+import MangaParts from '@/components/manga/MangaParts';
+import { MangaSourceSpeed } from '@/components/manga/MangaSourceFinder';
+import { Act, Btn, Pic, Sheet, toast } from '@/components/ui';
 
 /** 對齊伺服器抓章節的並發數；一次全送的話，排在後面的會在輪到之前就逾時 */
 const SUMMARY_CONCURRENCY = 4;
 
 /**
- * 封面右下角開清單的按鈕。蓋在 `MangaCard` 的連結外面，所以放進卡片外層
- * （要有 `relative`、且卡片在最上面）就好，不會變成連結裡包按鈕。
- */
-export function MangaVersionButton({
-  label,
-  ariaLabel,
-  expanded,
-  onOpen,
-}: {
-  label: string;
-  ariaLabel: string;
-  expanded: boolean;
-  onOpen: (trigger: HTMLButtonElement) => void;
-}) {
-  return (
-    <div className='pointer-events-none absolute inset-x-0 top-0 aspect-[3/4]'>
-      <button
-        type='button'
-        aria-label={ariaLabel}
-        aria-haspopup='dialog'
-        aria-expanded={expanded}
-        onClick={(event) => onOpen(event.currentTarget)}
-        // after：看起來 36px 高，點得到的範圍補到 44px
-        className={`pointer-events-auto absolute bottom-2 right-2 inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-xs font-medium text-white outline-none transition-colors after:absolute after:-inset-1 focus-visible:ring-2 focus-visible:ring-sky-400 ${
-          expanded ? 'bg-sky-600' : 'bg-black/70 hover:bg-black/85'
-        }`}
-      >
-        {label}
-        <ChevronDown aria-hidden='true' className='h-3.5 w-3.5' />
-      </button>
-    </div>
-  );
-}
-
-/**
- * 同一部作品的各來源版本。開啟時才掛載；打開後才補查還沒有話數的版本，
+ * 同一部漫畫的各來源版本。開啟時才掛載；打開後才補查還沒有話數的版本，
  * 查到就填上，列的順序不動。
  */
 export default function MangaVersionSheet({
   title,
   versions,
   loading = false,
+  similar = false,
   currentKey,
-  detailHref,
+  here = false,
+  hrefFor,
   shelf,
   onToggleShelf,
   onSummary,
   statusOf,
-  footer,
+  foot,
   onClose,
-  triggerRef,
+  children,
 }: {
   title: string;
   versions: MangaSearchItem[];
   /** 還在找其他版本 */
   loading?: boolean;
-  /** 卡片目前連到的版本 */
-  currentKey: string;
-  detailHref: (item: MangaSearchItem) => string;
-  shelf: Record<string, MangaShelfItem>;
+  /** 除了目前這個，其他的只是書名相近 */
+  similar?: boolean;
+  /** 現在看的是哪一個；從搜尋結果打開時還沒有 */
+  currentKey?: string;
+  /** 已經在目前那個版本的介紹頁：按它只要關掉面板 */
+  here?: boolean;
+  hrefFor: (item: MangaSearchItem) => string;
+  shelf: Record<string, MangaShelfItem> | null;
   onToggleShelf: (item: MangaSearchItem) => void;
   /** 補查到的話數，讓外面的卡片一起更新 */
   onSummary?: (key: string, summary: MangaChapterSummary) => void;
-  statusOf?: (
-    item: MangaSearchItem
-  ) => Pick<MangaSourceStatusLabel, 'label' | 'tone'> | null;
-  footer?: React.ReactNode;
+  statusOf: (item: MangaSearchItem) => MangaSourceStatusLabel | null;
+  foot?: ReactNode;
   onClose: () => void;
-  triggerRef: React.RefObject<HTMLButtonElement>;
+  /** 清單下面的說明 */
+  children?: ReactNode;
 }) {
   /** null＝查過但拿不到 */
   const [summaries, setSummaries] = useState<
@@ -110,7 +87,9 @@ export default function MangaVersionSheet({
       if (!item) return;
       const key = mangaVersionKey(item);
       activeRef.current += 1;
-      fetchMangaChapterSummaries([{ sourceId: item.sourceId, mangaId: item.id }])
+      fetchMangaChapterSummaries([
+        { sourceId: item.sourceId, mangaId: item.id },
+      ])
         .then(
           (result) => result[key] ?? null,
           () => null
@@ -135,7 +114,10 @@ export default function MangaVersionSheet({
   useEffect(() => {
     for (const item of versions) {
       const key = mangaVersionKey(item);
-      if (item.latestChapterCount !== undefined || requestedRef.current.has(key))
+      if (
+        item.latestChapterCount !== undefined ||
+        requestedRef.current.has(key)
+      )
         continue;
       requestedRef.current.add(key);
       queueRef.current.push(item);
@@ -143,23 +125,18 @@ export default function MangaVersionSheet({
     pump();
   }, [pump, versions]);
 
-  const sourceCount = new Set(versions.map((item) => item.sourceId)).size;
-
   return (
-    <MangaSourceSheet
+    <Sheet
       open
       onClose={onClose}
-      title={title}
-      subtitle={
-        loading
-          ? '正在找其他来源…'
-          : `${sourceCount} 个来源${
-              versions.length > sourceCount ? ` · ${versions.length} 个版本` : ''
-            }，点一列就开那个来源`
-      }
-      triggerRef={triggerRef}
+      title={currentKey ? '換來源' : '看各來源'}
+      sub={[
+        title,
+        currentKey ? '按一列就改看那個來源' : '按一列就看那個來源的',
+      ].join('　')}
+      foot={foot}
     >
-      <ul>
+      <div className='ui-list'>
         {versions.map((version) => {
           const key = mangaVersionKey(version);
           const summary = summaries[key];
@@ -173,92 +150,69 @@ export default function MangaVersionSheet({
                 }
               : version;
           const chapterLine =
-            item.latestChapterCount === undefined
-              ? null
-              : formatMangaChapterLine(item) || '还没有章节';
-          const status = statusOf?.(item);
-          const shelved = Boolean(shelf[key]);
+            item.latestChapterCount !== undefined
+              ? formatMangaChapterLine(item, { total: true }) || '還沒有章節'
+              : summary === null
+              ? '暫時讀不到話數'
+              : '正在讀話數…';
+          const current = key === currentKey;
+          const shelved = Boolean(shelf?.[key]);
+          const name = shortSourceName(item.sourceName);
+          // 同一個來源有好幾個版本、或書名不一樣時，要分得出是哪一本
+          const note = [
+            versions.some(
+              (other) => other !== version && other.sourceId === item.sourceId
+            ) && item.author,
+            item.title !== title && item.title,
+          ]
+            .filter(Boolean)
+            .join('　');
           return (
-            <li
+            <div
               key={key}
-              className='flex items-center gap-1 border-b border-gray-100 last:border-b-0 dark:border-gray-800'
+              className={`ui-li ui-mg-row${current ? ' ui-on' : ''}`}
             >
-              <Link
-                href={detailHref(item)}
-                className='flex min-w-0 flex-1 items-center gap-3 rounded-lg py-2 outline-none focus-visible:ring-2 focus-visible:ring-sky-500 [@media(hover:hover)]:hover:bg-gray-50 dark:[@media(hover:hover)]:hover:bg-gray-900'
+              <Act
+                href={current && here ? undefined : hrefFor(item)}
+                aria-current={current || undefined}
+                onClick={() => {
+                  onClose();
+                  if (currentKey && !current) toast(`已改看${name}`);
+                }}
               >
-                <span className='block h-[60px] w-[45px] shrink-0 overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800'>
-                  {item.cover && (
-                    <ProxyImage
-                      originalSrc={item.cover}
-                      alt=''
-                      className='h-full w-full object-cover'
-                    />
+                <Pic src={item.cover} />
+                <span className='ui-li-t'>
+                  <b>{name}</b>
+                  {current && <small>目前看這個</small>}
+                  {similar && !current && (
+                    <small className='ui-warn-t'>可能是同一部</small>
                   )}
+                  <small>
+                    <MangaParts text={chapterLine} />
+                  </small>
+                  {note && <small>{note}</small>}
+                  <MangaSourceSpeed status={statusOf(item)} />
                 </span>
-                <span className='min-w-0 flex-1'>
-                  <span className='flex items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-gray-100'>
-                    <span className='truncate'>{item.sourceName}</span>
-                    {key === currentKey && (
-                      <span className='shrink-0 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'>
-                        卡片目前用这个
-                      </span>
-                    )}
-                    {status && (
-                      <span
-                        className={`ml-auto shrink-0 text-[11px] font-normal tabular-nums ${
-                          status.tone === 'bad'
-                            ? 'text-red-500 dark:text-red-400'
-                            : status.tone === 'slow'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-gray-500 dark:text-gray-400'
-                        }`}
-                      >
-                        {status.label}
-                      </span>
-                    )}
-                  </span>
-                  <span
-                    className={`mt-0.5 line-clamp-2 text-xs ${
-                      chapterLine
-                        ? 'text-sky-600 dark:text-sky-400'
-                        : 'text-gray-500 dark:text-gray-400'
-                    }`}
-                  >
-                    {chapterLine ??
-                      (summary === null ? '话数暂时读不到' : '读取话数中…')}
-                  </span>
-                  <span className='mt-0.5 block truncate text-[11px] text-gray-500 dark:text-gray-400'>
-                    {/* 作者在前：書名太長被截掉時，仍分得出同名但不同的書 */}
-                    {[item.author, item.title !== title && item.title]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                </span>
-              </Link>
-              <button
-                type='button'
+              </Act>
+              <Btn
+                sm
+                icon={shelved ? Check : undefined}
+                on={shelved}
+                aria-label={`${name}：${shelved ? '已在書架' : '加入書架'}`}
                 onClick={() => onToggleShelf(item)}
-                aria-pressed={shelved}
-                aria-label={`${shelved ? '移出书架' : '加入书架'}：${
-                  item.sourceName
-                }`}
-                className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sky-500 [@media(hover:hover)]:hover:bg-gray-100 dark:[@media(hover:hover)]:hover:bg-gray-900 ${
-                  shelved
-                    ? 'text-sky-600 dark:text-sky-400'
-                    : 'text-gray-400 dark:text-gray-500'
-                }`}
               >
-                <Bookmark
-                  aria-hidden='true'
-                  className={`h-5 w-5 ${shelved ? 'fill-current' : ''}`}
-                />
-              </button>
-            </li>
+                {shelved ? '已在書架' : '加入書架'}
+              </Btn>
+            </div>
           );
         })}
-      </ul>
-      {footer}
-    </MangaSourceSheet>
+      </div>
+      {loading && (
+        <p role='status' className='ui-dim ui-mg-gap'>
+          正在找其他來源…
+        </p>
+      )}
+      {children}
+    </Sheet>
   );
 }

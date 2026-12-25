@@ -1,12 +1,13 @@
 import type { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
+import { getMangaChapterLabel } from '@/lib/manga-reader';
 
 export type ShelfTab = 'all' | 'favorite' | 'ongoing' | 'completed' | 'stale';
 
 export const SHELF_TABS: { key: ShelfTab; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'favorite', label: '最爱' },
-  { key: 'ongoing', label: '连载中' },
-  { key: 'completed', label: '已完结' },
+  { key: 'favorite', label: '最愛' },
+  { key: 'ongoing', label: '連載中' },
+  { key: 'completed', label: '已完結' },
 ];
 
 /** 從搜尋結果或來源清單直接收藏；章節進度等欄位由詳情頁與更新排程補上 */
@@ -24,19 +25,26 @@ export function toMangaShelfItem(item: MangaSearchItem): MangaShelfItem {
   };
 }
 
-const isCompleted = (item: MangaShelfItem) => {
+const isCompleted = (item: Pick<MangaShelfItem, 'status'>) => {
   const status = (item.status ?? '').trim().toUpperCase();
   // 否定前缀优先：未完结 / UNFINISHED / NOT_COMPLETED 都是连载中。
   if (/^(NOT_|UN)/.test(status) || status.includes('未完')) return false;
   return /完结|完結|COMPLETED|FINISHED/.test(status);
 };
 
-/** 永远显示「已读 / 最新」进度；未读数量由封面 badge 呈现。 */
-export function shelfSubtitle(item: MangaShelfItem): string | undefined {
-  const read = item.lastChapterName ? `已读 ${item.lastChapterName}` : '';
-  const latest = item.latestChapterName ? `最新 ${item.latestChapterName}` : '';
-  if (read && latest) return `${read} / ${latest}`;
-  return read || latest || item.author || item.status || undefined;
+/** 書名下面那幾行：看到哪、最新到哪；兩個都不知道就寫作者 */
+export function shelfLines(
+  item: MangaShelfItem,
+  readChapterName = item.lastChapterName
+): string[] {
+  const lines = [
+    readChapterName && `看到${getMangaChapterLabel(readChapterName)}`,
+    item.latestChapterName &&
+      `${isCompleted(item) ? '全部到' : '最新'}${getMangaChapterLabel(
+        item.latestChapterName
+      )}`,
+  ].filter((line): line is string => Boolean(line));
+  return lines.length > 0 || !item.author ? lines : [item.author];
 }
 
 /** 連續這麼久讀不到章節才算失效；來源常有幾小時的暫時故障 */
@@ -72,10 +80,10 @@ export function findStaleShelf(
 }
 
 export function staleSubtitle(lastReadAt: number): string {
-  if (!lastReadAt) return '一直读不到章节';
+  if (!lastReadAt) return '一直讀不到章節';
   const date = new Date(lastReadAt);
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} 后读不到`;
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} 後讀不到`;
 }
 
 /** 依分页筛选书架，并把有未读更新的固定置顶；其内按更新时间新→旧，其余按 updateTime ?? saveTime。 */

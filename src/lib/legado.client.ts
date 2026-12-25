@@ -1,12 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { DOMParser } from '@xmldom/xmldom';
 import * as cheerio from 'cheerio/slim';
 import crypto from 'crypto';
 import he from 'he';
 import vm from 'vm';
-import { DOMParser } from '@xmldom/xmldom';
 import xpath from 'xpath';
 
-import { getConfig } from './config';
 import {
   BookAcquisitionLink,
   BookCatalogResult,
@@ -21,8 +20,10 @@ import {
   LegadoBookSourceRule,
   LegadoRuleSearch,
 } from './book.types';
-import { validateProxyUrlServerSide } from './server/ssrf';
+import { getConfig } from './config';
 import { legadoSubscriptionStore } from './legado/subscription-store';
+import { fetchBookSource } from './server/book-fetch';
+import { validateProxyUrlServerSide } from './server/ssrf';
 
 interface ResolvedLegadoConfig {
   enabled: boolean;
@@ -127,7 +128,7 @@ function resolveLegadoSource(source: BookSource): BookSource {
   return resolveLegadoDynamicValue(resolved, { baseUrl: source.url || rule?.bookSourceUrl || '', source: rule || source.legado || source });
 }
 
-function buildHeaders(source: BookSource): HeadersInit {
+function buildHeaders(source: BookSource): Record<string, string> {
   const rule = source.legado;
   const baseUrl = sourceBase(source);
   const headers: Record<string, string> = {
@@ -135,10 +136,6 @@ function buildHeaders(source: BookSource): HeadersInit {
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     ...asObjectHeader(rule?.header, { baseUrl, source: rule }),
   };
-  if (source.authMode === 'header' && source.headerName && source.headerValue) headers[source.headerName] = source.headerValue;
-  if (source.authMode === 'basic' && source.username) headers.Authorization = `Basic ${Buffer.from(`${source.username}:${source.password || ''}`).toString('base64')}`;
-  delete headers.Host;
-  delete headers.host;
   delete headers['Content-Length'];
   delete headers['content-length'];
   return headers;
@@ -1258,14 +1255,11 @@ function splitUrlOptions(input: string): RequestOptions {
   }
 }
 
-function getCookieHeader(sourceId: string) {
-  return cookieJar.get(sourceId) || '';
-}
-
-function mergeSetCookie(sourceId: string, setCookie: string | null) {
+// jar 是「書庫|網站」：一個書庫會連好幾個網站，cookie 只能還給發它的那個
+function mergeSetCookie(jar: string, setCookie: string | null) {
   if (!setCookie) return;
   const current = new Map<string, string>();
-  (cookieJar.get(sourceId) || '').split(/;\s*/).filter(Boolean).forEach((item) => {
+  (cookieJar.get(jar) || '').split(/;\s*/).filter(Boolean).forEach((item) => {
     const idx = item.indexOf('=');
     if (idx > 0) current.set(item.slice(0, idx), item.slice(idx + 1));
   });
@@ -1274,40 +1268,37 @@ function mergeSetCookie(sourceId: string, setCookie: string | null) {
     const idx = pair?.indexOf('=') ?? -1;
     if (idx > 0) current.set(pair.slice(0, idx), pair.slice(idx + 1));
   });
-  cookieJar.set(sourceId, Array.from(current.entries()).map(([key, value]) => `${key}=${value}`).join('; '));
+  cookieJar.set(jar, Array.from(current.entries()).map(([key, value]) => `${key}=${value}`).join('; '));
 }
 
 async function fetchText(source: BookSource, url: string): Promise<string> {
   if (!url?.trim()) throw new Error('书源请求地址为空');
   const request = splitUrlOptions(url);
   const safe = await validateProxyUrlServerSide(request.url);
-  if (!safe) throw new Error(`书源地址未通过安全校验: ${request.url}`);
+  if (!safe) throw new Error(`书源地址未通过安全校验: ${request.url.replace(/\/\/[^/?#]*@/, '//')}`);
   const cacheKey = `text|${source.id}|${request.method || 'GET'}|${request.url}|${request.body || ''}`;
   const cached = textCache.get(cacheKey);
   const { cacheTTL } = await resolveLegadoConfig();
   if (cached && cached.expiresAt > Date.now()) return cached.data;
 
+  const useCookies = !!source.legado?.enabledCookieJar;
+  const jarOf = (origin: string) => `${source.id}|${origin}`;
   let lastError: unknown;
   const maxAttempts = Math.max(1, (request.retry ?? 2) + 1);
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
     try {
-      const headers: Record<string, string> = {
-        ...(buildHeaders(source) as Record<string, string>),
-        ...(request.headers || {}),
-      };
-      const cookie = getCookieHeader(source.id);
-      if (source.legado?.enabledCookieJar && cookie) headers.Cookie = cookie;
       const method = (request.method || (request.body ? 'POST' : 'GET')).toUpperCase();
-      const response = await fetch(request.url, {
+      const response = await fetchBookSource(source, request.url, {
         method,
-        headers,
+        headers: buildHeaders(source),
+        urlHeaders: request.headers,
+        cookieFor: (origin) => useCookies ? cookieJar.get(jarOf(origin)) : undefined,
         body: method === 'GET' || method === 'HEAD' ? undefined : request.body,
         signal: controller.signal,
-        cache: 'no-store',
       });
-      if (source.legado?.enabledCookieJar) mergeSetCookie(source.id, response.headers.get('set-cookie'));
+      if (useCookies) mergeSetCookie(jarOf(new URL(response.url).origin), response.headers.get('set-cookie'));
       if (!response.ok) throw new Error(`请求失败: ${response.status}`);
       const contentLength = Number(response.headers.get('content-length') || '0');
       if (contentLength > MAX_TEXT_BYTES) throw new Error('响应内容过大');

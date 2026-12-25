@@ -1,0 +1,176 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import type { SearchResult } from '@/lib/types';
+
+import type TVNativeVideo from '@/components/tv/player/TVNativeVideo';
+import type TVSources from '@/components/tv/TVSources';
+
+import TVPlayPage from './page';
+
+const mockSave = jest.fn();
+let mockRecords: Record<string, unknown> = {};
+let mockSearch = '';
+let mockSource: SearchResult;
+let video: Parameters<typeof TVNativeVideo>[0] | null = null;
+let sources: Parameters<typeof TVSources>[0] | null = null;
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: jest.fn(), back: jest.fn() }),
+  useSearchParams: () => new URLSearchParams(mockSearch),
+}));
+jest.mock('@/lib/db.client', () => ({
+  generateStorageKey: (source: string, id: string) => `${source}+${id}`,
+  getAllPlayRecords: () => Promise.resolve(mockRecords),
+  getSkipConfig: () => Promise.resolve(null),
+  savePlayRecord: (...args: unknown[]) => {
+    mockSave(...args);
+    return Promise.resolve();
+  },
+}));
+jest.mock('@/hooks/useTVFavorite', () => ({
+  useTVFavorite: () => ({ favorited: false, toggleFavorite: jest.fn() }),
+}));
+jest.mock('@/components/tv/loadDetail', () => ({
+  loadTVDetail: (_asked: unknown, onFound: (list: SearchResult[]) => void) =>
+    Promise.resolve().then(() => onFound([mockSource])),
+}));
+jest.mock('@/components/tv/TVSources', () => ({
+  ...jest.requireActual('@/components/tv/TVSources'),
+  __esModule: true,
+  default: (props: Parameters<typeof TVSources>[0]) => {
+    sources = props;
+    return null;
+  },
+  loadPlayable: (item: SearchResult) =>
+    item.source === 'dead'
+      ? Promise.reject(new Error('x'))
+      : Promise.resolve(item),
+  useSourceTests: () => ({ tests: new Map(), testing: false, run: jest.fn() }),
+}));
+jest.mock('@/components/tv/TVLayout', () => ({
+  __esModule: true,
+  default: ({ children }: { children: React.ReactNode }) => (
+    <main>{children}</main>
+  ),
+}));
+jest.mock('@/components/tv/player/TVDanmaku', () => ({
+  __esModule: true,
+  default: () => null,
+  loadDanmakuLook: () => ({}),
+  saveDanmakuLook: () => undefined,
+}));
+jest.mock('@/components/tv/player/TVNativeVideo', () => ({
+  __esModule: true,
+  default: (props: Parameters<typeof TVNativeVideo>[0]) => {
+    video = props;
+    return <video ref={props.videoRef} aria-label='影片' />;
+  },
+}));
+
+const episodes = (count: number) =>
+  Array.from({ length: count }, (_, index) => `http://x/${index + 1}.mp4`);
+const sourceOf = (count: number): SearchResult => ({
+  id: '7',
+  source: 'a',
+  source_name: '示範來源',
+  title: '長片',
+  year: '2024',
+  poster: '',
+  episodes: episodes(count),
+  episodes_titles: [],
+});
+const record = { index: 40, play_time: 600, total_time: 2700 };
+
+const open = async (count: number, search = '') => {
+  mockSource = sourceOf(count);
+  mockSearch = `source=a&id=7&title=長片${search}`;
+  const page = render(<TVPlayPage />);
+  await act(async () => {
+    await new Promise((done) => setTimeout(done));
+  });
+  return page;
+};
+/** 影片播到第幾秒 */
+const play = async (current: number) => {
+  Object.defineProperty(screen.getByLabelText('影片'), 'paused', {
+    value: false,
+  });
+  await act(async () => {
+    video?.onLoadingChange?.(false);
+    video?.onPlayingChange?.(true);
+    video?.onTime?.(current, 2700);
+  });
+};
+
+beforeEach(() => {
+  mockSave.mockClear();
+  mockRecords = { 'a+7': record };
+  video = null;
+  sources = null;
+  window.matchMedia ??= jest.fn().mockReturnValue({ matches: false });
+  Element.prototype.scrollIntoView = jest.fn();
+});
+
+it('播出來才寫紀錄；沒播出來就離開，原本看到哪裡不會變', async () => {
+  const page = await open(65);
+  expect(video?.startTime).toBe(600);
+  page.unmount();
+  expect(mockSave).not.toHaveBeenCalled();
+
+  await open(65);
+  await play(601);
+  expect(mockSave).toHaveBeenCalledTimes(1);
+  expect(mockSave.mock.calls[0][2]).toMatchObject({
+    index: 40,
+    play_time: 601,
+    total_time: 2700,
+  });
+});
+
+it('這個來源沒有原本那一集，先播別集時不寫', async () => {
+  const page = await open(3);
+  expect(video?.url).toContain('3.mp4');
+  expect(video?.startTime).toBe(0);
+  await play(30);
+  page.unmount();
+  expect(mockSave).not.toHaveBeenCalled();
+});
+
+it('詳情頁帶了集數和秒數，就從那裡播，不看這個來源的舊紀錄', async () => {
+  await open(65, '&index=7&t=756');
+  expect(video?.url).toContain('8.mp4');
+  expect(video?.startTime).toBe(756);
+  expect(mockSave).not.toHaveBeenCalled();
+});
+
+it('換來源失敗：說是哪個來源，選中的和線路還是原本那個', async () => {
+  const line = (name: string) => ({
+    name,
+    episodes: episodes(65),
+    episodes_titles: [],
+  });
+  mockSource = {
+    ...sourceOf(65),
+    source: 'tvbox:a',
+    activeLine: '線路乙',
+    lines: [line('線路甲'), line('線路乙')],
+  };
+  mockSearch = 'source=tvbox:a&id=7&title=長片';
+  render(<TVPlayPage />);
+  await act(async () => {
+    await new Promise((done) => setTimeout(done));
+  });
+  await play(1);
+  fireEvent.click(screen.getByRole('button', { name: '換來源' }));
+  await act(async () =>
+    sources?.onPick({ ...sourceOf(65), source: 'dead', source_name: '壞來源' })
+  );
+  expect(screen.getByRole('alertdialog')).toHaveAttribute(
+    'aria-label',
+    '壞來源播不出來'
+  );
+  fireEvent.click(screen.getByRole('button', { name: '自己選來源' }));
+  expect(sources?.current).toContain('tvbox:a');
+  expect(sources?.line).toBe('線路乙');
+  expect(sources?.lines).toHaveLength(2);
+});

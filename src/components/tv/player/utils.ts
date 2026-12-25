@@ -1,10 +1,29 @@
 import { resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
+import { resolveEpisodeIndexForLine } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 
 export type TVEpisodePlayback = {
   url: string;
   sourceType?: 'm3u8' | 'flv' | 'native';
   live?: boolean;
+};
+
+/** 看到哪裡 */
+export type TVSpot = {
+  /** 第幾集，從 0 起算 */
+  index: number;
+  /** 第幾秒 */
+  at: number;
+};
+
+/**
+ * 打開一個來源或一條線路時從哪裡播。這裡沒有那一集時先播最後一集，
+ * kept 是原本看到哪裡：不能被蓋掉，換到別的來源時還要從那裡接著播。
+ */
+export const landOn = (count: number, spot: TVSpot) => {
+  const index = resolveEpisodeIndexForLine(count, spot.index);
+  const kept = index === spot.index ? null : spot;
+  return { index, kept, startTime: kept || spot.at <= 1 ? 0 : spot.at };
 };
 
 type SearchCachePayload = {

@@ -5,18 +5,14 @@ import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import type { FilmInfo } from '@/hooks/useFilmMine';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import TrailerPickerDialog from '@/components/TrailerPickerDialog';
 import { Li, toast } from '@/components/ui';
 
 import { trailerHref, useTrailers } from './trailers';
 
-const AIChatPanel = dynamic(() => import('@/components/AIChatPanel'), {
-  loading: LazyPanelFallback,
-});
+const AIChatPanel = dynamic(() => import('@/components/AIChatPanel'));
 const AnimeSubscribeModal = dynamic(
-  () => import('@/components/AnimeSubscribeModal'),
-  { loading: LazyPanelFallback }
+  () => import('@/components/AnimeSubscribeModal')
 );
 
 export type Extra = 'trailers' | 'ai' | 'follow';

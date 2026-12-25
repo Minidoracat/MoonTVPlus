@@ -29,6 +29,12 @@ let pageId = '';
 /** 是我們自己退回去的，不是使用者按返回 */
 let goingBack = false;
 let navigating = false;
+/** 正要去的網址 */
+let destination = '';
+/** 按了頁面上的「返回」，還沒退完 */
+let leaving = false;
+/** 等面板那幾筆退完才能做的換頁 */
+const waiting: (() => void)[] = [];
 /** 面板開著時按了換頁：新的那一頁取代了面板那一筆 */
 let replacedLayer = false;
 let navigationTimer = 0;
@@ -77,7 +83,26 @@ const schedule = () => {
   if (!syncTimer) syncTimer = window.setTimeout(sync);
 };
 
+/**
+ * 面板那幾筆還在退的時候換網址會寫到別筆，等退完再做。
+ * replacePage：要取代的是頁面本身那一筆，先把面板的退掉
+ */
+export const afterLayers = (run: () => void, replacePage = false) => {
+  if (replacePage && depth && !goingBack) {
+    goingBack = true;
+    remember();
+    window.history.go(-depth);
+  }
+  if (goingBack) waiting.push(run);
+  else run();
+};
+
 const handlePopState = (event: PopStateEvent) => {
+  updateLayers(event);
+  waiting.splice(0).forEach((run) => run());
+};
+
+const updateLayers = (event: PopStateEvent) => {
   const state = event.state as LayerState | null;
   if (!pageId || state?.uiPage !== pageId) {
     goingBack = false;
@@ -151,21 +176,35 @@ export const goBack = (
     router.push(fallback);
     return;
   }
-  // 已經退到最前面時瀏覽器不會有反應，按了要有地方去
-  const timer = window.setTimeout(() => router.push(fallback), 600);
-  window.addEventListener('popstate', () => window.clearTimeout(timer), {
-    once: true,
-    capture: true,
+  // 連按兩下只退一頁
+  if (leaving) return;
+  leaving = true;
+  afterLayers(() => {
+    const timer = window.setTimeout(() => {
+      leaving = false;
+      // 已經退到最前面時瀏覽器不會有反應，按了要有地方去
+      router.push(fallback);
+    }, 600);
+    window.addEventListener(
+      'popstate',
+      () => {
+        leaving = false;
+        window.clearTimeout(timer);
+      },
+      { once: true, capture: true }
+    );
+    // 面板開著時上面多放了幾筆，一起退掉才會真的離開
+    if (depth) window.history.go(-depth - 1);
+    else router.back();
   });
-  // 面板開著時上面多放了幾筆，一起退掉才會真的離開
-  if (depth) window.history.go(-depth - 1);
-  else router.back();
 };
 
 /** 網址要變了。回傳 true 表示有面板開著 */
 export const startNavigation = (target: string) => {
-  if (new URL(target, window.location.href).href !== window.location.href) {
+  const { href } = new URL(target, window.location.href);
+  if (href !== window.location.href) {
     navigating = true;
+    destination = href;
     window.clearTimeout(navigationTimer);
     // 換頁失敗或被取消時不會有人通知，過一陣子自己恢復
     navigationTimer = window.setTimeout(() => {
@@ -186,6 +225,8 @@ export const startPush = (target: string) => {
 
 /** 網址更新完成；換到別頁時，開著的面板一起關掉 */
 export const finishNavigation = (pageChanged: boolean) => {
+  // 這次才剛做完，下一次換網址已經開始：等下一次做完再比
+  if (navigating && !pageChanged && window.location.href !== destination) return;
   navigating = false;
   window.clearTimeout(navigationTimer);
   remember();

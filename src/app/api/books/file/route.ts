@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { db } from '@/lib/db';
 import { bookProvider } from '@/lib/book-provider';
+import { db } from '@/lib/db';
+import { fetchBookSource, isImage, mimeOf, proxyHeaders } from '@/lib/server/book-fetch';
 
 import { getAuthorizedBooksUsername } from '../_utils';
 
 export const runtime = 'nodejs';
+
+const BOOK_TYPES = ['application/epub+zip', 'application/pdf'];
+const KEPT_HEADERS = ['Content-Length', 'Accept-Ranges', 'Content-Range', 'Content-Disposition'];
 
 type FilePayload = {
   sourceId?: string;
@@ -50,44 +54,25 @@ async function resolveFileHref(username: string, payload: FilePayload): Promise<
 
 async function proxyFile(request: NextRequest, sourceId: string, href: string) {
   const source = await bookProvider.getSourceById(sourceId);
-  const headers = new Headers();
-  if (source.authMode === 'basic' && source.username) {
-    headers.set('Authorization', `Basic ${Buffer.from(`${source.username}:${source.password || ''}`).toString('base64')}`);
-  } else if (source.authMode === 'header' && source.headerName && source.headerValue) {
-    headers.set(source.headerName, source.headerValue);
-  }
   const range = request.headers.get('range');
-  if (range) headers.set('Range', range);
 
-  const response = await fetch(href, {
-    headers,
-    redirect: 'follow',
-    cache: 'no-store',
-  });
+  const response = await fetchBookSource(source, href, { headers: range ? { Range: range } : {} });
 
   if (!response.ok) {
     return NextResponse.json({ error: `文件代理失败: ${response.status}` }, { status: response.status });
   }
 
-  const outHeaders = new Headers();
-  const contentType = response.headers.get('content-type');
-  const contentLength = response.headers.get('content-length');
-  const acceptRanges = response.headers.get('accept-ranges');
-  const contentRange = response.headers.get('content-range');
-  const disposition = response.headers.get('content-disposition');
   const normalizedHref = href.toLowerCase();
-  const resolvedContentType = contentType || (normalizedHref.endsWith('.pdf') ? 'application/pdf' : normalizedHref.endsWith('.epub') ? 'application/epub+zip' : '');
-  if (resolvedContentType) outHeaders.set('Content-Type', resolvedContentType);
-  if (contentLength) outHeaders.set('Content-Length', contentLength);
-  if (acceptRanges) outHeaders.set('Accept-Ranges', acceptRanges);
-  if (contentRange) outHeaders.set('Content-Range', contentRange);
-  if (disposition) outHeaders.set('Content-Disposition', disposition);
-  outHeaders.set('Cache-Control', 'private, max-age=300');
+  const mime = mimeOf(response) || (normalizedHref.endsWith('.pdf') ? 'application/pdf' : normalizedHref.endsWith('.epub') ? 'application/epub+zip' : '');
+  // 照抄對方說的類型，網頁就會在本站的權限下跑程式。圖片要放行：OPDS 書庫的封面也走這裡
+  const headers = proxyHeaders(BOOK_TYPES.includes(mime) || isImage(mime) ? mime : 'application/octet-stream');
+  headers['Cache-Control'] = 'private, max-age=300';
+  for (const name of KEPT_HEADERS) {
+    const value = response.headers.get(name);
+    if (value) headers[name] = value;
+  }
 
-  return new NextResponse(response.body, {
-    status: response.status,
-    headers: outHeaders,
-  });
+  return new NextResponse(response.body, { status: response.status, headers });
 }
 
 export async function GET(request: NextRequest) {

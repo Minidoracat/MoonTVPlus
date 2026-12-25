@@ -1994,7 +1994,7 @@ export async function getAllMangaShelf(
       return freshData;
     } catch (err) {
       console.error('获取漫画书架失败:', err);
-      triggerGlobalError('获取漫画书架失败');
+      triggerGlobalError('漫画书架读不到，看看网络是不是断了');
       if (options.throwOnError) throw err;
       return {};
     }
@@ -2006,7 +2006,7 @@ export async function getAllMangaShelf(
     return JSON.parse(raw) as Record<string, MangaShelfItem>;
   } catch (err) {
     console.error('读取漫画书架失败:', err);
-    triggerGlobalError('读取漫画书架失败');
+    triggerGlobalError('漫画书架读不到，看看网络是不是断了');
     if (options.throwOnError) throw err;
     return {};
   }
@@ -2187,9 +2187,9 @@ function trimMangaReadRecords(
   );
 }
 
-export async function getAllMangaReadRecords(): Promise<
-  Record<string, MangaReadRecord>
-> {
+export async function getAllMangaReadRecords(
+  options: { throwOnError?: boolean } = {}
+): Promise<Record<string, MangaReadRecord>> {
   if (typeof window === 'undefined') return {};
 
   if (STORAGE_TYPE !== 'localstorage') {
@@ -2218,7 +2218,8 @@ export async function getAllMangaReadRecords(): Promise<
       return freshData;
     } catch (err) {
       console.error('获取漫画历史失败:', err);
-      triggerGlobalError('获取漫画历史失败');
+      triggerGlobalError('漫画纪录读不到，看看网络是不是断了');
+      if (options.throwOnError) throw err;
       return {};
     }
   }
@@ -2229,7 +2230,8 @@ export async function getAllMangaReadRecords(): Promise<
     return JSON.parse(raw) as Record<string, MangaReadRecord>;
   } catch (err) {
     console.error('读取漫画历史失败:', err);
-    triggerGlobalError('读取漫画历史失败');
+    triggerGlobalError('漫画纪录读不到，看看网络是不是断了');
+    if (options.throwOnError) throw err;
     return {};
   }
 }
@@ -2242,13 +2244,16 @@ export async function saveMangaReadRecord(
   const key = generateStorageKey(sourceId, mangaId);
 
   if (STORAGE_TYPE !== 'localstorage') {
-    const cached = cacheManager.getCachedMangaReadRecords() || {};
-    cached[key] = record;
-    const trimmedRecords = trimMangaReadRecords(cached);
-    cacheManager.cacheMangaReadRecords(trimmedRecords);
-    window.dispatchEvent(
-      new CustomEvent('mangaHistoryUpdated', { detail: trimmedRecords })
-    );
+    const cached = cacheManager.getCachedMangaReadRecords();
+    // cache 過期時不動它：只放這一筆會被當成完整的紀錄，其他的看起來像不見了
+    if (cached) {
+      cached[key] = record;
+      const trimmedRecords = trimMangaReadRecords(cached);
+      cacheManager.cacheMangaReadRecords(trimmedRecords);
+      window.dispatchEvent(
+        new CustomEvent('mangaHistoryUpdated', { detail: trimmedRecords })
+      );
+    }
 
     try {
       await fetchWithAuth('/api/manga/history', {
@@ -2281,12 +2286,14 @@ export async function deleteMangaReadRecord(
   const key = generateStorageKey(sourceId, mangaId);
 
   if (STORAGE_TYPE !== 'localstorage') {
-    const cached = cacheManager.getCachedMangaReadRecords() || {};
-    delete cached[key];
-    cacheManager.cacheMangaReadRecords(cached);
-    window.dispatchEvent(
-      new CustomEvent('mangaHistoryUpdated', { detail: cached })
-    );
+    const cached = cacheManager.getCachedMangaReadRecords();
+    if (cached) {
+      delete cached[key];
+      cacheManager.cacheMangaReadRecords(cached);
+      window.dispatchEvent(
+        new CustomEvent('mangaHistoryUpdated', { detail: cached })
+      );
+    }
 
     try {
       await fetchWithAuth(`/api/manga/history?key=${encodeURIComponent(key)}`, {

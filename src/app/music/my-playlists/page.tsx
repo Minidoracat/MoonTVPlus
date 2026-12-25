@@ -1,317 +1,336 @@
 'use client';
 
-import { ArrowLeft, ImageOff, Play, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-
-import MusicEmpty, { MusicRowListSkeleton } from '@/components/music/MusicEmpty';
-import MusicPage from '@/components/music/MusicPage';
-import SongList from '@/components/music/SongList';
 import {
-  MUSIC_ART_BROKEN,
-  MUSIC_BACK_BUTTON,
-  MUSIC_BAR_TITLE,
-  MUSIC_BUTTON,
-  MUSIC_COUNT,
-  MUSIC_DANGER_BUTTON,
-  MUSIC_DRAWER_ITEM,
-  MUSIC_DRAWER_ITEM_ACTIVE,
-  MUSIC_DRAWER_ITEM_IDLE,
-  MUSIC_DRAWER_LABEL,
-  MUSIC_DRAWER_MARK,
-  MUSIC_ICON_BUTTON_DANGER,
-  MUSIC_LABEL,
-  MUSIC_MUTED,
-  MUSIC_PICK_DESC,
-  MUSIC_PICK_FRAME,
-} from '@/components/music/tokens';
-import { cn } from '@/lib/cn';
-import { playMusicList } from '@/lib/music/actions';
-import { getApiErrorMessage } from '@/lib/music/errors';
-import { mapSong } from '@/lib/music/shared';
+  CloudOff,
+  Ellipsis,
+  ListMusic,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
 
-/**
- * 左栏歌单名前面那张小缩略图。
- *
- * 单独拎出来只为一件事：图挂了要有兜底。原来直接把 <img> 丢进框里，既没有
- * onError，也没有空态——图 404 时框里就是浏览器自带的破图图标压在卡纸上。
- * 兜底和歌单卡的破图是同一种（MUSIC_ART_BROKEN），不是热榜套面那种版面。
- */
-function PickThumb({ src }: { src?: string }) {
-  const [failed, setFailed] = useState(false);
-  const url = src && !failed ? src : '';
+import {
+  type SavedSong,
+  type UserPlaylist,
+  changePlaylists,
+  usePlaylists,
+  usePlaylistSongs,
+} from '@/lib/music/playlists';
+import { mapSong } from '@/lib/music/shared';
+import type { Song } from '@/lib/music/types';
+
+import MusicPage from '@/components/music/MusicPage';
+import NewPlaylist from '@/components/music/NewPlaylist';
+import { Sleeve } from '@/components/music/Sleeve';
+import { SongDetail } from '@/components/music/SongDetail';
+import SongList, { SongSkel } from '@/components/music/SongList';
+import {
+  Btn,
+  confirmBox,
+  Empty,
+  Li,
+  List,
+  Sheet,
+  toast,
+} from '@/components/ui';
+
+const PATH = '/music/my-playlists';
+
+const Count = ({ playlist }: { playlist: UserPlaylist }) => (
+  <>
+    <span className='ui-num'>{playlist.song_count ?? 0}</span> 首
+    {playlist.description && '　' + playlist.description}
+  </>
+);
+
+/** 一個歌單：頁首和裡面的歌 */
+function Mine({
+  playlist,
+  onGone,
+}: {
+  playlist: UserPlaylist;
+  onGone: () => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  const path = `playlists/${playlist.id}/songs`;
+  const { data, error, reload } = usePlaylistSongs(playlist.id);
+  // 首數以裡面實際讀到的為準
+  const count = data?.length ?? playlist.song_count ?? 0;
+
+  const putBack = async (song: SavedSong, last: boolean) => {
+    try {
+      await changePlaylists('POST', path, { song });
+      // 伺服器只會往後面加，回不到原本的位置就說清楚
+      toast(`「${song.name}」加回來了${last ? '' : '，排在最後面'}`);
+    } catch (reason) {
+      toast(`沒有加回來：${(reason as Error).message}`, { bad: true });
+    }
+  };
+
+  const remove = async (target: Song) => {
+    const index = data?.findIndex((song) => song.songId === target.id) ?? -1;
+    const song = data?.[index];
+    if (!data || !song) return;
+    try {
+      await changePlaylists(
+        'DELETE',
+        `${path}?songId=${encodeURIComponent(song.songId)}`
+      );
+      toast(`已移除「${song.name}」`, {
+        act: '復原',
+        onAct: () => void putBack(song, index === data.length - 1),
+      });
+    } catch (reason) {
+      toast(`「${song.name}」沒有移除：${(reason as Error).message}`, {
+        bad: true,
+      });
+    }
+  };
+
+  const removeAll = async () => {
+    setMenu(false);
+    const sure = await confirmBox({
+      title: `刪除「${playlist.name}」？`,
+      text: count
+        ? `歌單和裡面的 ${count} 首紀錄會一起刪掉，刪了就回不來。`
+        : '這個歌單還沒有歌，刪了就回不來。',
+      yes: '刪除歌單',
+      danger: true,
+    });
+    if (!sure) return;
+    try {
+      onGone();
+      await changePlaylists('DELETE', `playlists/${playlist.id}`);
+      toast(`已刪除「${playlist.name}」`);
+    } catch (reason) {
+      toast(`「${playlist.name}」沒有刪掉：${(reason as Error).message}`, {
+        bad: true,
+      });
+    }
+  };
+
+  const songs = (data ?? []).map((song) =>
+    mapSong({
+      ...song,
+      id: song.songId,
+      platform: song.source,
+      pic: song.cover,
+      duration: song.durationSec,
+    })
+  );
 
   return (
-    <span className={MUSIC_PICK_FRAME}>
-      {url ? (
-        <img
-          src={url}
-          alt=''
-          loading='lazy'
-          referrerPolicy='no-referrer'
-          onError={() => setFailed(true)}
-          className='h-full w-full object-cover'
-        />
-      ) : (
-        <span className={MUSIC_ART_BROKEN}>
-          <ImageOff className='h-3.5 w-3.5' strokeWidth={1.6} />
-        </span>
-      )}
-    </span>
+    <>
+      <SongDetail
+        art={<Sleeve className='ui-mu-hc' src={playlist.cover} />}
+        name={playlist.name}
+        meta={
+          <>
+            <span className='ui-num'>{count}</span> 首
+            {playlist.description && (
+              <>
+                <br />
+                {playlist.description}
+              </>
+            )}
+          </>
+        }
+        songs={songs}
+        act={
+          <Btn
+            icon={Ellipsis}
+            aria-haspopup='dialog'
+            onClick={() => setMenu(true)}
+          >
+            更多
+          </Btn>
+        }
+      >
+        {songs.length ? (
+          <SongList
+            songs={songs}
+            extra='source'
+            onRemove={(song) => void remove(song)}
+          />
+        ) : error ? (
+          <div className='ui-list'>
+            <Empty
+              icon={CloudOff}
+              title='這個歌單暫時讀不到'
+              acts={
+                <Btn kind='p' icon={RefreshCw} onClick={() => void reload()}>
+                  再試一次
+                </Btn>
+              }
+            >
+              裡面的歌都還在，過一會兒再試。
+            </Empty>
+          </div>
+        ) : data ? (
+          <div className='ui-list'>
+            <Empty
+              icon={ListMusic}
+              title='這個歌單還沒有歌'
+              acts={
+                <Btn kind='p' href='/music/rankings'>
+                  去排行榜找歌
+                </Btn>
+              }
+            >
+              到排行榜或搜尋找歌，按「更多」再按「收藏到歌單」。
+            </Empty>
+          </div>
+        ) : (
+          <SongSkel count={6} />
+        )}
+      </SongDetail>
+      <Sheet
+        open={menu}
+        onClose={() => setMenu(false)}
+        title={playlist.name}
+        sub={<Count playlist={{ ...playlist, song_count: count }} />}
+      >
+        <List>
+          <Li
+            icon={Trash2}
+            className='ui-mu-rm'
+            name='刪除歌單'
+            sub={
+              count
+                ? `連同裡面的 ${count} 首紀錄，會先問一次`
+                : '會先問一次'
+            }
+            onClick={() => void removeAll()}
+          />
+        </List>
+      </Sheet>
+    </>
   );
 }
 
 export default function MusicMyPlaylistsPage() {
-  const [userPlaylists, setUserPlaylists] = useState<any[]>([]);
-  const [selectedUserPlaylist, setSelectedUserPlaylist] = useState<any | null>(null);
-  const [userPlaylistSongs, setUserPlaylistSongs] = useState<any[]>([]);
-  // 歌单列表挂载即拉，初值给 true 才不会先闪一帧"还没有歌单"。
-  // 下面的曲目列表是人点出来的，初值就留 false。
-  const [loadingUserPlaylists, setLoadingUserPlaylists] = useState(true);
-  const [loadingUserPlaylistSongs, setLoadingUserPlaylistSongs] = useState(false);
-  const [deletingPlaylistId, setDeletingPlaylistId] = useState<string | null>(null);
-  const [removingSongId, setRemovingSongId] = useState<string | null>(null);
-
-  const loadUserPlaylists = useCallback(() => {
-    setLoadingUserPlaylists(true);
-    fetch('/api/music/v2/playlists')
-      .then((res) => res.json())
-      .then((data) => setUserPlaylists(data.data?.playlists || []))
-      .catch(() => setUserPlaylists([]))
-      .finally(() => setLoadingUserPlaylists(false));
-  }, []);
-
+  const router = useRouter();
+  const id = useSearchParams().get('id');
+  const { data, error, reload } = usePlaylists();
+  const [making, setMaking] = useState(false);
+  // 兩欄並排時右邊不能空著，沒挑就先開第一個
+  const [wide, setWide] = useState(false);
   useEffect(() => {
-    loadUserPlaylists();
-  }, [loadUserPlaylists]);
-
-  const normalizePlaylistSong = (song: any) => mapSong({
-    ...song,
-    id: song.songId || song.id,
-    platform: song.source || song.platform,
-    pic: song.cover || song.pic,
-    duration: song.durationSec || song.duration,
-  });
-
-  const loadUserPlaylistSongs = useCallback((playlistId: string) => {
-    setLoadingUserPlaylistSongs(true);
-    fetch(`/api/music/v2/playlists/${playlistId}/songs`)
-      .then((res) => res.json())
-      .then((data) => setUserPlaylistSongs(data.data?.songs || []))
-      .catch(() => setUserPlaylistSongs([]))
-      .finally(() => setLoadingUserPlaylistSongs(false));
+    const media = window.matchMedia('(min-width: 1100px)');
+    const update = () => setWide(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
   }, []);
 
-  // 手机上"进入 / 返回"都是换屏，要把页面带回顶部，否则会落在上一屏滚到的位置。
-  // 桌面是两栏并排、没有换屏，别把页面拽走——所以只在小屏做。
-  const scrollToTopOnPhone = () => {
-    if (window.matchMedia('(max-width: 767px)').matches) window.scrollTo({ top: 0 });
-  };
+  const picked = id
+    ? data?.find((playlist) => playlist.id === id)
+    : wide
+      ? data?.[0]
+      : undefined;
 
-  const selectPlaylist = (playlist: any) => {
-    setSelectedUserPlaylist(playlist);
-    loadUserPlaylistSongs(playlist.id);
-    scrollToTopOnPhone();
-  };
-
-  const backToList = () => {
-    setSelectedUserPlaylist(null);
-    setUserPlaylistSongs([]);
-    scrollToTopOnPhone();
-  };
-
-  const deleteUserPlaylist = async (playlistId: string) => {
-    if (!window.confirm('确定要删除这个歌单吗？')) return;
-
-    setDeletingPlaylistId(playlistId);
-    try {
-      const response = await fetch(`/api/music/v2/playlists/${playlistId}`, { method: 'DELETE' });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        window.alert(getApiErrorMessage(data.error, '删除失败'));
-        return;
-      }
-
-      if (selectedUserPlaylist?.id === playlistId) {
-        setSelectedUserPlaylist(null);
-        setUserPlaylistSongs([]);
-      }
-      loadUserPlaylists();
-    } catch (error) {
-      console.error('删除歌单失败:', error);
-      window.alert('删除歌单失败');
-    } finally {
-      setDeletingPlaylistId(null);
-    }
-  };
-
-  const removeSongFromUserPlaylist = async (song: any) => {
-    if (!selectedUserPlaylist) return;
-    if (!window.confirm(`确定要从歌单中移除 "${song.name}" 吗？`)) return;
-
-    setRemovingSongId(song.id);
-    try {
-      const response = await fetch(
-        `/api/music/v2/playlists/${selectedUserPlaylist.id}/songs?songId=${encodeURIComponent(song.id)}`,
-        { method: 'DELETE' }
-      );
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        window.alert(getApiErrorMessage(data.error, '移除失败'));
-        return;
-      }
-
-      loadUserPlaylistSongs(selectedUserPlaylist.id);
-    } catch (error) {
-      console.error('移除歌曲失败:', error);
-      window.alert('移除歌曲失败');
-    } finally {
-      setRemovingSongId(null);
-    }
-  };
-
-  // 这一页不看播放器状态：点行就是播它，所以行内不接 useNowPlaying，
-  // 免得把"上次听的那首"错标成"这个歌单里的第一首"。
-  const mappedSongs = userPlaylistSongs.map(normalizePlaylistSong);
-
-  return (
-    <MusicPage
-      title='我的歌单'
-      subtitle={userPlaylists.length > 0 ? `${userPlaylists.length} 个歌单` : '还没有收藏任何歌单'}
-    >
-      {/* 手机上不上下堆叠，两栏二选一：没选中就只有歌单列表，点进一个就整屏让给曲目，
-          靠上面那颗返回键退回列表。md 起恢复两栏并排，两栏同时在，返回键收起。 */}
-      <div className='grid grid-cols-1 gap-6 md:grid-cols-3'>
-        <div className={cn('md:col-span-1', selectedUserPlaylist && 'hidden md:block')}>
-          <span className={cn(MUSIC_LABEL, 'mb-2 block')}>歌单</span>
-          {loadingUserPlaylists ? (
-            <MusicRowListSkeleton count={4} />
-          ) : userPlaylists.length === 0 ? (
-            <MusicEmpty
-              title='还没有歌单'
-              hint='在歌曲行上点那颗心，就能把歌收进一个歌单。'
-            />
+  let body;
+  if (error) {
+    body = (
+      <Empty
+        icon={CloudOff}
+        title='你的歌單暫時讀不到'
+        acts={
+          <Btn kind='p' icon={RefreshCw} onClick={() => void reload()}>
+            再試一次
+          </Btn>
+        }
+      >
+        歌單和裡面的歌都還在，過一會兒再試。
+      </Empty>
+    );
+  } else if (data && !data.length) {
+    body = (
+      <Empty
+        icon={ListMusic}
+        title='還沒有歌單'
+        acts={
+          <>
+            <Btn kind='p' href='/music/rankings'>
+              去排行榜找歌
+            </Btn>
+            <Btn icon={Plus} onClick={() => setMaking(true)}>
+              新增歌單
+            </Btn>
+          </>
+        }
+      >
+        聽到喜歡的歌，按「更多」再按「收藏到歌單」，就會出現在這裡。
+      </Empty>
+    );
+  } else {
+    body = (
+      <div className='ui-mu-my'>
+        <div className='ui-mu-my-l'>
+          <div className='ui-sec-h'>
+            <h2>我的歌單</h2>
+            <Btn icon={Plus} onClick={() => setMaking(true)}>
+              新增歌單
+            </Btn>
+          </div>
+          {data ? (
+            <List>
+              {data.map((playlist) => (
+                <Li
+                  key={playlist.id}
+                  className={playlist === picked ? 'ui-mu-sel' : undefined}
+                  aria-current={playlist === picked || undefined}
+                  thumb={<Sleeve src={playlist.cover} />}
+                  name={playlist.name}
+                  sub={<Count playlist={playlist} />}
+                  href={`${PATH}?id=${encodeURIComponent(playlist.id)}`}
+                />
+              ))}
+            </List>
           ) : (
-            <div className='flex flex-col gap-1'>
-              {userPlaylists.map((playlist) => {
-                const active = selectedUserPlaylist?.id === playlist.id;
-                return (
-                  <button
-                    key={playlist.id}
-                    type='button'
-                    aria-pressed={active}
-                    onClick={() => selectPlaylist(playlist)}
-                    className={cn(
-                      MUSIC_DRAWER_ITEM,
-                      active ? MUSIC_DRAWER_ITEM_ACTIVE : MUSIC_DRAWER_ITEM_IDLE
-                    )}
-                  >
-                    <PickThumb src={playlist.cover} />
-                    <span className='min-w-0 flex-1'>
-                      <span className={cn(MUSIC_DRAWER_LABEL, 'block truncate')}>
-                        {playlist.name}
-                      </span>
-                      {playlist.description ? (
-                        <span className={cn(MUSIC_PICK_DESC, 'block')}>
-                          {playlist.description}
-                        </span>
-                      ) : typeof playlist.song_count === 'number' ? (
-                        <span className={cn(MUSIC_PICK_DESC, 'block')}>
-                          {playlist.song_count} 首
-                        </span>
-                      ) : null}
-                    </span>
-                    {active ? <span aria-hidden className={MUSIC_DRAWER_MARK} /> : null}
-                  </button>
-                );
-              })}
-            </div>
+            <SongSkel count={4} />
           )}
         </div>
-
-        <div className={cn('md:col-span-2', !selectedUserPlaylist && 'hidden md:block')}>
-          {selectedUserPlaylist ? (
-            <>
-              <button
-                type='button'
-                onClick={backToList}
-                className={cn(MUSIC_BACK_BUTTON, 'mb-3 md:hidden')}
-              >
-                <ArrowLeft className='h-3.5 w-3.5' strokeWidth={2} />
-                全部歌单
-              </button>
-              {/* 这里不画下边框：曲目列表自己的上沿有一道实线，两条线一叠会像画歪了。 */}
-              <div className='flex flex-wrap items-start justify-between gap-3 pb-1'>
-                <div className='min-w-0'>
-                  <div className={cn(MUSIC_BAR_TITLE, 'text-[calc(20*var(--music-px))]')}>
-                    {selectedUserPlaylist.name}
-                  </div>
-                  {selectedUserPlaylist.description ? (
-                    <p className={cn(MUSIC_MUTED, 'mt-1 font-music-body text-[calc(12*var(--music-px))]')}>
-                      {selectedUserPlaylist.description}
-                    </p>
-                  ) : null}
-                </div>
-                <div className='flex shrink-0 flex-wrap items-center gap-2'>
-                  <span className={MUSIC_COUNT}>{mappedSongs.length} 首</span>
-                  <button
-                    type='button'
-                    onClick={() => playMusicList(mappedSongs, selectedUserPlaylist.name)}
-                    disabled={mappedSongs.length === 0}
-                    className={MUSIC_BUTTON}
-                  >
-                    <Play className='h-3.5 w-3.5' strokeWidth={2.2} />
-                    播放全部
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => deleteUserPlaylist(selectedUserPlaylist.id)}
-                    disabled={deletingPlaylistId !== null}
-                    className={MUSIC_DANGER_BUTTON}
-                  >
-                    <Trash2 className='h-3.5 w-3.5' strokeWidth={2} />
-                    {deletingPlaylistId === selectedUserPlaylist.id ? '删除中…' : '删除歌单'}
-                  </button>
-                </div>
-              </div>
-
-              {loadingUserPlaylistSongs ? (
-                <MusicRowListSkeleton count={6} />
-              ) : mappedSongs.length === 0 ? (
-                <MusicEmpty
-                  className='mt-4'
-                  title='这个歌单还是空的'
-                  hint='在歌曲行上点那颗心，把歌加进来。'
-                />
-              ) : (
-                <SongList
-                  songs={mappedSongs}
-                  extraActions={(song) => (
-                    <button
-                      type='button'
-                      title='从歌单移除'
-                      aria-label='从歌单移除'
-                      disabled={removingSongId === song.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        removeSongFromUserPlaylist(song);
-                      }}
-                      className={MUSIC_ICON_BUTTON_DANGER}
-                    >
-                      <Trash2 className='h-3.5 w-3.5' strokeWidth={1.9} />
-                    </button>
-                  )}
-                />
-              )}
-            </>
-          ) : (
-            <MusicEmpty
-              className='min-h-[280px]'
-              title='还没有选中歌单'
-              hint='从左边挑一个，曲目会显示在这里。'
+        <div className='ui-mu-my-r'>
+          {picked ? (
+            <Mine
+              key={picked.id}
+              playlist={picked}
+              onGone={() => router.replace(PATH)}
             />
+          ) : data ? (
+            id && (
+              <Empty
+                icon={ListMusic}
+                title='找不到這個歌單'
+                acts={
+                  <Btn kind='p' href={PATH}>
+                    看我的歌單
+                  </Btn>
+                }
+              >
+                可能已經刪掉了。
+              </Empty>
+            )
+          ) : (
+            <SongSkel count={6} />
           )}
         </div>
       </div>
+    );
+  }
+
+  return (
+    <MusicPage
+      tab='my'
+      title={id ? '我的歌單' : undefined}
+      back={id ? PATH : undefined}
+      sub={!!id}
+    >
+      {body}
+      {making && <NewPlaylist onClose={() => setMaking(false)} />}
     </MusicPage>
   );
 }

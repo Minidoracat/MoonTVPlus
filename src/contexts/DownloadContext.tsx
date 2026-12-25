@@ -1,10 +1,21 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useState, useEffect } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import { M3U8Downloader, M3U8DownloadTask } from '@/lib/m3u8-downloader';
-import Toast from '@/components/Toast';
 import { downloadDB } from '@/lib/download-db';
+import {
+  isInFolder,
+  openDownloadDir,
+  purgeRemoved,
+  videoName,
+} from '@/lib/downloads';
 import {
   buildIndexedDBVideoCacheKey,
   getBrowserStorageEstimate,
@@ -12,10 +23,16 @@ import {
   isIndexedDBVideoDownloaded,
   requestIndexedDBVideoPersistentStorage,
 } from '@/lib/indexeddb-video-cache';
+import { M3U8Downloader, M3U8DownloadTask } from '@/lib/m3u8-downloader';
+
+import { toast } from '@/components/ui';
 
 interface DownloadContextType {
-  downloader: M3U8Downloader;
   tasks: M3U8DownloadTask[];
+  /** 上次沒抓完的已經讀回來了 */
+  restored: boolean;
+  /** 又存好了幾集；變了就重讀「下載好的」 */
+  savedCount: number;
   addDownloadTask: (
     url: string,
     title: string,
@@ -25,50 +42,127 @@ interface DownloadContextType {
       videoId?: string;
       episodeIndex?: number;
     }
-  ) => Promise<void>;
+  ) => Promise<boolean>;
+  /** 開始、繼續、重試都是這個 */
   startTask: (taskId: string) => void;
   pauseTask: (taskId: string) => void;
   cancelTask: (taskId: string) => Promise<void>;
-  retryFailedSegments: (taskId: string) => void;
-  getProgress: (taskId: string) => number;
-  downloadingCount: number;
-  showDownloadPanel: boolean;
-  setShowDownloadPanel: (show: boolean) => void;
 }
 
 const DownloadContext = createContext<DownloadContextType | undefined>(undefined);
 
+/** 停下來，等已經收到的分片寫完；不等的話，重抓時同一段會算兩次、取消後檔案會被寫回來 */
+const stopTask = async (task: M3U8DownloadTask) => {
+  // 不用下載器的 pauseTask：它邊走邊刪同一個陣列，有一半的連線不會停
+  const running = task.requests.filter((xhr) => xhr.readyState !== 4);
+  task.status = 'pause';
+  running.forEach((xhr) => xhr.abort());
+  for (
+    let tries = 0;
+    tries < 60 &&
+    task.finishList.filter((item) => item.status === 'is-downloading').length >
+      running.length;
+    tries += 1
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
 export function DownloadProvider({ children }: { children: React.ReactNode }) {
   const [tasks, setTasks] = useState<M3U8DownloadTask[]>([]);
-  const [showDownloadPanel, setShowDownloadPanel] = useState(false);
-  const [startingTaskIds, setStartingTaskIds] = useState<Set<string>>(new Set());
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [restored, setRestored] = useState(false);
+  const [savedCount, setSavedCount] = useState(0);
+  const startingTaskIds = useRef(new Set<string>());
+  const stopping = useRef(new Map<string, Promise<void>>());
+
+  // 还能再开始几个任务；从localStorage读取最大同时下载限制，默认6个
+  const freeSlots = (currentDownloader: M3U8Downloader) =>
+    Number(localStorage.getItem('maxConcurrentDownloads') || 6) -
+    currentDownloader
+      .getAllTasks()
+      .filter(
+        (t) => t.status === 'downloading' || startingTaskIds.current.has(t.id)
+      ).length;
 
   // 自动启动下一个等待的任务
-  const startNextPendingTask = useCallback((currentDownloader: M3U8Downloader) => {
-    // 从localStorage读取最大同时下载限制，默认6个
-    const maxConcurrentDownloads = typeof window !== 'undefined'
-      ? Number(localStorage.getItem('maxConcurrentDownloads') || 6)
-      : 6;
-
-    const allTasks = currentDownloader.getAllTasks();
-    const downloadingCount = allTasks.filter(t => t.status === 'downloading').length;
-
-    // 如果当前下载数量小于限制，启动下一个ready任务
-    if (downloadingCount < maxConcurrentDownloads) {
-      const readyTask = allTasks.find(t => t.status === 'ready');
-      if (readyTask) {
-        currentDownloader.startTask(readyTask.id);
-        setTasks(currentDownloader.getAllTasks());
-      }
+  const startNextPendingTask = (currentDownloader: M3U8Downloader) => {
+    const readyTask = currentDownloader
+      .getAllTasks()
+      .find((t) => t.status === 'ready' && !startingTaskIds.current.has(t.id));
+    if (readyTask && freeSlots(currentDownloader) > 0) {
+      launchTask(currentDownloader, readyTask);
     }
-  }, []);
+  };
+
+  const launchTask = async (
+    currentDownloader: M3U8Downloader,
+    task: M3U8DownloadTask
+  ) => {
+    startingTaskIds.current.add(task.id);
+    try {
+      if (task.downloadMode === 'filesystem') {
+        const dirHandle = await openDownloadDir();
+        if (!dirHandle) {
+          throw new Error('找不到你選的下載資料夾，到「下載設定」重新選一次');
+        }
+        task.filesystemDirHandle = dirHandle;
+      }
+      await stopping.current.get(task.id);
+      // 暫停那一刻正在抓的分片，下載器不會再碰；沒抓到的也在這裡一起重來
+      const left = task.finishList.filter((x) => x.status !== 'is-success');
+      // 全部抓完、還沒收尾就被關掉：重抓最後一段才會收尾
+      if (!left.length) left.push(...task.finishList.slice(-1));
+      left.forEach((item) => {
+        item.status = '';
+        item.retryCount = 0;
+      });
+      task.finishNum = task.finishList.length - left.length;
+      task.errorNum = 0;
+      await currentDownloader.startTask(task.id).catch((error) => {
+        console.error('启动下载失败:', error);
+        throw new Error('影片現在連不上，等一下再按「繼續」');
+      });
+      if (!currentDownloader.getTask(task.id)) {
+        // 等的時候已經被取消
+        await stopTask(task);
+      }
+    } catch (error) {
+      if (currentDownloader.getTask(task.id)) {
+        task.status = 'pause';
+        toast(
+          `「${videoName(task.title)}」沒有開始下載：${
+            (error as Error).message
+          }`,
+          { bad: true }
+        );
+      }
+    } finally {
+      startingTaskIds.current.delete(task.id);
+    }
+    setTasks(currentDownloader.getAllTasks());
+    startNextPendingTask(currentDownloader);
+  };
+
+  // 最後處理完的那個分片剛好成功時，下載器不會回報前面有沒抓到的，會一直佔著名額
+  const pauseIfIncomplete = (task: M3U8DownloadTask) => {
+    if (
+      task.status !== 'downloading' ||
+      !task.errorNum ||
+      task.finishNum + task.errorNum < task.rangeDownload.targetSegment
+    ) {
+      return false;
+    }
+    task.status = 'pause';
+    return true;
+  };
 
   const [downloader] = useState(() => new M3U8Downloader({
     onProgress: (task) => {
+      const incomplete = pauseIfIncomplete(task);
       setTasks(downloader.getAllTasks());
       // 保存任务状态
       saveTasks(downloader.getAllTasks());
+      if (incomplete) startNextPendingTask(downloader);
     },
     onComplete: async (task) => {
       setTasks(downloader.getAllTasks());
@@ -124,6 +218,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
             downloadMode: task.downloadMode,
             fileSize,
           });
+          setSavedCount((count) => count + 1);
         } catch (error) {
           console.error('保存已完成任务失败:', error);
         }
@@ -136,6 +231,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     },
     onError: (task, error) => {
       console.error('下载错误:', error);
+      pauseIfIncomplete(task);
       setTasks(downloader.getAllTasks());
       // 保存任务状态
       saveTasks(downloader.getAllTasks());
@@ -195,49 +291,6 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
         if (!savedTasks || savedTasks.length === 0) return;
 
         //禁止SzeMeng76抄袭狗抄袭
-        // 读取目录句柄：只要存在待恢复的 filesystem 任务就需要尝试读取，
-        // 不依赖当前用户下载模式设置。
-        const hasFilesystemTask = savedTasks.some((task) => task.downloadMode === 'filesystem');
-        let dirHandle: FileSystemDirectoryHandle | undefined;
-
-        if (hasFilesystemTask) {
-          const dbName = 'MoonTVPlus';
-          const storeName = 'dirHandles';
-
-          dirHandle = await new Promise<FileSystemDirectoryHandle | undefined>((resolve) => {
-            const request = indexedDB.open(dbName, 2);
-
-            request.onsuccess = (event) => {
-              const db = (event.target as IDBOpenDBRequest).result;
-
-              if (!db.objectStoreNames.contains(storeName)) {
-                db.close();
-                resolve(undefined);
-                return;
-              }
-
-              const transaction = db.transaction([storeName], 'readonly');
-              const store = transaction.objectStore(storeName);
-              const getRequest = store.get('downloadDir');
-
-              getRequest.onsuccess = () => {
-                const handle = getRequest.result as FileSystemDirectoryHandle | undefined;
-                db.close();
-                resolve(handle);
-              };
-
-              getRequest.onerror = () => {
-                db.close();
-                resolve(undefined);
-              };
-            };
-
-            request.onerror = () => {
-              resolve(undefined);
-            };
-          });
-        }
-
         // 收集需要删除的任务 ID
         const tasksToDelete: string[] = [];
 
@@ -264,16 +317,25 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
             (savedTask.status === 'downloading' || savedTask.status === 'pause' || savedTask.status === 'ready')
           ) {
             try {
-              const taskId = await downloader.createTask(
-                savedTask.url,
-                savedTask.title,
-                savedTask.type,
-                {
-                  source: savedTask.source,
-                  videoId: savedTask.videoId,
-                  episodeIndex: savedTask.episodeIndex,
-                }
-              );
+              const metadata = {
+                source: savedTask.source,
+                videoId: savedTask.videoId,
+                episodeIndex: savedTask.episodeIndex,
+              };
+              const taskId = await downloader
+                .createTask(savedTask.url, savedTask.title, savedTask.type, metadata)
+                .catch((error) => {
+                  if (!savedTask.m3u8Content) throw error;
+                  // 沒有網路時用存起來的清單，不然抓到一半的會從畫面消失、檔案卻留著
+                  return downloader['processM3U8Content'](
+                    savedTask.id,
+                    savedTask.url,
+                    savedTask.title,
+                    savedTask.type,
+                    savedTask.m3u8Content,
+                    metadata
+                  );
+                });
 
               const task = downloader.getTask(taskId);
               if (task) {
@@ -286,6 +348,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
                 task.downloadMode = savedTask.downloadMode;
                 task.rangeDownload = savedTask.rangeDownload;
                 task.segmentLogs = savedTask.segmentLogs || [];
+                task.createdAt = savedTask.createdAt;
 
                 if (savedTask.downloadMode === 'indexeddb' && savedTask.source && savedTask.videoId && savedTask.episodeIndex !== undefined) {
                   task.indexedDBCacheKey = buildIndexedDBVideoCacheKey(
@@ -293,10 +356,6 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
                     savedTask.videoId,
                     savedTask.episodeIndex
                   );
-                }
-
-                if (savedTask.downloadMode === 'filesystem' && dirHandle) {
-                  task.filesystemDirHandle = dirHandle;
                 }
               }
             } catch (error) {
@@ -322,10 +381,10 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    restoreTasks();
+    restoreTasks().finally(() => setRestored(true));
   }, [downloader]);
 
-  const addDownloadTask = useCallback(async (
+  const addDownloadTask = async (
     url: string,
     title: string,
     type: 'TS' | 'MP4' = 'TS',
@@ -335,315 +394,157 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
       episodeIndex?: number;
     }
   ) => {
-    try {
-      // 读取下载模式设置
-      const downloadMode = typeof window !== 'undefined'
-        ? (localStorage.getItem('downloadMode') as 'browser' | 'filesystem' | 'indexeddb') || 'browser'
-        : 'browser';
+    const { source, videoId, episodeIndex } = metadata ?? {};
+    const episode =
+      source && videoId && episodeIndex !== undefined
+        ? { source, videoId, episodeIndex }
+        : undefined;
+    const label = `「${videoName(title)}」${
+      episode ? `第 ${episode.episodeIndex + 1} 集` : ''
+    }`;
 
-      // 如果是 filesystem 模式，检查是否已经下载过
-      if (downloadMode === 'filesystem' && typeof window !== 'undefined' && metadata?.source && metadata?.videoId && metadata?.episodeIndex !== undefined) {
-        try {
-          const dbName = 'MoonTVPlus';
-          const storeName = 'dirHandles';
+    // 读取下载模式设置
+    let downloadMode =
+      (localStorage.getItem('downloadMode') as 'browser' | 'filesystem' | 'indexeddb') || 'browser';
 
-          const alreadyDownloaded = await new Promise<boolean>((resolve) => {
-            const request = indexedDB.open(dbName, 2);
+    // 同一集抓兩次會寫進同一份檔案，取消其中一個就全沒了
+    if (
+      episode &&
+      downloader
+        .getAllTasks()
+        .some(
+          (t) =>
+            t.status !== 'done' &&
+            t.source === source &&
+            t.videoId === videoId &&
+            t.episodeIndex === episodeIndex
+        )
+    ) {
+      toast(`${label}已經在下載了`);
+      return false;
+    }
 
-            request.onsuccess = async (event) => {
-              const db = (event.target as IDBOpenDBRequest).result;
-
-              if (!db.objectStoreNames.contains(storeName)) {
-                db.close();
-                resolve(false);
-                return;
-              }
-
-              const transaction = db.transaction([storeName], 'readonly');
-              const store = transaction.objectStore(storeName);
-              const getRequest = store.get('downloadDir');
-
-              getRequest.onsuccess = async () => {
-                const dirHandle = getRequest.result as FileSystemDirectoryHandle | undefined;
-                db.close();
-
-                if (!dirHandle) {
-                  resolve(false);
-                  return;
-                }
-
-                try {
-                  // 检查子目录和 playlist.m3u8 是否存在
-                  const sourceDirHandle = await dirHandle.getDirectoryHandle(metadata.source!, { create: false });
-                  const videoIdDirHandle = await sourceDirHandle.getDirectoryHandle(metadata.videoId!, { create: false });
-                  const epDirHandle = await videoIdDirHandle.getDirectoryHandle(`ep${metadata.episodeIndex! + 1}`, { create: false });
-
-                  // 只检查 playlist.m3u8 是否存在（它是最后生成的）
-                  await epDirHandle.getFileHandle('playlist.m3u8', { create: false });
-                  resolve(true);
-                } catch {
-                  // 目录或文件不存在
-                  resolve(false);
-                }
-              };
-
-              getRequest.onerror = () => {
-                db.close();
-                resolve(false);
-              };
-            };
-
-            request.onerror = () => {
-              resolve(false);
-            };
-          });
-
-          if (alreadyDownloaded) {
-            console.log('视频已下载（文件系统检查），跳过:', title, metadata);
-            setToast({ message: `${title} 已经下载过了，无需重复下载`, type: 'info' });
-            return;
-          }
-        } catch (error) {
-          console.error('检查下载状态失败:', error);
-        }
-      }
-
-      // 如果是 IndexedDB 模式，检查独立视频缓存库是否已有完整缓存
-      if (
-        downloadMode === 'indexeddb' &&
-        typeof window !== 'undefined' &&
-        metadata?.source &&
-        metadata?.videoId &&
-        metadata?.episodeIndex !== undefined
-      ) {
-        try {
-          const alreadyDownloaded = await isIndexedDBVideoDownloaded(
-            metadata.source,
-            metadata.videoId,
-            metadata.episodeIndex
-          );
-
-          if (alreadyDownloaded) {
-            console.log('视频已下载（IndexedDB 缓存检查），跳过:', title, metadata);
-            setToast({ message: `${title} 已经缓存过了，无需重复下载`, type: 'info' });
-            return;
-          }
-
-          // 尽量请求持久化存储；失败不阻塞，后续仍可降级由浏览器管理配额。
-          requestIndexedDBVideoPersistentStorage().catch(() => undefined);
-
-          const estimate = await getBrowserStorageEstimate();
-          if (estimate?.quota && estimate?.usage) {
-            const freeBytes = estimate.quota - estimate.usage;
-            // 低于 512MB 时提示风险，但不阻塞下载（实际大小需解析后才准确）。
-            if (freeBytes > 0 && freeBytes < 512 * 1024 * 1024) {
-              setToast({
-                message: '浏览器可用存储空间较低，IndexedDB 缓存可能失败',
-                type: 'info',
-              });
-            }
-          }
-        } catch (error) {
-          console.error('检查 IndexedDB 下载状态失败:', error);
-        }
-      }
-
-      const taskId = await downloader.createTask(url, title, type, metadata);
-
-      // 设置下载模式
-      const task = downloader.getTask(taskId);
-      if (task) {
-        task.downloadMode = downloadMode;
-        if (
-          downloadMode === 'indexeddb' &&
-          metadata?.source &&
-          metadata?.videoId &&
-          metadata?.episodeIndex !== undefined
-        ) {
-          task.indexedDBCacheKey = buildIndexedDBVideoCacheKey(
-            metadata.source,
-            metadata.videoId,
-            metadata.episodeIndex
-          );
-        }
-      }
-
-      //禁止SzeMeng76抄袭狗抄袭
-      // 如果是 filesystem 模式，从 IndexedDB 读取目录句柄
-      if (downloadMode === 'filesystem' && typeof window !== 'undefined') {
-        try {
-          const dbName = 'MoonTVPlus';
-          const storeName = 'dirHandles';
-
-          // 使用 Promise 包装 IndexedDB 操作，确保在启动任务前完成
-          await new Promise<void>((resolve, reject) => {
-            const request = indexedDB.open(dbName, 2);
-
-            request.onupgradeneeded = (event) => {
-              const db = (event.target as IDBOpenDBRequest).result;
-              if (!db.objectStoreNames.contains(storeName)) {
-                db.createObjectStore(storeName);
-              }
-            };
-
-            request.onsuccess = (event) => {
-              const db = (event.target as IDBOpenDBRequest).result;
-
-              // 检查 object store 是否存在
-              if (!db.objectStoreNames.contains(storeName)) {
-                console.warn('Object store 不存在，跳过读取');
-                db.close();
-                resolve();
-                return;
-              }
-
-              const transaction = db.transaction([storeName], 'readonly');
-              const store = transaction.objectStore(storeName);
-              const getRequest = store.get('downloadDir');
-
-              getRequest.onsuccess = () => {
-                const dirHandle = getRequest.result as FileSystemDirectoryHandle | undefined;
-                if (dirHandle) {
-                  // 更新任务的目录句柄
-                  const task = downloader.getTask(taskId);
-                  if (task) {
-                    task.filesystemDirHandle = dirHandle;
-                    console.log('已设置 filesystem 目录句柄:', dirHandle.name);
-                  }
-                } else {
-                  console.warn('未找到保存目录，使用浏览器下载模式');
-                  // 如果没有目录句柄，回退到 browser 模式
-                  const task = downloader.getTask(taskId);
-                  if (task) {
-                    task.downloadMode = 'browser';
-                  }
-                }
-                db.close();
-                resolve();
-              };
-
-              getRequest.onerror = () => {
-                db.close();
-                reject(new Error('读取目录句柄失败'));
-              };
-            };
-
-            request.onerror = () => {
-              reject(new Error('打开 IndexedDB 失败'));
-            };
-          });
-        } catch (error) {
-          console.error('读取目录句柄失败:', error);
-        }
-      }
-
-      setTasks(downloader.getAllTasks());
-
-      // 从localStorage读取最大同时下载限制，默认6个
-      const maxConcurrentDownloads = typeof window !== 'undefined'
-        ? Number(localStorage.getItem('maxConcurrentDownloads') || 6)
-        : 6;
-
-      // 检查当前正在下载的任务数量（包括正在启动的）
-      setStartingTaskIds(prev => {
-        const allTasks = downloader.getAllTasks();
-        const currentDownloadingCount = allTasks.filter(t => t.status === 'downloading').length;
-        const totalActiveCount = currentDownloadingCount + prev.size;
-
-        // 如果未超过限制，标记为正在启动并启动任务
-        if (totalActiveCount < maxConcurrentDownloads) {
-          const newSet = new Set(prev);
-          newSet.add(taskId);
-
-          // 异步启动任务
-          downloader.startTask(taskId).then(() => {
-            setTasks(downloader.getAllTasks());
-            // 启动完成后，从正在启动列表中移除
-            setStartingTaskIds(current => {
-              const updated = new Set(current);
-              updated.delete(taskId);
-              return updated;
-            });
-          });
-
-          return newSet;
-        }
-
-        // 否则任务保持ready状态，等待其他任务完成后自动启动
-        return prev;
+    let dirHandle: FileSystemDirectoryHandle | undefined;
+    if (downloadMode === 'filesystem') {
+      dirHandle = await openDownloadDir().catch((error: Error) => {
+        toast(error.message, { bad: true });
+        throw error;
       });
-    } catch (error) {
-      console.error('添加下载任务失败:', error);
-      throw error;
+      if (!dirHandle) {
+        downloadMode = 'browser';
+        toast('找不到你選的下載資料夾，這次先存成一個影片檔', {
+          act: '重新選',
+          href: '/settings/down',
+          bad: true,
+        });
+      }
     }
-  }, [downloader]);
 
-  const startTask = useCallback((taskId: string) => {
-    // 从localStorage读取最大同时下载限制，默认6个
-    const maxConcurrentDownloads = typeof window !== 'undefined'
-      ? Number(localStorage.getItem('maxConcurrentDownloads') || 6)
-      : 6;
-
-    const currentDownloadingCount = downloader.getAllTasks().filter(t => t.status === 'downloading').length;
-
-    // 如果未超过限制，启动任务
-    if (currentDownloadingCount < maxConcurrentDownloads) {
-      downloader.startTask(taskId);
-      setTasks(downloader.getAllTasks());
+    if (episode && downloadMode !== 'browser') {
+      // 按過刪除、還沒真的刪掉的先刪，不然會說已經下載過
+      await purgeRemoved();
+      const alreadyDownloaded = dirHandle
+        ? await isInFolder(dirHandle, episode)
+        : await isIndexedDBVideoDownloaded(
+            episode.source,
+            episode.videoId,
+            episode.episodeIndex
+          ).catch(() => false);
+      if (alreadyDownloaded) {
+        toast(`${label}已經下載過了`, { act: '去看', href: '/downloads' });
+        return false;
+      }
     }
-  }, [downloader]);
 
-  const pauseTask = useCallback((taskId: string) => {
-    downloader.pauseTask(taskId);
+    if (downloadMode === 'indexeddb') {
+      // 尽量请求持久化存储；失败不阻塞，后续仍可降级由浏览器管理配额。
+      requestIndexedDBVideoPersistentStorage().catch(() => undefined);
+
+      const estimate = await getBrowserStorageEstimate();
+      if (estimate?.quota && estimate?.usage) {
+        const freeBytes = estimate.quota - estimate.usage;
+        // 低于 512MB 时提示风险，但不阻塞下载（实际大小需解析后才准确）。
+        if (freeBytes > 0 && freeBytes < 512 * 1024 * 1024) {
+          toast('瀏覽器的空間快滿了，這一集可能抓不完。先刪掉一些下載好的', {
+            act: '去刪',
+            href: '/downloads',
+          });
+        }
+      }
+    }
+
+    const taskId = await downloader.createTask(url, title, type, metadata);
+    const task = downloader.getTask(taskId);
+    if (!task) return false;
+    task.downloadMode = downloadMode;
+    if (episode && downloadMode === 'indexeddb') {
+      task.indexedDBCacheKey = buildIndexedDBVideoCacheKey(
+        episode.source,
+        episode.videoId,
+        episode.episodeIndex
+      );
+    }
+
     setTasks(downloader.getAllTasks());
+    // 未超过限制就启动，否则任务保持ready状态，等待其他任务完成后自动启动
+    startNextPendingTask(downloader);
+    return true;
+  };
+
+  const startTask = (taskId: string) => {
+    const task = downloader.getTask(taskId);
+    if (!task || startingTaskIds.current.has(taskId)) return;
+    if (freeSlots(downloader) > 0) {
+      launchTask(downloader, task);
+      return;
+    }
+    task.status = 'ready';
+    setTasks(downloader.getAllTasks());
+    saveTasks(downloader.getAllTasks());
+    toast('同時下載的數量滿了，前面的抓完就會自動開始');
+  };
+
+  const pauseTask = (taskId: string) => {
+    const task = downloader.getTask(taskId);
+    if (!task) return;
+    stopping.current.set(taskId, stopTask(task));
+    setTasks(downloader.getAllTasks());
+    saveTasks(downloader.getAllTasks());
     // 暂停任务后，尝试启动下一个等待的任务
     startNextPendingTask(downloader);
-  }, [downloader, startNextPendingTask]);
+  };
 
-  const cancelTask = useCallback(async (taskId: string) => {
+  const cancelTask = async (taskId: string) => {
+    const task = downloader.getTask(taskId);
+    if (!task) return;
+    if (task.downloadMode === 'filesystem') {
+      // 沒有權限就刪不掉已經抓到的部分，先不要從清單拿掉
+      task.filesystemDirHandle = await openDownloadDir();
+    }
+    // 先停再刪，不然下載器會當成斷線一直重抓
+    if (task.status === 'downloading') await stopTask(task);
+    await stopping.current.get(taskId);
     await downloader.cancelTask(taskId);
     setTasks(downloader.getAllTasks());
     // 保存任务状态到 IndexedDB（删除被取消的任务）
     saveTasks(downloader.getAllTasks());
     // 取消任务后，尝试启动下一个等待的任务
     startNextPendingTask(downloader);
-  }, [downloader, startNextPendingTask, saveTasks]);
-
-  const retryFailedSegments = useCallback((taskId: string) => {
-    downloader.retryFailedSegments(taskId);
-    setTasks(downloader.getAllTasks());
-  }, [downloader]);
-
-  const getProgress = useCallback((taskId: string) => {
-    return downloader.getProgress(taskId);
-  }, [downloader]);
-
-  const downloadingCount = tasks.filter(t => t.status === 'downloading').length;
+  };
 
   return (
     <DownloadContext.Provider
       value={{
-        downloader,
         tasks,
+        restored,
+        savedCount,
         addDownloadTask,
         startTask,
         pauseTask,
         cancelTask,
-        retryFailedSegments,
-        getProgress,
-        downloadingCount,
-        showDownloadPanel,
-        setShowDownloadPanel,
       }}
     >
       {children}
-      {toast && (
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast(null)}
-        />
-      )}
     </DownloadContext.Provider>
   );
 }

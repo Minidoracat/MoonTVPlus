@@ -115,8 +115,9 @@ const load = async <T>(url: string, what: string): Promise<T[]> => {
   const response = await fetch(url, { cache: 'no-store' }).catch(() => null);
   if (response?.status === 401 || response?.status === 403)
     throw new Error('這個帳號還不能看直播，請站長打開直播權限');
-  if (!response?.ok) throw new Error(`現在讀不到${what}，等一下再重新整理`);
-  return (await response.json()).data || [];
+  const body = response?.ok ? await response.json().catch(() => null) : null;
+  if (!body) throw new Error(`現在讀不到${what}，等一下再重新整理`);
+  return body.data || [];
 };
 
 /** 先拿來源，再拿那個來源的頻道。first 是一開始要停在哪個來源 */
@@ -342,7 +343,9 @@ export const useGuide = (
           from
         )}&tvgId=${encodeURIComponent(tvgId)}`
       ).catch(() => null);
-      const body = response?.ok ? await response.json() : null;
+      const body = response?.ok
+        ? await response.json().catch(() => null)
+        : null;
       if (body)
         guides.set(key, {
           at: Date.now(),

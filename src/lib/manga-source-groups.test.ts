@@ -1,3 +1,4 @@
+import type { MangaSource, MangaSourceProbeSummary } from '@/lib/manga.types';
 import {
   getMangaSourceCategories,
   getMangaSourceCategory,
@@ -5,7 +6,6 @@ import {
   rememberMangaSourceId,
   sourcesInCategory,
 } from '@/lib/manga-source-groups';
-import type { MangaSource, MangaSourceProbeSummary } from '@/lib/manga.types';
 import { isSuwayomiUnknownFieldError } from '@/lib/suwayomi-errors';
 
 function source(
@@ -59,10 +59,10 @@ describe('getMangaSourceCategories', () => {
       source('adult-1', { contentWarning: 'NSFW' }),
     ];
     expect(getMangaSourceCategories(sources, [])).toEqual([
-      { id: 'all', label: '全部 3' },
-      { id: 'safe', label: '一般 1' },
-      { id: 'mixed', label: '混合 1' },
-      { id: 'adult', label: '成人 1' },
+      { id: 'all', label: '全部', count: 3 },
+      { id: 'safe', label: '一般', count: 1 },
+      { id: 'mixed', label: '部分成人', count: 1 },
+      { id: 'adult', label: '成人', count: 1 },
     ]);
   });
 });

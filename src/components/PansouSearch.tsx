@@ -133,12 +133,36 @@ export default function PansouSearch({
   const [saving, setSaving] = useState<PansouLink>();
   // 對方限制次數後，要等幾秒才能再檢查
   const [wait, setWait] = useState(0);
+  // 送出了還沒回應的，按鈕先鎖著才不會送兩次。檢查用 checks 的鑰匙，轉存用 saveKey
+  const [sending, setSending] = useState<string[]>([]);
   const health = useMagnetHealth();
   const searchNo = useRef(0);
+  const playNo = useRef(0);
   const checks = found?.checks ?? {};
+
+  // 離開以後檔案才打開，不要再把人拉去播放
+  useEffect(
+    () => () => {
+      playNo.current += 1;
+    },
+    []
+  );
+
+  const send = async (key: string, action: () => Promise<void>) => {
+    setSending((prev) => [...prev, key]);
+    try {
+      await action();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setSending((prev) => prev.filter((one) => one !== key));
+    }
+  };
 
   const search = async () => {
     const no = ++searchNo.current;
+    playNo.current += 1;
+    setPlaying('');
     setFound(null);
     setFailed(false);
     setType('all');
@@ -214,8 +238,8 @@ export default function PansouSearch({
     };
   }, [found]);
 
-  const check = async (cloud: string, key: string, links: PansouLink[]) => {
-    try {
+  const check = (cloud: string, key: string, links: PansouLink[]) =>
+    send(key, async () => {
       const data = await postJson('/api/netdisk/check/start', {
         platform: CHECK_PLATFORMS[cloud],
         links: links.map(({ url }) => url),
@@ -228,26 +252,23 @@ export default function PansouSearch({
         return { ...prev, checks: next };
       });
       setWait(Math.ceil((data.cooldownRemainingMs || 0) / 1000));
-    } catch (error) {
-      toastError(error);
-    }
-  };
+    });
 
-  const stopCheck = async (key: string) => {
-    try {
+  const stopCheck = (key: string) =>
+    send(key, async () => {
       const data = await postJson('/api/netdisk/check/cancel', {
         taskId: checks[key].id,
       });
       setCheck(key, data.task);
-    } catch (error) {
-      toastError(error);
-    }
-  };
+    });
+
+  const isChecking = (key: string) =>
+    sending.includes(key) || checks[key]?.status === 'running';
 
   /** 單獨查過的比整類一起查的新 */
   const statusOf = (cloud: string, url: string) => {
     const own = checks[url]?.results[url]?.status;
-    if (own === 'pending' && checks[url].status === 'running') {
+    if (sending.includes(url) || (own === 'pending' && isChecking(url))) {
       return 'checking';
     }
     return own && own !== 'pending'
@@ -291,6 +312,7 @@ export default function PansouSearch({
   };
 
   const play = async (cloud: string, link: PansouLink) => {
+    const no = ++playNo.current;
     setPlaying(link.url);
     try {
       const data = await postJson(`/api/netdisk/${cloud}/instant-play`, {
@@ -298,6 +320,8 @@ export default function PansouSearch({
         passcode: link.password || '',
         title: keyword,
       });
+      if (no !== playNo.current) return;
+      // 換頁還要一下，這時先不解鎖
       goPlay(
         router,
         playHref({
@@ -307,23 +331,22 @@ export default function PansouSearch({
         })
       );
     } catch (error) {
+      if (no !== playNo.current) return;
       toastError(error);
-    } finally {
       setPlaying('');
     }
   };
 
-  const saveToMine = async (link: PansouLink) => {
+  const saveKey = (link: PansouLink) => `存 ${link.url}`;
+  const saveToMine = (link: PansouLink) => {
     toast('正在存到你的網盤，好了會通知你');
-    try {
+    return send(saveKey(link), async () => {
       const data = await postJson('/api/netdisk/quark/transfer', {
         shareUrl: link.url,
         passcode: link.password || '',
       });
       toast(`存進你的網盤了，放在「${data.targetPath}」`);
-    } catch (error) {
-      toastError(error);
-    }
+    });
   };
 
   const videoBtn = onVideo && <Btn onClick={onVideo}>改找影片</Btn>;
@@ -380,6 +403,10 @@ export default function PansouSearch({
   const site = window.RUNTIME_CONFIG;
   const total = byType.reduce((sum, [, links]) => sum + links.length, 0);
   const closeMore = () => setMore(undefined);
+  const checkSub = (cloud: string, url: string) => {
+    if (isChecking(cloud) || isChecking(url)) return '正在檢查';
+    return wait ? `對方限制次數，${wait} 秒後可以再檢查` : '只查這一個';
+  };
 
   /** 這一類標題右邊：檢查進度和按鈕 */
   const checkBar = (cloud: string, links: PansouLink[]) => {
@@ -392,7 +419,11 @@ export default function PansouSearch({
           <small className='ui-num' role='status'>
             檢查了 {done}／{all}，{valid} 個還能用
           </small>
-          <Btn sm onClick={() => stopCheck(cloud)}>
+          <Btn
+            sm
+            busy={sending.includes(cloud)}
+            onClick={() => stopCheck(cloud)}
+          >
             停止
           </Btn>
         </span>
@@ -417,6 +448,7 @@ export default function PansouSearch({
         <Btn
           sm
           icon={task ? undefined : Activity}
+          busy={sending.includes(cloud)}
           disabled={wait > 0}
           onClick={() => check(cloud, cloud, links)}
         >
@@ -467,6 +499,7 @@ export default function PansouSearch({
           icon={Play}
           say='播放'
           busy={playing === link.url ? '正在打開，大檔案要等一下' : undefined}
+          disabled={Boolean(playing)}
           onClick={() => play(cloud, link)}
         />
       );
@@ -593,8 +626,13 @@ export default function PansouSearch({
               <Li
                 icon={FolderInput}
                 name='存到我的網盤'
-                sub='會放進設定好的資料夾'
+                sub={
+                  sending.includes(saveKey(more.link))
+                    ? '正在存，好了會通知你'
+                    : '會放進設定好的資料夾'
+                }
                 right={false}
+                disabled={sending.includes(saveKey(more.link))}
                 onClick={() => {
                   closeMore();
                   void saveToMine(more.link);
@@ -605,13 +643,11 @@ export default function PansouSearch({
               <Li
                 icon={Activity}
                 name='看還能不能用'
-                sub={
-                  wait
-                    ? `對方限制次數，${wait} 秒後可以再檢查`
-                    : '只查這一個'
-                }
+                sub={checkSub(more.type, more.link.url)}
                 right={false}
-                disabled={wait > 0}
+                disabled={
+                  wait > 0 || isChecking(more.type) || isChecking(more.link.url)
+                }
                 onClick={() => {
                   closeMore();
                   void check(more.type, more.link.url, [more.link]);

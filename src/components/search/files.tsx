@@ -160,7 +160,11 @@ export function FileRow({
   const Icon = busy ? LoaderCircle : icon;
   return (
     <div className='ui-fa-file'>
-      <Act {...act} disabled={Boolean(busy)} aria-busy={Boolean(busy)}>
+      <Act
+        {...act}
+        disabled={act.disabled || Boolean(busy)}
+        aria-busy={Boolean(busy)}
+      >
         <span className='ui-fa-fi'>
           <Icon className={busy ? 'ui-ic ui-spin' : 'ui-ic'} aria-hidden />
           <span className='ui-vh'>{say}</span>

@@ -29,7 +29,12 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
-import { playHref, recordProgress, recordTarget } from '@/lib/play-link';
+import {
+  type PlayTarget,
+  playHref,
+  recordProgress,
+  recordTarget,
+} from '@/lib/play-link';
 import { titleMatchesSearchOrAlias } from '@/lib/search-title-match';
 import {
   appendSpecialSourceParam,
@@ -112,11 +117,14 @@ type HitDetail = Pick<
   | 'poster'
   | 'doubanId'
   | 'type'
+  | 'isAnime'
   | 'year'
   | 'cmsData'
   | 'source'
   | 'sourceId'
-> & { url: string };
+  | 'sourceName'
+  | 'sample'
+> & { target: PlayTarget };
 
 /** 這一頁離開時記在瀏覽紀錄裡的東西，返回時還原 */
 interface KeptPage {
@@ -176,7 +184,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const eventSourceRef = useRef<EventSource | null>(null);
   const [totalSources, setTotalSources] = useState(0);
   const [completedSources, setCompletedSources] = useState(0);
-  const pendingResultsRef = useRef<SearchResult[]>([]);
+  // 這次串流找到的全部；畫面隔一下才更新一次，會比它慢
+  const foundRef = useRef<SearchResult[]>([]);
   const flushTimerRef = useRef<number | null>(null);
   const [failedSources, setFailedSources] = useState<string[]>([]);
   // 搜尋的服務連不上，和「沒找到」是兩回事
@@ -278,9 +287,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const query = currentQueryRef.current.trim();
     if (!query || !eventSourceRef.current || !isLoading) return;
 
-    const snapshot = searchResults.concat(pendingResultsRef.current);
-    if (snapshot.length > 20) {
-      setCachedResults(query, snapshot, 'partial');
+    if (foundRef.current.length > 20) {
+      setCachedResults(query, foundRef.current, 'partial');
     }
   };
 
@@ -802,17 +810,13 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     return () => document.removeEventListener('click', keep, true);
   }, [filter, loose]);
 
-  // 關掉還開著的串流連線，還沒放進畫面的結果交還給呼叫的人
   const stopStream = () => {
-    const rest = pendingResultsRef.current;
-    pendingResultsRef.current = [];
     eventSourceRef.current?.close();
     eventSourceRef.current = null;
     if (flushTimerRef.current) {
       clearTimeout(flushTimerRef.current);
       flushTimerRef.current = null;
     }
-    return rest;
   };
 
   useEffect(() => {
@@ -845,8 +849,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       const refreshing = refreshedRef.current !== refreshId;
       refreshedRef.current = refreshId;
 
-      // 新的搜尋：關掉舊連線、清掉舊結果；有先前找好的就直接用
-      stopStream();
+      // 新的搜尋：清掉舊結果；有先前找好的就直接用
+      foundRef.current = [];
       const searching = activeTab === 'video' && Boolean(trimmed);
       if (searching && refreshing) clearCachedResults(trimmed);
       const cached = searching ? getCachedResults(trimmed) : null;
@@ -884,10 +888,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         eventSourceRef.current = es;
 
         es.onmessage = (event) => {
-          if (!event.data) return;
+          if (cancelled || !event.data) return;
           try {
             const payload = JSON.parse(event.data);
-            if (currentQueryRef.current !== trimmed) return;
             switch (payload.type) {
               case 'start':
                 total = payload.totalSources || 0;
@@ -909,17 +912,13 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   payload.results.length > 0
                 ) {
                   // 缓冲新增结果，节流刷入，避免频繁重渲染导致闪烁
-                  pendingResultsRef.current.push(
-                    ...sortBatchForNoOrder(payload.results)
+                  foundRef.current = foundRef.current.concat(
+                    sortBatchForNoOrder(payload.results)
                   );
                   if (!flushTimerRef.current) {
                     flushTimerRef.current = window.setTimeout(() => {
-                      const toAppend = pendingResultsRef.current;
-                      pendingResultsRef.current = [];
-                      startTransition(() => {
-                        setSearchResults((prev) => prev.concat(toAppend));
-                      });
                       flushTimerRef.current = null;
+                      startTransition(() => setSearchResults(foundRef.current));
                     }, 80);
                   }
                 }
@@ -930,22 +929,18 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                 setCompletedSources((prev) => prev + 1);
                 break;
               case 'complete': {
-                // 完成前确保将缓冲写入
-                const rest = stopStream();
+                stopStream();
+                // 現在就存：等到畫面更新時才存，可能已經在找別的了
+                setCachedResults(trimmed, foundRef.current, 'complete', {
+                  total,
+                  failed,
+                });
                 setCompletedSources(payload.completedSources || total);
                 setFailedSources(failed);
                 setSearchFailed(failed.length > 0 && failed.length >= total);
                 // 和結果同一批更新，中間才不會閃過「沒找到」
                 startTransition(() => {
-                  setSearchResults((prev) => {
-                    const results = prev.concat(rest);
-                    // 缓存完整的搜索结果
-                    setCachedResults(trimmed, results, 'complete', {
-                      total,
-                      failed,
-                    });
-                    return results;
-                  });
+                  setSearchResults(foundRef.current);
                   setSettledKey(searchKey);
                 });
                 break;
@@ -957,10 +952,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         };
 
         es.onerror = () => {
-          const rest = stopStream();
+          if (cancelled) return;
+          stopStream();
           setSearchFailed(true);
           startTransition(() => {
-            setSearchResults((prev) => prev.concat(rest));
+            setSearchResults(foundRef.current);
             setSettledKey(searchKey);
           });
         };
@@ -994,13 +990,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     void runSearch();
     return () => {
       cancelled = true;
+      stopStream();
     };
   }, [searchParams, refreshId, ready, privateLibraryOnly]);
 
-  // 组件卸载时，关闭可能存在的连接
   useEffect(() => {
     return () => {
-      stopStream();
       searchActionIdRef.current += 1;
       pendingSearchActionRef.current = null;
     };
@@ -1144,6 +1139,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
           ref={getGroupRef(key)}
           from='search'
           isAggregate
+          sample={item}
           title={item.title}
           poster={item.poster}
           year={year}
@@ -1182,7 +1178,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
     let kind = type === 'movie' ? '電影' : '劇集';
     if (isAnime) kind = '動漫';
-    const target = merge ? {} : { source: item.source, id: item.id };
+    const one = merge ? undefined : item;
     return (
       <Hit
         key={key}
@@ -1207,18 +1203,22 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             poster: item.poster,
             doubanId: douban_id,
             type,
+            isAnime,
             year,
             cmsData,
-            source: target.source,
-            sourceId: target.id,
-            url: playHref({
+            source: one?.source,
+            sourceId: one?.id,
+            sourceName: one?.source_name,
+            sample: item,
+            target: {
               title: item.title,
-              ...target,
+              source: one?.source,
+              id: one?.id,
               year,
               type,
               query,
               prefer: merge,
-            }),
+            },
           })
         }
       />
@@ -1490,9 +1490,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       {...selectedListDetail}
       onPlay={() => {
         savePartialCacheForPlayback();
-        router.push(selectedListDetail.url);
+        router.push(playHref(selectedListDetail.target));
       }}
-      playLabel='播放'
+      onBeforePlay={savePartialCacheForPlayback}
     />
   );
 

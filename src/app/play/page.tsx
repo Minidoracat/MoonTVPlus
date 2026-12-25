@@ -108,7 +108,7 @@ import {
   isIOSStandaloneWebApp,
   supportsProgrammaticPictureInPicture,
 } from '@/lib/ios-pwa';
-import { useLayer } from '@/lib/layers';
+import { replaceUrl, useLayer } from '@/lib/layers';
 import { isNetdiskSource, normalizeNetdiskSource } from '@/lib/netdisk/source';
 import { goPlay, playHref } from '@/lib/play-link';
 import { episodeLabel } from '@/lib/play-panel';
@@ -357,7 +357,7 @@ function PlayPageClient() {
     if (!openRef.current || window.location.pathname !== '/play') return;
     const url = new URL(window.location.href);
     edit(url.searchParams);
-    window.history.replaceState({}, '', url);
+    replaceUrl(url.href);
   };
 
   // 获取 Proxy M3U8 Token

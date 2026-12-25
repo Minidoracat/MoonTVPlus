@@ -8,7 +8,6 @@ import {
   forwardRef,
   useEffect,
   useRef,
-  useState,
 } from 'react';
 
 import { useLayer } from '@/lib/layers';
@@ -106,16 +105,8 @@ export function TVHead({
 
 /** 返回鍵關、關掉後焦點回原處；先停在 data-tv-first，沒有就是第一顆 */
 const usePanel = (panel: RefObject<HTMLElement>, onClose: () => void) => {
-  const [layered, setLayered] = useState(true);
   // 瀏覽器自己的返回（遙控器的返回鍵走下面那段）
-  useLayer(layered, () => {
-    setLayered(false);
-    onClose();
-  });
-  // 還在忙、onClose 不給關的話，那一筆返回已經用掉了，要再補一筆
-  useEffect(() => {
-    if (!layered) setLayered(true);
-  }, [layered]);
+  useLayer(true, onClose);
   useTVKeys((key) => {
     if (key !== 'back') return false;
     onClose();

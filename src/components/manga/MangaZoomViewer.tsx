@@ -70,7 +70,7 @@ export default function MangaZoomViewer({
   const imageRef = useRef<HTMLImageElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<MangaTapPoint | null>(null);
-  const closingRef = useRef(false);
+  const [closing, setClosing] = useState(false);
   const [layout] = useState(() =>
     getMangaZoomLayout({
       rect: target.rect,
@@ -100,8 +100,8 @@ export default function MangaZoomViewer({
   }, [layout, target.rect]);
 
   const close = () => {
-    if (closingRef.current) return;
-    closingRef.current = true;
+    if (closing) return;
+    setClosing(true);
     const scroller = scrollerRef.current;
     const image = imageRef.current;
     const backdrop = backdropRef.current;
@@ -114,7 +114,7 @@ export default function MangaZoomViewer({
     window.setTimeout(onClose, ZOOM_ANIMATION_MS);
   };
 
-  useLayer(true, close);
+  useLayer(!closing, close);
 
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const tap = { time: event.timeStamp, x: event.clientX, y: event.clientY };

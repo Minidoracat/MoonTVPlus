@@ -228,7 +228,7 @@ export const useTVKeyboard = () => {
         if (window.history.state?.uiLayer) window.history.back();
         else if (window.location.pathname !== '/tv') {
           // 首頁是最底層，再按返回不動。直接開進來的頁面用取代的，首頁後面才不會還留著它
-          goBack({ back: router.back, push: router.replace }, '/tv');
+          goBack({ push: router.replace }, '/tv');
         }
       } else if (key === 'home') router.push('/tv');
       else return false;

@@ -26,7 +26,7 @@ import { findSaved, isInfoSource, splitKey } from '@/lib/film';
 import { playHref, recordProgress, recordTarget } from '@/lib/play-link';
 import {
   appendSpecialSourceParam,
-  isSpecialSourceContext,
+  searchHref,
   SPECIAL_SOURCE_PATH,
 } from '@/lib/special-source.client';
 import type { DoubanItem } from '@/lib/types';
@@ -428,9 +428,7 @@ function Favorites({
     const more = record ? record.new_episodes : added[key];
     let flag = more ? `多 ${more} 集` : undefined;
     if (favorite.is_invalid) {
-      href = `${
-        isSpecialSourceContext() ? SPECIAL_SOURCE_PATH : '/search'
-      }?q=${encodeURIComponent(favorite.search_title || title)}`;
+      href = searchHref(favorite.search_title || title);
       meta = picked ? '來源沒了' : '按一下重新找';
       flag = '來源沒了';
     }

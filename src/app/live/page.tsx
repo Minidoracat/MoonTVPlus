@@ -29,6 +29,7 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { supportsProgrammaticPictureInPicture } from '@/lib/ios-pwa';
+import { replaceUrl } from '@/lib/layers';
 import { parseCustomTimeFormat } from '@/lib/time';
 import { TVBOX_LIVE_RELAY_PATH } from '@/lib/tvbox-live.shared';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -527,6 +528,12 @@ function LivePageClient() {
         if (selectedChannel) {
           fetchEpgData(selectedChannel, source);
 
+          // 更新URL参数
+          const newSearchParams = new URLSearchParams(searchParams.toString());
+          newSearchParams.set('source', source.key);
+          newSearchParams.set('id', selectedChannel.id);
+          replaceUrl(`?${newSearchParams.toString()}`);
+
           // 保存播放记录（由本地设置控制，默认关闭）
           if (isLivePlayRecordSavingEnabled()) {
             try {
@@ -547,14 +554,6 @@ function LivePageClient() {
               console.error('保存播放记录失败:', err);
             }
           }
-
-          // 更新URL参数
-          const newSearchParams = new URLSearchParams(searchParams.toString());
-          newSearchParams.set('source', source.key);
-          newSearchParams.set('id', selectedChannel.id);
-
-          const newUrl = `?${newSearchParams.toString()}`;
-          router.replace(newUrl);
         }
       }
 
@@ -622,8 +621,7 @@ function LivePageClient() {
       if (wanted) newSearchParams.set('id', wanted);
       else newSearchParams.delete('id'); // 清除频道id
 
-      const newUrl = `?${newSearchParams.toString()}`;
-      router.replace(newUrl);
+      replaceUrl(`?${newSearchParams.toString()}`);
     } catch (err) {
       console.error('切换直播源失败:', err);
       // 不设置错误，保持当前状态

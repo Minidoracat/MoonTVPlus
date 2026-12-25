@@ -21,7 +21,7 @@
 | `src/app/globals.css` | PWA／mobile 控制列 safe-area、`--safe-top`、評分徽章 `.mtv-rate`、`.mtv-load`。新介面的樣式都在 `src/styles/ui/`，不要寫回這裡 |
 | `src/lib/ios-pwa.ts` | 整檔本地 |
 | `src/components/PwaSafariPrompt.tsx` | 整檔本地 |
-| `src/components/SearchPageClient.tsx`、`src/app/api/search/route.ts`、`src/app/api/search/ws/route.ts` | alias／人物模式；`privateOnly` 不送 alias。上游 v226.1 把搜尋頁本體從 `src/app/search/page.tsx` 搬到 `SearchPageClient.tsx`（`/search` 與 `/under` 共用，page 只剩 `<Suspense>` 包裝）；搜尋網址一律走 `buildSearchUrl`，前綴用 `searchBase`，不可寫死 `/search` |
+| `src/components/SearchPageClient.tsx`、`src/app/api/search/route.ts`、`src/app/api/search/ws/route.ts` | alias／人物模式；`privateOnly` 不送 alias。上游 v226.1 把搜尋頁本體從 `src/app/search/page.tsx` 搬到 `SearchPageClient.tsx`（`/search` 與 `/under` 共用，page 只剩 `<Suspense>` 包裝）；搜尋網址一律走 `buildSearchUrl`，前綴用 `searchBase`，別頁要連回來搜片名用 `searchHref`（`src/lib/special-source.client.ts`），不可寫死 `/search` |
 | `src/app/api/search/ws/route.ts`（TVBox 桥接） | 上游 v227.1 的 `runTVBoxBridgeSearch` 段落用 `allResults` 並自己發 complete；本 fork 改成累加 `totalResultsCount` + `maybeEmitComplete()`（git 不會標成衝突，要自己看） |
 | `src/components/settings/`（`settings.ts`、`SearchSettings.tsx`、`LookRows.tsx`） | 上游的設定面板 UserMenu 已刪，設定都在 `/settings`。上游多了本地設定時：一開始的值寫進 `buildDefaults`、開關放進對應的設定頁、要跟著帳號走的鍵加進 `src/lib/local-settings-sync.ts` 的 `LOCAL_SETTINGS_KEYS` |
 | `src/app/layout.tsx` | 整個外框的掛載點，順序見第 25 節：`<TraditionalChineseProvider />`、`<ActivityLogger />`、`<SiteProvider>`、`<RootJobs />`、`<MusicHost />`、`<UiHost />`、`<UpdateNotice />`；`<head>` 的 `paletteCss()` 與 `appearanceBootScript`；`RUNTIME_CONFIG` 的 `DEFAULT_LANGUAGE`、`UI_PALETTE`、`MANGA_ADULT` |
@@ -195,7 +195,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   - 漫畫連結一律用 `URLSearchParams` 組（`buildMangaDetailHref`／`buildMangaReadHref`）。Next 14.2 預取時 `searchParams.delete('_rsc')` 會把查詢字串重新序列化（空白 → `+`、括號 → `%28`），`encodeURIComponent` 拼的網址與點擊時的快取 key 對不上：預取全部白做、點下去要等伺服器完整回應、loading 也出不來
   - loading boundary 要放在被導覽到的那一段（`detail/`、`read/`）；只放 `app/manga/loading.tsx` 對 `/manga` → `/manga/detail` 不起作用
   - 章節順序走 `orderMangaChapters`：Suwayomi 回的清單即來源順序（舊到新）。有話數的章節逆向不超過一成就照它，特別篇（`chapterNumber -1`）與名稱尾數被誤判的話數都留在原位；真的亂序才退回話數 → `uploadDate` → id
-  - 章節清單（`MangaChapterList`，介紹頁與閱讀器共用）每批 120 話、連結 `prefetch={false}`；每一列在 `src/styles/ui/manga.css` 設 `content-visibility: auto`
+  - 章節清單（`MangaChapterList`，介紹頁與閱讀器共用）每批 120 話、連結 `prefetch={false}`；閱讀器的章節面板只畫目前這話附近的 120 話；每一列在 `src/styles/ui/manga.css` 設 `content-visibility: auto`
   - `getChapterPages` 的 `chapterPagesCache`：30 分鐘、64 筆、併發合併、空清單不快取、命中仍跑 `assertSourceAllowed`
   - 推薦頁：分頁用 `appendUniqueMangas` 去重（整頁重複就停止翻頁）；沒帶來源時 `pickDefaultMangaSourceId`（最近選過 → 熱門測試正常的一般源 → 混合源）；離開列表在 layout effect cleanup 存瀏覽狀態，還原捲動要等分類載入完成
   - `useOverlayFocus(..., { modal: true })` 只給蓋住整個畫面、portal 到 body 的層（`Sheet`、`Dialog`、`MangaZoomViewer`）；背景會變成 inert，按不到

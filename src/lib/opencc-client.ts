@@ -5,7 +5,7 @@
  *
  * 新畫面的文字直接寫台灣繁體；片名、簡介和上游舊畫面仍是簡體。
  * - 繁體介面：簡體轉成台灣用語，本來就是繁體的句子不碰。
- * - 簡體介面：反過來把繁體轉成簡體。
+ * - 簡體介面：反過來把繁體轉成簡體，本來就是簡體的片名、簡介不碰。
  */
 
 export type OpenCCConverter = (text: string) => string;
@@ -29,14 +29,37 @@ const TRADITIONAL_FIXES: [RegExp, string][] = [
   [/免責宣告/g, '免責聲明'],
 ];
 
-const loadTraditional = async (): Promise<OpenCCConverter> => {
-  const OpenCC = await import('opencc-js');
-  const raw = OpenCC.Converter({ from: 'cn', to: 'twp' });
-  const convert = (text: string) =>
-    TRADITIONAL_FIXES.reduce(
+// 反方向也有大陸介面不會這樣寫的詞；「序列」那條是把「排序列表」斷錯了
+const SIMPLIFIED_FIXES: [RegExp, string][] = [
+  [/缺省/g, '默认'],
+  [/高端/g, '高级'],
+  [/激活/g, '启用'],
+  [/拷贝/g, '复制'],
+  [/注销/g, '登出'],
+  [/接口/g, '界面'],
+  [/脱机/g, '离线'],
+  [/添加/g, '新增'],
+  [/文本/g, '文字'],
+  [/进程/g, '程序'],
+  [/串行/g, '序列'],
+];
+
+const withFixes =
+  (raw: OpenCCConverter, fixes: [RegExp, string][]): OpenCCConverter =>
+  (text) =>
+    fixes.reduce(
       (result, [wrong, right]) => result.replace(wrong, right),
       raw(text)
     );
+
+const anyOf = (chars: string[]) => new RegExp(`[${chars.join('')}]`, 'u');
+
+const loadTraditional = async (): Promise<OpenCCConverter> => {
+  const OpenCC = await import('opencc-js');
+  const convert = withFixes(
+    OpenCC.Converter({ from: 'cn', to: 'twp' }),
+    TRADITIONAL_FIXES
+  );
 
   // 從單字表推出「只有繁體才寫的字」和「只有簡體才寫的字」。台、群這種兩邊都用的不算
   const table = OpenCC.Locale.from.cn[0].split('|').map((row) => row.split(' '));
@@ -47,8 +70,8 @@ const loadTraditional = async (): Promise<OpenCCConverter> => {
   const onlyTraditional = table.flatMap(([, ...chars]) =>
     chars.filter((char) => !known.has(char))
   );
-  const hasSimplified = new RegExp(`[${onlySimplified.join('')}]`, 'u');
-  const hasTraditional = new RegExp(`[${onlyTraditional.join('')}]`, 'u');
+  const hasSimplified = anyOf(onlySimplified);
+  const hasTraditional = anyOf(onlyTraditional);
 
   return (text) =>
     hasTraditional.test(text) && !hasSimplified.test(text)
@@ -58,14 +81,24 @@ const loadTraditional = async (): Promise<OpenCCConverter> => {
 
 const loadSimplified = async (): Promise<OpenCCConverter> => {
   const OpenCC = await import('opencc-js/t2cn');
-  return OpenCC.Converter({ from: 'twp', to: 'cn' });
+  const convert = withFixes(
+    OpenCC.Converter({ from: 'twp', to: 'cn' }),
+    SIMPLIFIED_FIXES
+  );
+  const table = OpenCC.Locale.to.cn[0].split('|').map((row) => row.split(' '));
+  const hasTraditional = anyOf(table.map(([char]) => char));
+  const hasSimplified = anyOf(table.map(([, char]) => char));
+  return (text) =>
+    hasSimplified.test(text) && !hasTraditional.test(text)
+      ? text
+      : convert(text);
 };
 
 const loading: Partial<
   Record<InterfaceLanguage, Promise<OpenCCConverter | null>>
 > = {};
 
-/** 詞典只下載一次，全站共用同一份 */
+/** 詞典幾百 KB，用到哪個方向才下載；只下載一次，全站共用同一份 */
 export const getInterfaceConverter = (language: InterfaceLanguage) =>
   (loading[language] ??= (
     language === 'traditional' ? loadTraditional() : loadSimplified()

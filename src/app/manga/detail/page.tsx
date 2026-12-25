@@ -120,9 +120,8 @@ function Detail({ mangaId, sourceId }: { mangaId: string; sourceId: string }) {
   const [attempt, setAttempt] = useState(0);
   const [history, setHistory] = useState<Record<string, MangaReadRecord>>({});
   // 不跟著書架更新：下方清零 effect 會廣播 unread=0，一跟就把本頁要保留的「新增」抹掉
-  const { shelf, setShelf, failed, reload, put, remove } = useMangaShelf({
-    live: false,
-  });
+  const books = useMangaShelf({ live: false });
+  const { shelf, setShelf, failed, reload, add, remove } = books;
   // 預設最早在前（從第一話往下看）；使用者改過就記住，閱讀器的章節面板也沿用
   const [newestFirst, setNewestFirst] = useState(false);
   const [pickedKind, setPickedKind] = useState<'talks' | 'volumes'>();
@@ -273,7 +272,7 @@ function Detail({ mangaId, sourceId }: { mangaId: string; sourceId: string }) {
     if (!detail) return;
     if (shelved) {
       void remove(asSeen(shelved));
-    } else if (await put(buildShelfItem(detail))) {
+    } else if (await add(buildShelfItem(detail))) {
       toast('已加入書架，有更新會通知你');
     }
   };
@@ -300,7 +299,11 @@ function Detail({ mangaId, sourceId }: { mangaId: string; sourceId: string }) {
       return {
         ...rest,
         [replaceKey]: swap.removed,
-        ...(swap.previous && current && { [key]: current }),
+        // 換的時候把舊那本的最愛帶了過來，要一起拿掉
+        ...(swap.previous &&
+          current && {
+            [key]: { ...current, favorite: swap.previous.favorite },
+          }),
       };
     });
     toast('書架已改回原本那一本');
@@ -389,9 +392,7 @@ function Detail({ mangaId, sourceId }: { mangaId: string; sourceId: string }) {
           returnTo,
         })
       }
-      shelf={shelf}
-      put={put}
-      remove={remove}
+      {...books}
       onClose={() => setPanel(null)}
     />
   );

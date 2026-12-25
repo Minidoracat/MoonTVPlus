@@ -9,6 +9,15 @@
 [data-mg-hide] :is(.ui-mg .ui-page, .ui-mg-hide) {
   visibility: hidden;
 }
+/* 沒打開：頁面只留「再試一次」那一塊，捲到下面時也看得到 */
+.ui-mg-rt,
+[data-mg-hide='failed'] .ui-mg .ui-page > * {
+  display: none;
+}
+[data-mg-hide='failed'] .ui-mg .ui-page > .ui-mg-rt {
+  display: block;
+  visibility: visible;
+}
 .ui-mg-gap {
   margin: 12px 0;
 }

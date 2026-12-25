@@ -44,9 +44,9 @@ async function requireAdmin(
   const username = authInfo.username;
   if (username !== process.env.USERNAME) {
     const userInfo = await db.getUserInfoV2(username);
-    // 必須同時接受 owner：/api/admin/config 與 MangaLayout 的入口判斷都是
-    // owner || admin，若這裡只收 admin，非 process.env.USERNAME 的站長
-    // 會看得到「源管理」按鈕但每個動作都回 401。
+    // 必須同時接受 owner：/api/admin/config 與 src/app/layout.tsx 的 features.admin
+    // 都是 owner || admin，若這裡只收 admin，非 process.env.USERNAME 的站長
+    // 會看得到「管理來源」但每個動作都回 401。
     const role = userInfo?.role;
     if (!userInfo || (role !== 'admin' && role !== 'owner') || userInfo.banned) {
       return NextResponse.json({ error: '权限不足' }, { status: 401 });

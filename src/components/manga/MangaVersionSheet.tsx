@@ -1,6 +1,6 @@
 'use client';
 
-import { Check } from 'lucide-react';
+import { Check, RefreshCw } from 'lucide-react';
 import {
   type ReactNode,
   useCallback,
@@ -24,7 +24,7 @@ import type { MangaSourceStatusLabel } from '@/lib/manga-source-health';
 
 import MangaParts from '@/components/manga/MangaParts';
 import { MangaSourceSpeed } from '@/components/manga/MangaSourceFinder';
-import { Act, Btn, Pic, Sheet, toast } from '@/components/ui';
+import { Act, Btn, Note, Pic, Sheet, toast } from '@/components/ui';
 
 /** 對齊伺服器抓章節的並發數；一次全送的話，排在後面的會在輪到之前就逾時 */
 const SUMMARY_CONCURRENCY = 4;
@@ -42,6 +42,7 @@ export default function MangaVersionSheet({
   here = false,
   hrefFor,
   shelf,
+  onReloadShelf,
   onToggleShelf,
   onSummary,
   statusOf,
@@ -60,7 +61,10 @@ export default function MangaVersionSheet({
   /** 已經在目前那個版本的介紹頁：按它只要關掉面板 */
   here?: boolean;
   hrefFor: (item: MangaSearchItem) => string;
+  /** null 是還沒讀到，這時候不能加入 */
   shelf: Record<string, MangaShelfItem> | null;
+  /** 書架讀不到時才給：再讀一次 */
+  onReloadShelf?: () => void;
   onToggleShelf: (item: MangaSearchItem) => void;
   /** 補查到的話數，讓外面的卡片一起更新 */
   onSummary?: (key: string, summary: MangaChapterSummary) => void;
@@ -136,6 +140,19 @@ export default function MangaVersionSheet({
       ].join('　')}
       foot={foot}
     >
+      {!shelf && onReloadShelf && (
+        <div className='ui-mg-gap'>
+          <Note
+            kind='warn'
+            title='書架讀不到，先不能加入'
+            acts={
+              <Btn sm icon={RefreshCw} onClick={onReloadShelf}>
+                重新讀取書架
+              </Btn>
+            }
+          />
+        </div>
+      )}
       <div className='ui-list'>
         {versions.map((version) => {
           const key = mangaVersionKey(version);
@@ -198,6 +215,7 @@ export default function MangaVersionSheet({
                 sm
                 icon={shelved ? Check : undefined}
                 on={shelved}
+                disabled={!shelf}
                 aria-label={`${name}：${shelved ? '已在書架' : '加入書架'}`}
                 onClick={() => onToggleShelf(item)}
               >

@@ -201,9 +201,13 @@ export default function MangaSearchPage() {
   const [sources, setSources] = useState<MangaSource[]>([]);
   const [sourceId, setSourceId] = useState('');
   const [results, setResults] = useState<MangaSearchItem[]>([]);
-  const { shelf, put, remove } = useMangaShelf();
-  /** 這一頁移出過的收藏：誤按後再收藏回來時，最愛與閱讀進度不能不見 */
-  const removedShelfRef = useRef<Record<string, MangaShelfItem>>({});
+  const {
+    shelf,
+    failed: shelfFailed,
+    reload: reloadShelf,
+    add,
+    remove,
+  } = useMangaShelf();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ title: string; text: string } | null>(
     null
@@ -1090,14 +1094,8 @@ export default function MangaSearchPage() {
   };
 
   const toggleShelf = (item: MangaSearchItem) => {
-    const key = mangaVersionKey(item);
-    const shelved = shelf?.[key];
-    if (shelved) {
-      removedShelfRef.current[key] = shelved;
-      void remove(shelved);
-    } else {
-      void put(removedShelfRef.current[key] ?? toMangaShelfItem(item));
-    }
+    const shelved = shelf?.[mangaVersionKey(item)];
+    void (shelved ? remove(shelved) : add(toMangaShelfItem(item)));
   };
 
   const detailHref = (item: MangaSearchItem) =>
@@ -1505,6 +1503,7 @@ export default function MangaSearchPage() {
           versions={openWork.versions}
           hrefFor={detailHref}
           shelf={shelf}
+          onReloadShelf={shelfFailed ? reloadShelf : undefined}
           onToggleShelf={toggleShelf}
           onSummary={(key, summary) => applySummaries({ [key]: summary })}
           statusOf={sourceStatusOf}

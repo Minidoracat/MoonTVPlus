@@ -1,6 +1,6 @@
 'use client';
 
-import { Shield } from 'lucide-react';
+import { RefreshCw, Shield } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import {
   type ReactNode,
@@ -83,8 +83,8 @@ export function useSafeModeSwitch() {
   const [busy, setBusy] = useState(false);
   const change = async (enabled: boolean) => {
     if (enabled) {
-      // 旁邊有人時要立刻有效，不等伺服器；失敗也維持清空，讓使用者再按一次
-      document.documentElement.dataset.mgHide = '';
+      // 旁邊有人時要立刻有效，不等伺服器；失敗也維持藏著，讓使用者再按一次
+      document.documentElement.dataset.mgHide ??= '';
     } else if (
       !(await confirmBox({
         title: '關閉安全模式？',
@@ -99,6 +99,9 @@ export function useSafeModeSwitch() {
       await setSafeMode(enabled);
     } catch {
       setBusy(false);
+      // 還藏著（沒換到別頁）才換成 MangaSafeModeRetry 那一塊
+      const { dataset } = document.documentElement;
+      if (dataset.mgHide !== undefined) dataset.mgHide = 'failed';
       toast(
         `安全模式${
           enabled ? '打不開' : '關不掉'
@@ -119,6 +122,36 @@ export function MangaSafeModeButton() {
     <Btn kind='q' icon={Shield} busy={busy} onClick={() => change(true)}>
       安全模式
     </Btn>
+  );
+}
+
+/**
+ * 打不開安全模式時內容繼續藏著，頁面上只剩這一塊可以再按一次。
+ * 開關可能在已經關掉的面板裡（推薦頁），所以每一頁都放著，平常由 manga.css 藏起來。
+ */
+export function MangaSafeModeRetry() {
+  const view = useMangaAdultView();
+  const { busy, change } = useSafeModeSwitch();
+  if (view !== 'shown') return null;
+  return (
+    <div className='ui-mg-rt'>
+      <Note
+        kind='bad'
+        title='安全模式還沒打開'
+        acts={
+          <Btn
+            sm
+            icon={RefreshCw}
+            busy={busy}
+            onClick={() => void change(true)}
+          >
+            再試一次
+          </Btn>
+        }
+      >
+        網站沒有回應，內容先藏起來了。不想開的話，重新整理這一頁就看得到。
+      </Note>
+    </div>
   );
 }
 

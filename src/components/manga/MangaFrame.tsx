@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 
 import '@/styles/ui/manga.css';
 
+import { MangaSafeModeRetry } from '@/components/manga/MangaSafeMode';
 import PageLayout, { Zone } from '@/components/PageLayout';
 import { Tabs } from '@/components/ui';
 
@@ -50,6 +51,7 @@ export default function MangaFrame({
       }
     >
       {children}
+      <MangaSafeModeRetry />
     </PageLayout>
   );
 }

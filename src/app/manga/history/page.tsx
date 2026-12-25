@@ -82,7 +82,8 @@ export default function MangaHistoryPage() {
   /** null 是還沒讀到 */
   const [history, setHistory] = useState<Records | null>(null);
   const [failed, setFailed] = useState(false);
-  const { shelf, put, remove } = useMangaShelf();
+  const books = useMangaShelf();
+  const { shelf, add, remove } = books;
   const [panel, setPanel] = useState<{
     kind: 'more' | 'swap' | 'cover';
     record: MangaReadRecord;
@@ -287,15 +288,24 @@ export default function MangaHistoryPage() {
                   void remove(shelved);
                 }}
               />
+            ) : !shelf && books.failed ? (
+              <Li
+                icon={RefreshCw}
+                name='重新讀取書架'
+                sub='書架讀不到，先不能加入'
+                right={false}
+                onClick={books.reload}
+              />
             ) : (
               <Li
                 icon={BookmarkPlus}
                 name='加入書架'
                 sub='有更新會通知你'
                 right={false}
+                disabled={!shelf}
                 onClick={async () => {
                   setPanel(null);
-                  const saved = await put({
+                  const saved = await add({
                     title: record.title,
                     cover: record.cover,
                     sourceId: record.sourceId,
@@ -338,9 +348,7 @@ export default function MangaHistoryPage() {
             cover: record.cover,
           }}
           hrefFor={(version) => detailHref({ ...version, mangaId: version.id })}
-          shelf={shelf}
-          put={put}
-          remove={remove}
+          {...books}
           onClose={() => setPanel(null)}
         />
       )}

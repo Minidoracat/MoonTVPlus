@@ -135,7 +135,8 @@ function StaleHelp({
 }
 
 export default function MangaShelfPage() {
-  const { shelf, failed, reload, put, remove } = useMangaShelf();
+  const books = useMangaShelf();
+  const { shelf, failed, reload, put, remove } = books;
   const [history, setHistory] = useState<Record<string, MangaReadRecord>>({});
   const [stale, setStale] = useState<Record<string, number>>({});
   const [alternatives, setAlternatives] = useState<
@@ -474,9 +475,7 @@ export default function MangaShelfPage() {
                 : undefined
             )
           }
-          shelf={shelf}
-          put={put}
-          remove={remove}
+          {...books}
           onClose={() => setPanel(null)}
         />
       )}

@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 import { fetchMangaVersions } from '@/lib/db.client';
 import type {
   MangaSearchItem,
-  MangaShelfItem,
   MangaSourceProbeSummary,
 } from '@/lib/manga.types';
 import { buildMangaAlternateSearchHref } from '@/lib/manga-reader';
@@ -30,7 +29,9 @@ export default function MangaSwapSheet({
   here,
   hrefFor,
   shelf,
-  put,
+  failed: shelfFailed,
+  reload,
+  add,
   remove,
   onClose,
 }: MangaShelfActions & {
@@ -44,8 +45,6 @@ export default function MangaSwapSheet({
   // 只認打開當下的那本：外面重畫時不能重找一次
   const [{ title }] = useState(current);
   const [openedKey] = useState(currentKey);
-  /** 打開當下的書架：在清單裡移出又加回來時，最愛與閱讀進度不能不見 */
-  const [shelfAtOpen] = useState<Record<string, MangaShelfItem>>(shelf ?? {});
   /** null 是還在找 */
   const [found, setFound] = useState<{
     versions: MangaSearchItem[];
@@ -94,11 +93,10 @@ export default function MangaSwapSheet({
       here={here}
       hrefFor={hrefFor}
       shelf={shelf}
+      onReloadShelf={shelfFailed ? reload : undefined}
       onToggleShelf={(version) => {
-        const key = mangaVersionKey(version);
-        const saved = shelf?.[key];
-        if (saved) void remove(saved);
-        else void put(shelfAtOpen[key] ?? toMangaShelfItem(version));
+        const saved = shelf?.[mangaVersionKey(version)];
+        void (saved ? remove(saved) : add(toMangaShelfItem(version)));
       }}
       statusOf={({ sourceId }) =>
         formatMangaSearchStatus(probe[sourceId], health[sourceId])

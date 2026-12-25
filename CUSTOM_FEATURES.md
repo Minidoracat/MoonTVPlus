@@ -508,6 +508,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   送給別人的房間資料一律經過 `publicRoom`、`sharedState`，密碼、房主憑證、影片與頻道的網址（可能帶訂閱帳密）都不能出去。這兩個函式在 `server.js` 和 `src/worker/watch-room-hub.ts` 各有一份，要改一起改（後者有測試）。
   改了 `server.js` 要重啟網站才生效；外接的觀影室伺服器不會跟著更新，要自己換
 - **`next-pwa` 維持 `register: false`**。瀏覽器註冊的是 `public/push-sw.js`（推播、離線頁、已下載影片），由 `UpdateNotice.tsx` 註冊；改回自動註冊會多裝一份 `/sw.js`，兩份搶同一個網站。它只存 `/offline` 這一頁，不存登入後的內容
+- **後台存檔只送自己改的那一段**：`/api/admin/config`、`/api/admin/site` 會把收到的欄位併到資料庫現在的設定上。上游的寫法是送整份（`{ ...config, … }`），
+  那是頁面打開時的舊快照，會把別的分頁、別人後來存的蓋回去，合併時要拿掉。`SiteConfig`、`OPDSConfig` 分給好幾頁存，伺服器多併一層；新的設定段若也分給不只一頁，要比照加
+- **讀不到資料庫時不存設定**：`getConfig()` 這時給的是臨時預設值，`db.saveAdminConfig` 看到它會丟錯，存進去等於把整站設定清掉
+- **匯入的備份沒附漫畫或電子書時，先讀出來的書架要寫回去**（`src/app/api/admin/data_migration/import/route.ts`）。上游在這裡提早 `return`，結果是清空
 - **一次只有一個聲音**：會出聲的新功能呼叫 `claimMediaFocus`，並用 `onMediaFocusLost` 讓開（`src/lib/media-focus.ts`）
 - 站內連結用 `Act` 或 `<Link prefetch={false}>`：一頁上百個連結時，預取會先把伺服器塞滿
 - **字型用專案裡的檔案（`next/font/local`），不要用 `next/font/google`**：Google 有時回沒有副檔名的網址，Next 14 會整站建不起來

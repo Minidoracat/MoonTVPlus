@@ -77,6 +77,20 @@ const createNextConfig = (phase) => {
     ],
   },
 
+  // 這幾支會原樣轉交別站的內容：有人把網址當連結騙人打開時，裡面的程式不能用本站身分執行
+  async headers() {
+    return [
+      {
+        source:
+          '/api/:proxy(image-proxy|video-proxy|proxy/logo|tvbox-bridge/image|music/proxy|music/audio-proxy)',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Content-Security-Policy', value: 'sandbox' },
+        ],
+      },
+    ];
+  },
+
   // Uncoment to add domain whitelist
   images: {
     unoptimized: true,
@@ -305,7 +319,8 @@ const createNextConfig = (phase) => {
 
   const withPWA = require('next-pwa')({
     dest: 'public',
-    register: true,
+    // 離線頁由 UpdateNotice 註冊的 push-sw.js 負責；開著的話，保底的 500 頁會另外裝一份
+    register: false,
     skipWaiting: true,
     importScripts: ['/push-sw.js'],
     runtimeCaching,

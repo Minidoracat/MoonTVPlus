@@ -84,6 +84,7 @@ const DataMigration = ({
   );
   const [result, setResult] = useState<{
     importedUsers: number;
+    failedUsers: string[];
     importedMangaData: boolean;
     importedBookData: boolean;
     timestamp: string;
@@ -337,6 +338,15 @@ const DataMigration = ({
             </Btn>
           }
         >
+          {result.failedUsers.length > 0 && (
+            <Note
+              kind='bad'
+              title={`有 ${result.failedUsers.length} 個人沒有匯入完整`}
+            >
+              {result.failedUsers.join('、')}
+              。可能是檔案裡沒有他們的資料，或存的時候出錯。到「使用者」看帳號還在不在
+            </Note>
+          )}
           <Kv
             rows={[
               ['使用者', `${result.importedUsers} 個`],

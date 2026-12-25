@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 
-import { POST } from './route';
+import { PATCH } from './route';
 
 let mockSaved: Record<string, unknown>;
 let mockDegraded = false;
@@ -30,7 +30,7 @@ jest.mock('@/lib/db', () => ({
 }));
 
 const send = async (body: unknown) =>
-  (await POST({ json: async () => body } as unknown as NextRequest)).status;
+  (await PATCH({ json: async () => body } as unknown as NextRequest)).status;
 
 beforeAll(() => {
   process.env.NEXT_PUBLIC_STORAGE_TYPE = 'redis';

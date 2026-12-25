@@ -96,6 +96,7 @@ import {
   Pick,
   postAdmin,
   reason,
+  saveConfig,
   Secret,
   sendJson,
   Steps,
@@ -633,7 +634,7 @@ const OpenListConfigComponent = ({
                 '一台已經放了影片的 OpenList。',
                 '資料夾用片名命名，例如「夜航燈塔 (2026)」，才對得到海報和簡介。',
                 <Fragment key='site'>
-                  <Link className='ui-ab-l' href='/admin?s=site'>
+                  <Link className='ui-ab-l' href='/admin?s=site' prefetch={false}>
                     網站設定
                   </Link>
                   裡要先填好 TMDB 金鑰。
@@ -1204,7 +1205,7 @@ const EmbyConfigComponent = ({
   useEffect(() => checkAll.current(), []);
 
   const save = (next: EmbySource[]) =>
-    sendJson('/api/admin/config', { EmbyConfig: { Sources: next } });
+    saveConfig({ EmbyConfig: { Sources: next } });
 
   const edit = (item: EmbySource) =>
     editing.open(
@@ -3639,7 +3640,7 @@ const SuwayomiConfigComponent = ({
       return;
     }
     await run('save', '沒有儲存成功', async () => {
-      await sendJson('/api/admin/config', {
+      await saveConfig({
         SuwayomiConfig: {
           Enabled: draft.enabled,
           ServerURL: serverURL,
@@ -3856,7 +3857,7 @@ const OPDSConfigComponent = ({
 
   /** 只送改的那幾項，沒送的由伺服器留著現在的，不會把別人剛改的蓋掉 */
   const save = (patch: Partial<NonNullable<AdminConfig['OPDSConfig']>>) =>
-    sendJson('/api/admin/config', { OPDSConfig: patch });
+    saveConfig({ OPDSConfig: patch });
 
   const handleSave = () =>
     run('save', '沒有儲存成功', async () => {
@@ -5221,7 +5222,7 @@ const MovieRequestsComponent = ({
       return;
     }
     await run('save', '沒有儲存成功', async () => {
-      await sendJson('/api/admin/config', {
+      await saveConfig({
         SiteConfig: {
           EnableMovieRequest: draft.enabled,
           MovieRequestCooldown: Math.round(minutes * 60),
@@ -5783,7 +5784,7 @@ const AIConfigComponent = ({
                   <p className='ui-dim'>
                     建議用這個。AI 自己決定要不要查豆瓣、TMDB 或上網。查 TMDB
                     要先在
-                    <Link className='ui-ab-l' href='/admin?s=site'>
+                    <Link className='ui-ab-l' href='/admin?s=site' prefetch={false}>
                       網站設定
                     </Link>
                     填金鑰。
@@ -6127,11 +6128,14 @@ const LiveSourceConfig = ({
     let done = true;
     if (timing.changes) {
       const hours = Math.round(Number(timing.draft.hours)) || savedHours;
-      done = !!(await postAdmin('/api/admin/config', {
-        LiveRefreshIntervalHours: Math.max(1, hours),
-      }));
-      if (done) timing.settle();
-      if (done && !moved) await refreshConfig();
+      try {
+        await saveConfig({ LiveRefreshIntervalHours: Math.max(1, hours) });
+        timing.settle();
+        if (!moved) await refreshConfig();
+      } catch (error) {
+        toast(`沒有儲存成功：${reason(error)}`, { bad: true });
+        done = false;
+      }
     }
     if (done && moved) {
       done = !!(await call({ action: 'sort', order: sorted.map(idOf) }));
@@ -6332,7 +6336,7 @@ const LiveSourceConfig = ({
           </div>
           <small>
             要先開{' '}
-            <Link className='ui-ab-l' href='/admin?s=tvbox'>
+            <Link className='ui-ab-l' href='/admin?s=tvbox' prefetch={false}>
               TVBox 橋接
             </Link>
             ，讀到的不能在這裡編輯
@@ -6496,7 +6500,7 @@ const WebLiveConfig = ({
                 {owner ? (
                   <>
                     到
-                    <Link className='ui-ab-l' href='/admin?s=file'>
+                    <Link className='ui-ab-l' href='/admin?s=file' prefetch={false}>
                       設定檔
                     </Link>
                     修改

@@ -2,6 +2,7 @@
 const { randomUUID } = require('crypto');
 const { createServer } = require('http');
 const { createRequire } = require('module');
+const net = require('net');
 const { parse } = require('url');
 const next = require('next');
 const { Server } = require('socket.io');
@@ -45,6 +46,9 @@ ensureSQLiteReady();
 
 const hostname = process.env.HOSTNAME || '0.0.0.0';
 const port = parseInt(process.env.PORT || '3000', 10);
+
+// Node 预设每个地址只等 250 毫秒就换下一个。TMDB 这类国外网站连线常要 300 毫秒，会每个都放弃
+net.setDefaultAutoSelectFamilyAttemptTimeout(1000);
 
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();

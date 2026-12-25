@@ -28,6 +28,13 @@ export async function GET(request: NextRequest) {
 
   try {
     const config = await getConfig();
+    if (isDegradedConfigObject(config)) {
+      // 這是臨時預設值。照給的話，站長會在空的清單上改，等資料庫好了就把真的蓋掉
+      return NextResponse.json(
+        { error: '当前无法读取管理配置，请稍后再试' },
+        { status: 503 }
+      );
+    }
     const result: AdminConfigResult = {
       Role: 'owner',
       Config: config,
@@ -69,7 +76,19 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+/** 舊版後台（換版時還開著的那一頁）會用 POST 送整份舊設定，收了會蓋掉後來存的 */
+export async function POST() {
+  return NextResponse.json(
+    { error: '网站刚换了新版，请刷新这一页再保存' },
+    { status: 409 }
+  );
+}
+
+/**
+ * 只送要改的那幾段。用 PATCH 不用 POST：網站換回舊版時，還開著的新後台頁送過去會被拒絕；
+ * 舊版的 POST 把收到的當成整份設定，只收到一段就會把其他段全部清掉。
+ */
+export async function PATCH(request: NextRequest) {
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
   if (storageType === 'localstorage') {
     return NextResponse.json(
@@ -109,8 +128,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 後台每一頁只送自己那一段，沒送的留現值。整份送來也收，但那是頁面打開時的
-    // 舊快照，會蓋掉別人後來存的，新寫的呼叫端不要這樣用。
+    // 沒送的段留現值
     const merged = { ...current, ...newConfig };
     // 這兩段分給不只一頁存（網站設定、註冊、去廣告、求片；書庫、Legado 訂閱），
     // 要再往下併一層

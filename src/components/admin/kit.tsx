@@ -86,6 +86,11 @@ export const postAdmin = async (
   }
 };
 
+/** 存設定，只送改的那幾段（為什麼用 PATCH 寫在接口那邊） */
+export const saveConfig = (patch: {
+  [Part in keyof AdminConfig]?: Partial<AdminConfig[Part]>;
+}) => sendJson('/api/admin/config', patch, 'PATCH');
+
 /** 複製文字。沒有 https 的網站，瀏覽器不給複製 */
 export const copyText = async (text: string) => {
   try {

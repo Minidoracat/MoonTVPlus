@@ -315,16 +315,16 @@ export function AdminHome({
       </div>
       <Sec title='現在的狀態' className='ui-only-d'>
         <div className='ui-aa-st'>
-          <Link href='/admin?s=video'>
+          <Link href='/admin?s=video' prefetch={false}>
             <b className='ui-num'>
               {working}／{sources.length}
             </b>{' '}
             個<small>啟用的影片來源</small>
           </Link>
-          <Link href='/admin?s=live'>
+          <Link href='/admin?s=live' prefetch={false}>
             <b className='ui-num'>{channels}</b> 個<small>直播頻道</small>
           </Link>
-          <Link href='/admin?s=user'>
+          <Link href='/admin?s=user' prefetch={false}>
             <b className='ui-num'>{users ? users.total : '–'}</b> 人
             <small>{users === null ? '讀不到使用者' : '使用者'}</small>
           </Link>
@@ -334,6 +334,7 @@ export function AdminHome({
             <Link
               key={section}
               href={`/admin?s=${section}`}
+              prefetch={false}
               className={clsx(on && 'ui-on')}
             >
               {name}

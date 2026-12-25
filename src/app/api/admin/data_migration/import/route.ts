@@ -7,8 +7,10 @@ import { gunzip } from 'zlib';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { configSelfCheck, setCachedConfig } from '@/lib/config';
 import { SimpleCrypto } from '@/lib/crypto';
+import { readPersonal, writePersonal } from '@/lib/data-migration';
 import { db } from '@/lib/db';
 import { updateProgress, clearProgress } from '@/lib/data-migration-progress';
+import { splitKey } from '@/lib/film';
 
 export const runtime = 'nodejs';
 
@@ -106,6 +108,11 @@ export async function POST(req: NextRequest) {
         ]))))
       : {};
 
+    // 舊的備份檔沒有信箱和個人設定，同名的人留著現在的
+    const preservedPersonal = Object.fromEntries(
+      await Promise.all(importUsernames.map(async (name) => [name, await readPersonal(name)]))
+    );
+
     // 漫画来源授权（SourceIds 白名单 / DisabledSourceIds 黑名单）由
     // /api/admin/manga-sources 专责维护。今天之前导出的备份没有
     // DisabledSourceIds 栏位，若整份覆盖，现役黑名单会被清成 undefined，
@@ -178,7 +185,7 @@ export async function POST(req: NextRequest) {
     const userData = importData.data.userData;
     const storage = (db as any).storage;
     // 使用前面已声明的 storageType 变量
-    const usersV2Map = new Map((importData.data.usersV2 || []).map((u: any) => [u.username, u]));
+    const usersV2Map = new Map<string, any>((importData.data.usersV2 || []).map((u: any) => [u.username, u]));
 
     const userCount = Object.keys(userData).length;
     console.log(`准备导入 ${userCount} 个用户的数据`);
@@ -188,6 +195,8 @@ export async function POST(req: NextRequest) {
     const CHUNK_SIZE = parseInt(process.env.DATA_MIGRATION_CHUNK_SIZE || '10', 10);
     const usernames = Object.keys(userData);
     let importedCount = 0;
+    // 名單上有、檔案裡卻沒有資料的人（舊版匯出時讀不到就跳過），加上等一下存失敗的
+    const failedUsers = Array.from(usersV2Map.keys()).filter((name) => !userData[name]);
 
     for (let i = 0; i < usernames.length; i += CHUNK_SIZE) {
       const chunk = usernames.slice(i, i + CHUNK_SIZE);
@@ -302,6 +311,8 @@ export async function POST(req: NextRequest) {
                 mangaSafeMode: !!userV2.mangaSafeMode,
               });
             }
+
+            await writePersonal(username, user.personal ?? preservedPersonal[username]);
           } else {
             console.log(`跳过用户 ${username}：没有passwordV2`);
             return false;
@@ -361,7 +372,7 @@ export async function POST(req: NextRequest) {
                   const batch = entries.slice(j, j + DATA_BATCH_SIZE);
                   await Promise.all(
                     batch.map(([key, skipConfig]) => {
-                      const [source, id] = key.split('+');
+                      const { source, id } = splitKey(key);
                       if (source && id) {
                         return db.setSkipConfig(username, source, id, skipConfig as any);
                       }
@@ -499,6 +510,7 @@ export async function POST(req: NextRequest) {
       // 等待当前批次完成
       const results = await Promise.all(importPromises);
       importedCount += results.filter(r => r).length;
+      failedUsers.push(...chunk.filter((_, index) => !results[index]));
 
       console.log(`已完成 ${importedCount}/${userCount} 个用户`);
       updateProgress(
@@ -517,7 +529,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       message: '数据导入成功',
-      importedUsers: Object.keys(userData).length,
+      importedUsers: importedCount,
+      failedUsers,
       importedUsersV2: importData.data.usersV2?.length || 0,
       importedMangaData: backupHasMangaData,
       importedBookData: backupHasBookData,

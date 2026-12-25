@@ -25,9 +25,10 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     const config = await getConfig();
     const opds = config.OPDSConfig || { Enabled: false, Sources: [], LegadoSubscriptions: [], CacheTTL: 10 * 60 * 1000 };
     const nextConfig = { ...config, OPDSConfig: { ...opds, LegadoSubscriptions: (opds.LegadoSubscriptions || []).filter((item) => item.id !== id) } };
-    await legadoSubscriptionStore.delete(id);
+    // 先存設定：資料庫讀不到時這裡就會停，書源內容還在
     await db.saveAdminConfig(nextConfig);
     await setCachedConfig(nextConfig);
+    await legadoSubscriptionStore.delete(id);
     return NextResponse.json({ success: true });
   } catch (error) {
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '删除 Legado 订阅失败' }, { status: 400 });

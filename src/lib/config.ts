@@ -93,8 +93,12 @@ let configIsDegraded = false;
  * false，呼叫端就會用「降級的設定」搭配「政策已知」的結論繼續走 ——
  * 而降級設定的 SourceIds 是空陣列，全站語意正是「不限制」，等於 fail open。
  * 把狀態綁在物件上，判斷就跟著那一份設定走，不受全域競態影響。
+ *
+ * 用 Symbol 屬性：`{ ...config, 改的那段 }` 會把記號一起帶走，複製過的也認得出來。
  */
-const degradedConfigs = new WeakSet<AdminConfig>();
+const DEGRADED = Symbol('degraded');
+const markDegraded = (config: AdminConfig) =>
+  Object.assign(config, { [DEGRADED]: true });
 
 // 从配置文件文本里读 special_source_apis（兼容驼峰写法）
 function readSpecialSourceApisFromFile(configFile?: string): string[] {
@@ -527,7 +531,7 @@ export async function getConfig(): Promise<AdminConfig> {
     }
     configIsDegraded = degradedThisLoad;
     if (degradedThisLoad) {
-      degradedConfigs.add(adminConfig);
+      markDegraded(adminConfig);
     }
 
     // 检查是否有旧格式Emby配置需要迁移
@@ -540,7 +544,7 @@ export async function getConfig(): Promise<AdminConfig> {
     // configSelfCheck 目前是就地修改並回傳同一個參考，但不倚賴這點：
     // 重新標記，避免它哪天改成回傳新物件時標記靜默遺失（那會 fail open）
     if (degradedThisLoad) {
-      degradedConfigs.add(adminConfig);
+      markDegraded(adminConfig);
     }
     // 降级配置不写入长期缓存：否则一次短暂的 DB 故障会让整个进程
     // 在剩余生命周期内都用临时默认值（SourceIds 为空 = 不限制）。
@@ -1342,28 +1346,15 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
 }
 
 export async function resetConfig() {
-  let originConfig: AdminConfig | null = null;
-  try {
-    originConfig = await db.getAdminConfig();
-  } catch (e) {
-    console.error('获取管理员配置失败:', e);
-  }
-  if (!originConfig) {
-    originConfig = {} as AdminConfig;
-  }
+  // 設定檔和訂閱網址要從現在的設定帶過來，讀不到就停下來，不然會一起不見
+  const originConfig =
+    (await db.getAdminConfig()) || ({} as Partial<AdminConfig>);
   const adminConfig = await getInitConfig(
-    originConfig.ConfigFile,
+    originConfig.ConfigFile || '',
     originConfig.ConfigSubscribtion
   );
-  cachedConfig = adminConfig;
-  // 這是明確寫入的真實設定，解除降級狀態。
-  // 少了這行，若先前 DB 故障把旗標設成 true，之後 resetConfig 會設好
-  // cachedConfig 但旗標仍殘留，導致 assertSourceAllowed 永久 fail closed
-  // （漫畫功能全面 403），且沒有任何路徑會把它清掉。
-  configIsDegraded = false;
   await db.saveAdminConfig(adminConfig);
-
-  return;
+  await setCachedConfig(adminConfig);
 }
 
 export async function getCacheTime(): Promise<number> {
@@ -1445,8 +1436,19 @@ export async function getAvailableApiSites(
   return allApiSites;
 }
 
+/**
+ * 換內容、不換物件：背景工作（抓直播頻道、掃影片庫）一開始就拿著這個物件，
+ * 做完會整份存回去。換成新物件的話，它存的是舊設定，會蓋掉中間剛存好的。
+ */
 export async function setCachedConfig(config: AdminConfig) {
-  cachedConfig = config;
+  if (cachedConfig && cachedConfig !== config) {
+    for (const key of Object.keys(cachedConfig) as (keyof AdminConfig)[]) {
+      if (!(key in config)) delete cachedConfig[key];
+    }
+    Object.assign(cachedConfig, config);
+  } else {
+    cachedConfig = config;
+  }
   // 显式写入的是真实设定，降级状态解除
   configIsDegraded = false;
 }
@@ -1476,5 +1478,5 @@ export function isConfigDegraded(): boolean {
 export function isDegradedConfigObject(
   config: AdminConfig | null | undefined
 ): boolean {
-  return !!config && degradedConfigs.has(config);
+  return !!config && DEGRADED in config;
 }

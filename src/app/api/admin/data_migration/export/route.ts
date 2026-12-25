@@ -6,6 +6,7 @@ import { gzip } from 'zlib';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { SimpleCrypto } from '@/lib/crypto';
+import { readPersonal } from '@/lib/data-migration';
 import { db } from '@/lib/db';
 import { CURRENT_VERSION } from '@/lib/version';
 import { updateProgress, clearProgress } from '@/lib/data-migration-progress';
@@ -120,7 +121,8 @@ export async function POST(req: NextRequest) {
             mangaShelf,
             mangaReadRecords,
             bookShelf,
-            bookReadRecords
+            bookReadRecords,
+            personal
           ] = await Promise.all([
             db.getAllPlayRecords(username),
             db.getAllFavorites(username),
@@ -131,7 +133,8 @@ export async function POST(req: NextRequest) {
             includeMangaData ? db.getAllMangaShelf(username) : Promise.resolve({}),
             includeMangaData ? db.getAllMangaReadRecords(username) : Promise.resolve({}),
             includeBookData ? db.getAllBookShelf(username) : Promise.resolve({}),
-            includeBookData ? db.getAllBookReadRecords(username) : Promise.resolve({})
+            includeBookData ? db.getAllBookReadRecords(username) : Promise.resolve({}),
+            readPersonal(username)
           ]);
 
           // 并行获取所有歌单的歌曲
@@ -153,12 +156,14 @@ export async function POST(req: NextRequest) {
               musicV2Playlists: playlistsWithSongs,
               ...(includeMangaData ? { mangaData: { shelf: mangaShelf, readRecords: mangaReadRecords } } : {}),
               ...(includeBookData ? { bookData: { shelf: bookShelf, readRecords: bookReadRecords } } : {}),
+              personal,
               passwordV2: finalPasswordV2
             }
           };
         } catch (error) {
           console.error(`导出用户 ${username} 数据失败:`, error);
-          return null;
+          // 少了人的備份，匯入時會把那個人整個刪掉，所以寧可不給
+          throw new Error(`读不到用户「${username}」的数据，请稍后再试`);
         }
       });
 
@@ -270,6 +275,6 @@ async function getUserPasswordV2(username: string): Promise<string | null> {
     return null;
   } catch (error) {
     console.error(`获取用户 ${username} V2密码失败:`, error);
-    return null;
+    throw error;
   }
 }

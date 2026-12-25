@@ -124,12 +124,15 @@ export async function PUT(request: NextRequest) {
 
   // 确保用户存在（关系型外键会拒绝不存在的用户；这里显式校验避免脏数据）
   try {
-    const exists = await db.checkUserExist(username);
+    // 站長的帳號寫在環境變數，資料庫裡不一定有
+    const exists =
+      username === process.env.USERNAME ||
+      (await db.checkUserExistV2(username));
     if (!exists) {
       return NextResponse.json({ error: '用户不存在' }, { status: 401 });
     }
   } catch {
-    // checkUserExist 异常时继续尝试写入，交由存储层处理
+    // 查不了就继续尝试写入，交由存储层处理
   }
 
   const payloadString = JSON.stringify(payload);

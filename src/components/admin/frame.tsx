@@ -40,7 +40,7 @@ import '@/styles/ui/admin.css';
 
 import { getInterfaceConverter } from '@/lib/opencc-client';
 
-import PageLayout from '@/components/PageLayout';
+import PageLayout, { showRow } from '@/components/PageLayout';
 import { isTraditionalChineseEnabled } from '@/components/TraditionalChineseProvider';
 import { Btn, Empty, Field, Li, List, SearchBox } from '@/components/ui';
 
@@ -327,6 +327,7 @@ function AdminMenu({
   const row = (href: string, Icon: LucideIcon, label: string, on = false) => (
     <Link
       key={href}
+      ref={on ? showRow : undefined}
       href={href}
       prefetch={false}
       className={on ? 'ui-on' : undefined}

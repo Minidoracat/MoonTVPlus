@@ -2045,6 +2045,9 @@ body:has(.ui-sheet) .ui-toast {
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
+  .ui-side [aria-current] {
+    scroll-margin-block: 72px;
+  }
   .ui-side .ui-brand {
     padding: 0 10px;
     margin-bottom: 4px;

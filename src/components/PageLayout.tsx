@@ -40,7 +40,12 @@ import {
 /** 站名旁邊的標誌：月亮和播放鍵 */
 export function Logo() {
   return (
-    <svg className='ui-logo' viewBox='0 0 24 24' fill='currentColor' aria-hidden>
+    <svg
+      className='ui-logo'
+      viewBox='0 0 24 24'
+      fill='currentColor'
+      aria-hidden
+    >
       <path d='M20.4 14.6A9 9 0 1 1 9.4 3.6a7.2 7.2 0 0 0 11 11z' />
       <path d='M15.2 4.4v5.2l4.4-2.6z' />
     </svg>
@@ -57,9 +62,14 @@ function Brand() {
   );
 }
 
+/** 選單比畫面長時（後台有二十幾項），把現在在的那一項捲出來 */
+export const showRow = (row: HTMLElement | null) =>
+  row?.scrollIntoView({ block: 'nearest' });
+
 function Row({ item, on }: { item: NavItem; on: boolean }) {
   return (
     <Link
+      ref={on ? showRow : undefined}
       href={item.href}
       prefetch={false}
       className={on ? 'ui-on' : undefined}

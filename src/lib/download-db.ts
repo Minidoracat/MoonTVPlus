@@ -55,9 +55,11 @@ export interface CompletedTask {
 }
 
 const DB_NAME = 'MoonTVPlus';
-const DB_VERSION = 2;
+// 3：補建 dirHandles。以前只有第一次開資料庫的程式建得到，選好的資料夾一定存不進去
+const DB_VERSION = 3;
 const ACTIVE_TASKS_STORE = 'activeTasks';
 const COMPLETED_TASKS_STORE = 'completedTasks';
+const DIR_HANDLES_STORE = 'dirHandles';
 
 class DownloadDB {
   private db: IDBDatabase | null = null;
@@ -71,6 +73,11 @@ class DownloadDB {
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         this.db = request.result;
+        // 別的分頁要換新版時讓開，不然它會一直等
+        this.db.onversionchange = () => {
+          this.db?.close();
+          this.db = null;
+        };
         resolve();
       };
 
@@ -92,7 +99,35 @@ class DownloadDB {
           completedStore.createIndex('completedAt', 'completedAt', { unique: false });
           completedStore.createIndex('sourceVideoId', ['source', 'videoId'], { unique: false });
         }
+
+        if (!db.objectStoreNames.contains(DIR_HANDLES_STORE)) {
+          db.createObjectStore(DIR_HANDLES_STORE);
+        }
       };
+    });
+  }
+
+  /** 記住「存到我選的資料夾」選的那個資料夾 */
+  async saveDownloadDir(handle: FileSystemDirectoryHandle): Promise<void> {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      const transaction = this.db!.transaction([DIR_HANDLES_STORE], 'readwrite');
+      transaction.objectStore(DIR_HANDLES_STORE).put(handle, 'downloadDir');
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  }
+
+  /** 還沒選過就是 undefined */
+  async readDownloadDir(): Promise<FileSystemDirectoryHandle | undefined> {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      const request = this.db!
+        .transaction([DIR_HANDLES_STORE], 'readonly')
+        .objectStore(DIR_HANDLES_STORE)
+        .get('downloadDir');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
     });
   }
 

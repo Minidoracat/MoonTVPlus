@@ -11,6 +11,8 @@ import {
 } from '@/lib/db.client';
 
 type Keyed<T> = T & { key: string };
+export type SavedRecord = Keyed<PlayRecord>;
+export type SavedFavorite = Keyed<Favorite>;
 
 /** 新的在前；讀到之前是 null */
 const useSaved = <T extends { save_time: number }>(

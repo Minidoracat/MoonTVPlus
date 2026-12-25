@@ -126,8 +126,17 @@ export function Pic({
           onError={(event) => {
             event.currentTarget.dataset.bad = '';
           }}
-          onLoad={(event) => {
-            delete event.currentTarget.dataset.bad;
+          onLoad={({ currentTarget: image }) => {
+            delete image.dataset.bad;
+            // 橫框裡放到直式海報：CSS 依這個記號決定怎麼擺
+            const frame = image.closest<HTMLElement>('.ui-im.ui-b');
+            if (!frame) return;
+            const tall = image.naturalHeight > image.naturalWidth;
+            frame.toggleAttribute('data-tall', tall);
+            frame.style.setProperty(
+              '--im',
+              tall ? `url(${JSON.stringify(image.currentSrc)})` : ''
+            );
           }}
         />
       )}

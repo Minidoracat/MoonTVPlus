@@ -144,6 +144,7 @@ export function useEditing<T extends object>() {
   return {
     /** 改的是第幾筆，-1 是新增 */
     at: state?.at ?? -1,
+    saved: state?.saved,
     draft: state?.draft,
     open: (saved: T, at = -1) => setState({ at, saved, draft: saved }),
     set: (patch: Partial<T>) =>

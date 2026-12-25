@@ -3876,7 +3876,12 @@ const OPDSConfigComponent = ({
 
   const saveSource = async () => {
     if (!source) return;
-    const at = editing.at < 0 ? sources.length : editing.at;
+    // 編輯到一半，前面的可能被刪掉，位置會變；自己被刪掉了就加回最後面
+    const was =
+      editing.at < 0
+        ? -1
+        : sources.findIndex((other) => other.id === editing.saved?.id);
+    const at = was < 0 ? sources.length : was;
     const item = normalizeBookSource(source, at);
     if (!/^https?:\/\//i.test(item.url)) {
       toast('書庫網址要用 http:// 或 https:// 開頭', { bad: true });

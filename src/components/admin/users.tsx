@@ -49,6 +49,7 @@ import {
   type Group,
   Checks,
   groupOptions,
+  leave,
   reason,
   Secret,
   SelField,
@@ -124,21 +125,6 @@ const isFeature = (key: string): key is FeaturePermissionKey => key in FEATURES;
 
 const ROLES = { owner: '站長', admin: '管理員', user: '一般' };
 const RANK = { owner: 0, admin: 1, user: 2 };
-
-/** 改到一半要關面板先問 */
-const leave = async (dirty: boolean, close: () => void) => {
-  if (
-    !dirty ||
-    (await confirmBox({
-      title: '改過的還沒儲存',
-      text: '關掉的話，剛才改的不會留下。',
-      yes: '不儲存，關掉',
-      no: '留在這裡',
-    }))
-  ) {
-    close();
-  }
-};
 
 /** 單獨指定的優先，沒有才照群組；null 是全部都能看 */
 const countSources = (user: AdminUser, groups: Group[]) => {

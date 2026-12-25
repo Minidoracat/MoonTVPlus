@@ -20,6 +20,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import type { AdminConfig } from '@/lib/admin.types';
 import { getAdminVideoSources } from '@/lib/admin-video-sources';
+import type { SourceCheck } from '@/lib/source-check';
 import { CURRENT_VERSION } from '@/lib/version';
 import { UpdateStatus } from '@/lib/version_check';
 import { useVersionCheck } from '@/hooks/useVersionCheck';
@@ -71,10 +72,7 @@ export function AdminHome({
 }) {
   const router = useRouter();
   const { updateStatus } = useVersionCheck();
-  const [check, loadCheck] = useGet<{
-    checkedAt: number | null;
-    bad: { key: string; name: string }[];
-  }>('/api/admin/source-check');
+  const [check, loadCheck] = useGet<SourceCheck>('/api/admin/source-check');
   const [asked, loadAsked] = useGet<{ requests: { createdAt: number }[] }>(
     '/api/movie-requests?status=pending&detail=false'
   );
@@ -249,7 +247,7 @@ export function AdminHome({
                 : '沒有人在等求片。影片來源還沒檢查過。'}
             </Note>
           ) : (
-            <List className={loading ? 'ui-aa-sk' : undefined}>
+            <List>
               {todo.map(({ bad, ...item }) => (
                 <Li
                   key={item.href}
@@ -272,9 +270,15 @@ export function AdminHome({
                 />
               ))}
               {loading && (
-                <div className='ui-li' role='status'>
-                  <span className='ui-vh'>正在看有沒有其他要處理的事</span>
-                  <i aria-hidden />
+                <div
+                  className='ui-li ui-sk'
+                  role='status'
+                  aria-label='正在看有沒有其他要處理的事'
+                >
+                  <span className='ui-li-t ui-tx'>
+                    <i />
+                    <i />
+                  </span>
                 </div>
               )}
             </List>

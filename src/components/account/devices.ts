@@ -12,14 +12,14 @@ interface Device {
 }
 
 /** 伺服器記的是「Chrome on Windows」或「Safari」，改成系統在前、瀏覽器在後；認不出的部分拿掉 */
-const nameOf = (info: string) =>
+export const nameOf = (info: string) =>
   info
     .split(' on ')
     .filter((part) => part && !part.startsWith('Unknown'))
     .reverse()
     .join('　') || '認不出的裝置';
 
-const iconOf = (info: string): LucideIcon => {
+export const iconOf = (info: string): LucideIcon => {
   if (/oriontv/i.test(info)) return Tv;
   if (/tablet|ipad/i.test(info)) return Tablet;
   return /mobile|iphone|ios|android/i.test(info) ? Smartphone : Monitor;

@@ -182,10 +182,6 @@ function Oidc({ draft, set }: PartProps) {
       setBusy(false);
     }
   };
-  const copy = async () => {
-    if (await copyText(callback)) toast('已經複製');
-    else toast('瀏覽器不給複製，請自己選取網址', { bad: true });
-  };
   return (
     <>
       <List>
@@ -228,7 +224,7 @@ function Oidc({ draft, set }: PartProps) {
               readOnly
               onFocus={(event) => event.target.select()}
             />
-            <Btn icon={Copy} onClick={() => void copy()}>
+            <Btn icon={Copy} onClick={() => void copyText(callback)}>
               複製
             </Btn>
           </div>
@@ -288,10 +284,10 @@ export function RegistrationForm({
 }: {
   saved: RegistrationSettings;
   groups: Group[];
-  onSave: (settings: RegistrationSettings) => Promise<void>;
+  onSave: (settings: RegistrationSettings, settle: () => void) => Promise<void>;
 }) {
   const part = useSearchParams().get('p') === 'oidc' ? 'oidc' : '';
-  const { draft, set, changes, reset } = useDraft(saved, part);
+  const { draft, set, changes, reset, settle } = useDraft(saved, part);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     if (
@@ -309,7 +305,7 @@ export function RegistrationForm({
       return;
     }
     setBusy(true);
-    await onSave(draft);
+    await onSave(draft, settle);
     setBusy(false);
   };
   let sub = '現在沒有開放註冊，只有管理員能新增使用者';

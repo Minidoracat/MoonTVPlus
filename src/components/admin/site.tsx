@@ -624,12 +624,12 @@ export function SiteForm({
   onSave,
 }: {
   saved: SiteSettings;
-  onSave: (settings: SiteSettings) => Promise<void>;
+  onSave: (settings: SiteSettings, settle: () => void) => Promise<void>;
 }) {
   const p = useSearchParams().get('p');
   const { Body, wide, value } =
     PARTS.find((part) => part.value === p) ?? PARTS[0];
-  const { draft, set, changes, reset } = useDraft(saved, value);
+  const { draft, set, changes, reset, settle } = useDraft(saved, value);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const whole = (number: number) => Number.isInteger(number) && number >= 1;
@@ -642,7 +642,7 @@ export function SiteForm({
       return;
     }
     setBusy(true);
-    await onSave(draft);
+    await onSave(draft, settle);
     setBusy(false);
   };
   return (

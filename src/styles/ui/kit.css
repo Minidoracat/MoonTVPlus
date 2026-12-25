@@ -1903,6 +1903,10 @@ body:has(.ui-sheet) .ui-toast {
   accent-color: var(--accent);
   margin: 0;
 }
+/* Tailwind forms 會在點過的勾選框外面加藍框，鍵盤焦點已經有自己的外框 */
+.ui-ck input:focus {
+  box-shadow: none;
+}
 @media (max-width: 899px) {
   .ui-tbl-w {
     background: none;
@@ -1955,9 +1959,16 @@ body:has(.ui-sheet) .ui-toast {
     width: auto;
     padding: 0;
   }
+  /* 看起來 28px，按得到的範圍是 44px */
   .ui-ck input {
+    position: relative;
     width: 28px;
     height: 28px;
+  }
+  .ui-ck input::before {
+    content: '';
+    position: absolute;
+    inset: -8px;
   }
   .ui-tbl td[data-l=''] {
     justify-content: flex-end;

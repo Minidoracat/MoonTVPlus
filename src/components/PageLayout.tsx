@@ -87,7 +87,6 @@ function SideMenu({
     ));
   return (
     <>
-      <Brand />
       <div className='ui-sg'>{rows([nav.home])}</div>
       <div className='ui-sg'>
         <h3>看片</h3>
@@ -208,8 +207,10 @@ interface PageLayoutProps {
   wide?: boolean;
   /** 搜尋去哪一頁；頁面裡已經有搜尋框就給 null */
   find?: string | null;
+  /** 手機右上角那顆的字（後台是「找設定」） */
+  findLabel?: string;
   placeholder?: string;
-  /** 換掉左側選單的內容（後台） */
+  /** 換掉左側選單的內容，網站名稱照舊（後台） */
   side?: ReactNode;
   /** 選單亮哪一項；不給就照網址 */
   active?: string;
@@ -227,6 +228,7 @@ const PageLayout = ({
   nav,
   wide,
   find,
+  findLabel = '搜尋',
   placeholder = '找影片、漫畫、電子書、音樂',
   side,
   active,
@@ -316,6 +318,7 @@ const PageLayout = ({
           if ((event.target as HTMLElement).closest('a')) closeMenu();
         }}
       >
+        <Brand />
         {side ?? (
           <SideMenu
             active={key}
@@ -344,7 +347,7 @@ const PageLayout = ({
           {seek ? (
             <Link className='ui-hb ui-r' href={seek} prefetch={false}>
               <Search className='ui-ic' aria-hidden />
-              <span>搜尋</span>
+              <span>{findLabel}</span>
             </Link>
           ) : (
             <span />

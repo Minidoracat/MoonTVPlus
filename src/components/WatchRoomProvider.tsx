@@ -7,7 +7,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { resolveLoginPath } from '@/lib/tv-mode';
 import { useVoiceChat } from '@/hooks/useVoiceChat';
-import { getStoredRoomInfo, useWatchRoom } from '@/hooks/useWatchRoom';
+import { useWatchRoom } from '@/hooks/useWatchRoom';
 
 import { toast } from '@/components/ui';
 import { ROOM, stateHref, WATCHING } from '@/components/watch-room/room';
@@ -62,6 +62,7 @@ interface WatchRoomContextType {
     password?: string;
     userName: string;
     ownerToken?: string;
+    takeover?: boolean;
   }) => Promise<{ room: Room; members: Member[] }>;
   leaveRoom: () => void;
   getRoomList: () => Promise<Room[]>;
@@ -126,7 +127,7 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
   const [failed, setFailed] = useState<'lost' | 'login' | null>(null);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [shouldDisableWatchRoomConnection, setShouldDisableWatchRoomConnection] = useState<boolean | null>(null);
-  const latest = useRef({ isOwner: false, pathname });
+  const latest = useRef({ isOwner: false, inRoom: false, pathname });
 
   // 处理房间删除的回调
   const handleRoomDeleted = useCallback((data?: { reason?: string }) => {
@@ -152,9 +153,16 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     }
   }, [router]);
 
-  const watchRoom = useWatchRoom(handleRoomDeleted, handleStateCleared);
-  const { currentRoom, isConnected, leaveRoom, chatMessages } = watchRoom;
-  latest.current = { isOwner: watchRoom.isOwner, pathname };
+  // 重新整理後接回來的不用說，斷線時還在房裡的才要說
+  const handleRejoin = useCallback((ok: boolean) => {
+    if (!latest.current.inRoom) return;
+    if (ok) toast('連回房間了');
+    else toast('斷線太久，這間房已經關掉了', { bad: true });
+  }, []);
+
+  const watchRoom = useWatchRoom(handleRoomDeleted, handleStateCleared, handleRejoin);
+  const { currentRoom, isConnected, isOwner, chatMessages } = watchRoom;
+  latest.current = { isOwner, inRoom: Boolean(currentRoom), pathname };
   const signedOut =
     !isConnected &&
     Boolean(config?.enabled) &&
@@ -162,7 +170,7 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     (failed === 'login' || !isLoggedIn);
 
   // 房主換到另一種（電影、電視直播、網路直播）時跟過去；同一種由各頁自己的同步處理
-  const ownerAt = watchRoom.isOwner ? null : stateHref(currentRoom?.currentState ?? null);
+  const ownerAt = isOwner ? null : stateHref(currentRoom?.currentState ?? null);
   useEffect(() => {
     const here = latest.current.pathname;
     if (ownerAt && WATCHING.includes(here) && !ownerAt.startsWith(`${here}?`)) {
@@ -170,25 +178,14 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     }
   }, [ownerAt, router]);
 
-  // 斷線太久房間會被刪掉。useWatchRoom 重連失敗只清掉記住的房間，畫面還停在房裡
-  const wasOff = useRef(false);
+  // 同一間房從房主變成一般成員，就是換到另一台裝置了
+  const owned = useRef<string>();
   useEffect(() => {
-    if (!currentRoom?.id || !isConnected) {
-      wasOff.current = Boolean(currentRoom?.id);
-      return undefined;
+    if (!isOwner && currentRoom && currentRoom.id === owned.current) {
+      toast('這間房換到你的另一台裝置了，這台現在是一般成員');
     }
-    if (!wasOff.current) return undefined;
-    const timer = window.setTimeout(() => {
-      wasOff.current = false;
-      if (getStoredRoomInfo()) {
-        toast('連回房間了');
-      } else {
-        leaveRoom();
-        toast('斷線太久，這間房已經關掉了', { bad: true });
-      }
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [currentRoom?.id, isConnected, leaveRoom]);
+    owned.current = isOwner ? currentRoom?.id : undefined;
+  }, [currentRoom, isOwner]);
 
   const [mic, setMic] = useState(false);
   const [speaker, setSpeaker] = useState(true);
@@ -199,10 +196,8 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     isSpeakerEnabled: speaker,
     members: watchRoom.members,
   });
-  // 離開房間就關麥克風，下次進別間不會還開著
-  useEffect(() => {
-    if (!currentRoom?.id) setMic(false);
-  }, [currentRoom?.id]);
+  // 離開或換房間就關麥克風，進別間不會還開著
+  useEffect(() => setMic(false), [currentRoom?.id]);
   useEffect(() => {
     // 沒開麥克風時改走中轉也會留下提到麥克風的錯誤，那不是不准用
     if (!error?.startsWith('无法访问麦克风')) return;
@@ -212,11 +207,12 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     });
   }, [error]);
 
-  const [read, setRead] = useState(0);
-  const total = chatMessages.length;
-  const markRead = useCallback(() => setRead(total), [total]);
-  // 換房間時訊息會清空
-  useEffect(() => setRead((count) => Math.min(count, total)), [total]);
+  const [readId, setReadId] = useState<string>();
+  const lastId = chatMessages[chatMessages.length - 1]?.id;
+  const markRead = useCallback(() => setReadId(lastId), [lastId]);
+  // 訊息只留最近的，不能記「看過幾則」。看過的那則已經不在，就全部算新的
+  const unread =
+    chatMessages.length - 1 - chatMessages.findIndex(({ id }) => id === readId);
 
   const [docks, setDocks] = useState(0);
   const dock = useCallback(() => {
@@ -282,27 +278,11 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
 
     if (success) {
       console.log('[WatchRoomProvider] Manual reconnect succeeded');
-      // 尝试重新加入房间
-      const storedInfo = localStorage.getItem('watch_room_info');
-      if (storedInfo && watchRoom.socket) {
-        try {
-          const info = JSON.parse(storedInfo);
-          console.log('[WatchRoomProvider] Attempting to rejoin room after reconnect');
-          await watchRoom.joinRoom({
-            roomId: info.roomId,
-            password: info.password,
-            userName: info.userName,
-            ownerToken: info.ownerToken,
-          });
-        } catch (error) {
-          console.error('[WatchRoomProvider] Failed to rejoin room after reconnect:', error);
-        }
-      }
     } else {
       console.error('[WatchRoomProvider] Manual reconnect failed');
       setFailed((now) => now || 'lost');
     }
-  }, [watchRoom, signedOut]);
+  }, [signedOut]);
 
   // 加载配置
   useEffect(() => {
@@ -426,7 +406,7 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     currentRoom: watchRoom.currentRoom,
     members: watchRoom.members,
     chatMessages: watchRoom.chatMessages,
-    isOwner: watchRoom.isOwner,
+    isOwner,
     isEnabled,
     config,
     createRoom: watchRoom.createRoom,
@@ -451,7 +431,7 @@ export function WatchRoomProvider({ children }: WatchRoomProviderProps) {
     clearRoomState: watchRoom.clearRoomState,
     manualReconnect,
     voice: { mic, setMic, speaker, setSpeaker, isConnecting, error, strategy },
-    unread: Math.max(0, total - read),
+    unread,
     markRead,
     dock,
     docked: docks > 0,

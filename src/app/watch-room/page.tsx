@@ -60,8 +60,17 @@ interface Target {
   name?: string;
   owner?: string;
   token?: string;
+  /** 已經問過，可以離開原本的房間 */
+  sure?: boolean;
   wrong?: boolean;
 }
+
+/** 「換到電腦繼續」的房主憑證。放在網址 # 後面，瀏覽器不會送到伺服器 */
+const hashToken = () =>
+  typeof window === 'undefined'
+    ? undefined
+    : new URLSearchParams(window.location.hash.slice(1)).get('owner') ||
+      undefined;
 
 const userName = () => getAuthInfoFromBrowserCookie()?.username || '游客';
 
@@ -77,7 +86,7 @@ function Lobby() {
   const router = useRouter();
   const query = useSearchParams();
   const linkId = query.get('room')?.trim().toUpperCase();
-  const linkToken = query.get('owner') || undefined;
+  const [linkToken, setLinkToken] = useState(hashToken);
   const watchRoom = useWatchRoomContext();
   const { currentRoom, isOwner, isConnected, leaveRoom, getRoomList } =
     watchRoom;
@@ -104,11 +113,28 @@ function Lobby() {
     return () => window.clearInterval(timer);
   }, [isConnected, load]);
 
+  const tried = useRef(false);
+  // 憑證讀到就從網址列拿掉，不留在瀏覽紀錄，也不會被一起複製出去
+  useEffect(() => {
+    const take = () => {
+      const token = hashToken();
+      if (!token) return;
+      const { pathname, search } = window.location;
+      window.history.replaceState(window.history.state, '', pathname + search);
+      tried.current = false;
+      setLinkToken(token);
+    };
+    take();
+    // 已經開著這一間的邀請連結，再貼上帶憑證的，瀏覽器不會重新載入
+    window.addEventListener('hashchange', take);
+    return () => window.removeEventListener('hashchange', take);
+  }, []);
+
   // 從邀請連結來的，加入後蓋掉這一筆，返回才不會又自動加入一次
   const go = (href: string) =>
     linkId ? router.replace(href) : router.push(href);
 
-  /** 伺服器不會自動離開原本的房間，要先問再離開 */
+  /** 換房間前先問。加入成功才會離開原本那間，打錯房號或密碼還留在原地 */
   const leaveCurrent = async (yes: string, check = '') => {
     if (!currentRoom) return true;
     const sure = await confirmBox({
@@ -120,7 +146,8 @@ function Lobby() {
       no: '留在原本的房間',
       danger: isOwner,
     });
-    if (sure) leaveRoom();
+    // 站外的伺服器可能是舊版，不會幫忙離開
+    if (sure && watchRoom.config?.serverType === 'external') leaveRoom();
     return sure;
   };
 
@@ -142,7 +169,7 @@ function Lobby() {
       return;
     }
     const check = listed ? '' : `先看一下房號 ${target.id} 有沒有打錯。`;
-    if (!(await leaveCurrent('離開，加入這間', check))) return;
+    if (!target.sure && !(await leaveCurrent('離開，加入這間', check))) return;
     setBusy(target.id);
     try {
       const { room } = await watchRoom.joinRoom({
@@ -150,13 +177,14 @@ function Lobby() {
         password: password || undefined,
         userName: userName(),
         ownerToken: target.token,
+        takeover: Boolean(target.token),
       });
       setAsking(null);
       go(roomHref(room, room.ownerId === watchRoom.socket?.id));
     } catch (error) {
       // 沒列出來的房間，要試過才知道有密碼
       if ((error as Error).message === '密码错误') {
-        setAsking({ ...target, wrong: password !== undefined });
+        setAsking({ ...target, sure: true, wrong: password !== undefined });
       } else {
         toast(roomError(error), { bad: true });
       }
@@ -165,7 +193,6 @@ function Lobby() {
     }
   };
 
-  const tried = useRef(false);
   const enterRef = useRef(enter);
   enterRef.current = enter;
   useEffect(() => {

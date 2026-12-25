@@ -677,26 +677,15 @@ export function useVoiceChat({
 
   // 监听喇叭状态变化
   useEffect(() => {
+    // 开启喇叭 - 播放所有远程流
     if (isSpeakerEnabled) {
-      // 开启喇叭 - 播放所有远程流
       remoteStreamsRef.current.forEach((stream, peerId) => {
         playRemoteStream(peerId, stream);
       });
-    } else {
-      // 关闭喇叭 - 静音所有远程流
-      remoteAudioElementsRef.current.forEach(audio => {
-        audio.muted = true;
-      });
     }
-
-    // 恢复音量
-    return () => {
-      if (isSpeakerEnabled) {
-        remoteAudioElementsRef.current.forEach(audio => {
-          audio.muted = false;
-        });
-      }
-    };
+    remoteAudioElementsRef.current.forEach(audio => {
+      audio.muted = !isSpeakerEnabled;
+    });
   }, [isSpeakerEnabled, playRemoteStream]);
 
   // 监听Socket.IO事件

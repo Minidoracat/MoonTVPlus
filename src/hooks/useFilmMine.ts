@@ -51,6 +51,20 @@ const favoriteRef = (film: FilmInfo) => {
   return ref && { ...ref, name: film.sourceName };
 };
 
+/** 把剛移除的放回去。沒寫成功要說，不然會以為已經放回去了 */
+const restore = async (title: string, save: () => Promise<void>) => {
+  try {
+    await save();
+    toast(`已復原《${title}》`);
+  } catch {
+    toast(`《${title}》沒有復原`, {
+      bad: true,
+      act: '再試一次',
+      onAct: () => void restore(title, save),
+    });
+  }
+};
+
 /** 這部片看到哪裡、有沒有收藏。讀一整份清單，只在面板打開時用，不要每張卡都掛 */
 export const useFilmMine = (film: FilmInfo) => {
   const records = usePlayRecords();
@@ -66,7 +80,10 @@ export const useFilmMine = (film: FilmInfo) => {
         await deleteFavorite(source, id);
         toast(`已取消收藏《${film.title}》`, {
           act: '復原',
-          onAct: () => void saveFavorite(source, id, saved as Favorite),
+          onAct: () =>
+            void restore(film.title, () =>
+              saveFavorite(source, id, saved as Favorite, { restore: true })
+            ),
         });
         return;
       }
@@ -114,6 +131,9 @@ export const removeRecord = async (
   onRemoved?.();
   toast(`已移除《${record.title}》`, {
     act: '復原',
-    onAct: () => void savePlayRecord(source, id, record),
+    onAct: () =>
+      void restore(record.title, () =>
+        savePlayRecord(source, id, record, { restore: true })
+      ),
   });
 };

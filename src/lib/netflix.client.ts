@@ -2,17 +2,17 @@ import { DoubanResult } from './types';
 
 /** 官方 Top 10 的地区：GLOBAL_* 是 global 档的英语/非英语两份榜，其余是 ISO-3166 alpha-2 */
 export const NETFLIX_TOP10_REGIONS: { label: string; value: string }[] = [
-  { label: '台湾', value: 'TW' }, // 默认
-  { label: '全球·英语', value: 'GLOBAL_EN' },
-  { label: '全球·非英语', value: 'GLOBAL_NONEN' },
+  { label: '台灣', value: 'TW' }, // 默认
+  { label: '全球英語片', value: 'GLOBAL_EN' },
+  { label: '全球其他語言', value: 'GLOBAL_NONEN' },
   { label: '香港', value: 'HK' },
   { label: '日本', value: 'JP' },
-  { label: '韩国', value: 'KR' },
-  { label: '美国', value: 'US' },
-  { label: '英国', value: 'GB' },
+  { label: '韓國', value: 'KR' },
+  { label: '美國', value: 'US' },
+  { label: '英國', value: 'GB' },
   { label: '新加坡', value: 'SG' },
-  { label: '马来西亚', value: 'MY' },
-  { label: '泰国', value: 'TH' },
+  { label: '馬來西亞', value: 'MY' },
+  { label: '泰國', value: 'TH' },
   { label: '越南', value: 'VN' },
 ];
 
@@ -49,6 +49,21 @@ export interface NetflixTop10Result extends DoubanResult {
   regions?: string[]; // 实际有资料的地区；各国榜没抓成时只剩两个全球榜
   pending?: boolean; // 冷启动尚未回填
 }
+
+/** 週次是那週的星期日，寫成那七天。2026-12-27 → 12 月 21–27 日 */
+export const netflixWeekLabel = (end: string) => {
+  const to = new Date(`${end}T00:00:00Z`);
+  const from = new Date(to.getTime() - 6 * 24 * 60 * 60 * 1000);
+  const year = from.getUTCFullYear();
+  const month = to.getUTCMonth() + 1;
+  const start = from.getUTCMonth() + 1;
+  return [
+    year === new Date().getFullYear() ? '' : `${year} 年 `,
+    `${start} 月 ${from.getUTCDate()}`,
+    start === month ? '–' : ` 日–${month} 月 `,
+    `${to.getUTCDate()} 日`,
+  ].join('');
+};
 
 /** 请求 /api/netflix/top10（客户端使用），形状对齐 fetchTMDBHot */
 export async function fetchNetflixTop10(params: {

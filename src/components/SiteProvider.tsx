@@ -15,6 +15,8 @@ export interface SiteFeatures {
   ai: boolean;
   request: boolean;
   tv: boolean;
+  /** 站長填了 TMDB 金鑰，才有 TMDB 熱門和 Netflix 官方榜單 */
+  tmdb: boolean;
   admin: boolean;
 }
 
@@ -22,7 +24,6 @@ interface Site {
   siteName: string;
   announcement?: string;
   announcementDisplayMode?: 'once' | 'every';
-  tmdbApiKey?: string;
   features: Partial<SiteFeatures>;
 }
 
@@ -31,7 +32,6 @@ const SiteContext = createContext<Site>({
   announcement:
     '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。',
   announcementDisplayMode: 'once',
-  tmdbApiKey: '',
   features: {},
 });
 

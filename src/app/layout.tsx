@@ -93,7 +93,7 @@ export default async function RootLayout({
   let enableComments = false;
   let danmakuAutoLoadDefault = true;
   let recommendationDataSource = 'Mixed';
-  let tmdbApiKey = '';
+  let tmdbApiKey = process.env.TMDB_API_KEY || '';
   let tmdbImageBaseUrl = 'https://image.tmdb.org';
   let bangumiDataSource =
     (process.env.NEXT_PUBLIC_BANGUMI_DATA_SOURCE as any) || 'direct';
@@ -120,6 +120,8 @@ export default async function RootLayout({
   let loginBackgroundImage = '';
   let registerBackgroundImage = '';
   let homeBackgroundImage = '';
+  // 沒選過語言的人看到的：browser 照瀏覽器、traditional 繁體、simplified 簡體
+  let defaultLanguage = 'browser';
   // 沒選過顏色的人看到的配色；自訂 CSS 疊在上面
   let palette = getPalette().id;
   let customCssVersion: number | null = null;
@@ -191,6 +193,7 @@ export default async function RootLayout({
 
     const config = await getConfig();
     siteName = config.SiteConfig.SiteName;
+    defaultLanguage = config.SiteConfig.DefaultLanguage || 'browser';
     announcement = config.SiteConfig.Announcement;
     announcementDisplayMode =
       config.SiteConfig.AnnouncementDisplayMode === 'every' ? 'every' : 'once';
@@ -341,6 +344,7 @@ export default async function RootLayout({
   const runtimeConfig = {
     STORAGE_TYPE: runtimeStorageType,
     DISPLAY_STORAGE_TYPE: displayStorageType,
+    DEFAULT_LANGUAGE: defaultLanguage,
     LOCAL_SETTINGS_SYNC_MODE: localSettingsSyncMode,
     DOUBAN_PROXY_TYPE: doubanProxyType,
     DOUBAN_PROXY: doubanProxy,
@@ -507,7 +511,6 @@ export default async function RootLayout({
             siteName={siteName}
             announcement={announcement}
             announcementDisplayMode={announcementDisplayMode}
-            tmdbApiKey={tmdbApiKey}
             features={{
               live: runtimeConfig.LIVE_ENABLED,
               webLive: runtimeConfig.WEB_LIVE_ENABLED,
@@ -520,6 +523,7 @@ export default async function RootLayout({
               ai: runtimeConfig.AI_ENABLED && aiEnableHomepageEntry,
               request: enableMovieRequest,
               tv: runtimeConfig.ENABLE_TV_MODE,
+              tmdb: Boolean(tmdbApiKey.trim()),
               admin: role === 'owner' || role === 'admin',
             }}
           >

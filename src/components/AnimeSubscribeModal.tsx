@@ -1,677 +1,699 @@
 'use client';
 
-import { FlaskConical, Loader2, Sparkles, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { BellPlus, Globe, HardDrive, RefreshCw, Search } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+
+import '@/styles/ui/film.css';
 
 import {
-  type FansubRecognition,
   type FansubRecognizeResult,
-  type FansubVariant,
   buildFilterTextFromRecognition,
 } from '@/lib/anime-fansub-recognize';
 import {
-  type AnimeExcludePreset,
-  type AnimeFansubPreset,
   ANIME_EXCLUDE_PRESETS,
   ANIME_FANSUB_PRESETS,
-  applyExcludeSingleSelect,
   applyFansubSingleSelect,
-  isExcludePresetActive,
   isFansubPresetActive,
 } from '@/lib/anime-filter-presets';
-
-import OpenListPathInput from '@/components/OpenListPathInput';
+import { hasExprOperators, parseCommaKeywords } from '@/lib/anime-keyword-expr';
 import { MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
-import { type EpisodeTestResult } from '@/types/anime-subscription';
+
+import {
+  Badge,
+  Btn,
+  Chip,
+  Field,
+  Fold,
+  Li,
+  List,
+  Note,
+  Opts,
+  Sel,
+  Sheet,
+  Sw,
+} from '@/components/ui';
+
+import { getJson, RowSkel, useJson } from '@/app/private-library/load';
+
+import type {
+  AnimeSubscription,
+  EpisodeTestResult,
+} from '@/types/anime-subscription';
 
 export interface AnimeSubscribeModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** 预填番剧名（搜索词） */
+  /** 先填好的片名 */
   initialTitle: string;
-  /** 继续观看时可预填已看集数 */
+  /** 從觀看紀錄打開時，先填好看到第幾集 */
   initialLastEpisode?: number;
+  /** 加好了；提示由打開的人放 */
   onSuccess?: () => void;
 }
 
-type SourceType = 'acgrip' | 'mikan' | 'dmhy' | 'nyaa';
+const SITES: { value: AnimeSubscription['source']; label: string }[] = [
+  { value: 'mikan', label: '蜜柑' },
+  { value: 'acgrip', label: 'ACG.RIP' },
+  { value: 'dmhy', label: '動漫花園' },
+  { value: 'nyaa', label: 'Nyaa' },
+];
 
-/**
- * VideoCard / 管理入口共用的「添加追番订阅」轻量弹层（仅 admin API）
- */
+const SKIPS = [
+  { id: 'preview', name: '跳過預告片' },
+  { id: 'raw', name: '跳過沒有字幕的' },
+  { id: '720', name: '跳過低畫質', sub: '720p' },
+].map((skip) => ({
+  ...skip,
+  words:
+    ANIME_EXCLUDE_PRESETS.find(({ id }) => id === skip.id)?.insert.split('|') ??
+    [],
+}));
+
+/** 不要有的字拆成一個一個；沒寫 | 時逗號也算分隔 */
+const splitWords = (text: string) =>
+  hasExprOperators(text)
+    ? text
+        .split(/[|｜]/)
+        .map((word) => word.trim())
+        .filter(Boolean)
+    : parseCommaKeywords(text);
+
+export const hasWords = (text: string, words: string[]) => {
+  const now = splitWords(text);
+  return words.every((word) => now.includes(word));
+};
+
+/** 開關一次加上或拿掉一組字，自己另外打的留著 */
+export const toggleWords = (text: string, words: string[], on: boolean) =>
+  [
+    ...splitWords(text).filter((word) => !words.includes(word)),
+    ...(on ? words : []),
+  ].join('|');
+
+/** 例：1–12、14 */
+export const episodeRanges = (episodes: number[]) => {
+  const ranges: [number, number][] = [];
+  episodes.forEach((episode) => {
+    const last = ranges[ranges.length - 1];
+    if (last && episode === last[1] + 1) last[1] = episode;
+    else ranges.push([episode, episode]);
+  });
+  return ranges
+    .map(([from, to]) => {
+      if (from === to) return `${from}`;
+      return to === from + 1 ? `${from}、${to}` : `${from}–${to}`;
+    })
+    .join('、');
+};
+
+const post = <T,>(url: string, body: unknown) =>
+  getJson<T>(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+const Num = ({ children }: { children: ReactNode }) => (
+  <span className='ui-num'>{children}</span>
+);
+
+/** 檔名、關鍵字要照原本的字，全站自動轉繁體時跳過 */
+const Raw = ({ children }: { children: ReactNode }) => (
+  <span translate='no'>{children}</span>
+);
+
+/** 後端回的原因換成看得懂的話 */
+const explain = (error: string, site: string): [string, string] => {
+  if (error.includes('无权限')) {
+    return ['只有站長和管理員可以追番', '請站長幫你加，或換管理員的帳號登入。'];
+  }
+  if (error.includes('已存在同名')) {
+    return ['這部已經在追了', '要改字幕組或集數，請按下面的「看全部訂閱」。'];
+  }
+  if (error.includes('过滤关键词') || error.includes('排除关键词')) {
+    const name = error.includes('排除') ? '不要有的字' : '片名一定要有的字';
+    return [`「${name}」的寫法不對`, '在「進階」裡，看看括號有沒有成對。'];
+  }
+  if (error.includes('正则')) {
+    return ['「怎麼認出第幾集」的寫法不對', '不會寫就清空，讓系統自動判斷。'];
+  }
+  return [
+    `${site}現在連不上`,
+    '等一下再試一次，或到「進階」換個網站找。',
+  ];
+};
+
 export default function AnimeSubscribeModal({
   isOpen,
+  ...rest
+}: AnimeSubscribeModalProps) {
+  // 每張卡片都放了這個元件，打開才掛上來，沒打開不會送請求
+  return isOpen ? <Panel {...rest} /> : null;
+}
+
+function Panel({
   onClose,
   initialTitle,
   initialLastEpisode = 0,
   onSuccess,
-}: AnimeSubscribeModalProps) {
-  const [visible, setVisible] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [recognizing, setRecognizing] = useState(false);
-  const [recognizeError, setRecognizeError] = useState('');
-  const [recognition, setRecognition] = useState<FansubRecognizeResult | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testError, setTestError] = useState('');
-  const [testResult, setTestResult] = useState<EpisodeTestResult | null>(null);
+}: Omit<AnimeSubscribeModalProps, 'isOpen'>) {
   const [form, setForm] = useState({
-    title: '',
+    title: initialTitle,
+    source: 'mikan' as AnimeSubscription['source'],
     filterText: '',
+    /** 字幕組還沒有自己選過，找到之後先幫忙選第一個 */
+    auto: true,
     excludeText: '',
-    source: 'mikan' as SourceType,
-    lastEpisode: 0,
-    enabled: true,
+    seen: String(Math.max(0, initialLastEpisode)),
     onePerEpisode: false,
     refillMissingEpisodes: false,
     episodeRegex: '',
-    downloadPath: '',
+    place: '',
+    folder: '',
   });
-  /** 可选的 OpenList 源名（主源在前），供「覆盖路径」选源 */
-  const [sourceNames, setSourceNames] = useState<string[]>([MAIN_SOURCE_NAME]);
-  const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const set = (changes: Partial<typeof form>) =>
+    setForm((now) => ({ ...now, ...changes }));
 
-  // 只在打开时拉一次（VideoCard 会为每张卡片实例化本组件，别在挂载时就请求）
+  const title = form.title.trim();
+  const filterText = form.filterText.trim();
+  const episodeRegex = form.episodeRegex.trim();
+  const lastEpisode = Math.max(0, parseInt(form.seen, 10) || 0);
+  const site =
+    SITES.find(({ value }) => value === form.source)?.label ?? form.source;
+  let regexBad = false;
+  try {
+    new RegExp(episodeRegex);
+  } catch {
+    regexBad = true;
+  }
+
+  const places = useJson<{ sources: string[] }>('/api/openlist/sources').data
+    ?.sources;
+  const place = form.place || places?.[0] || MAIN_SOURCE_NAME;
+
+  // ── 有哪些字幕組 ──
+  const groupKey = `${form.source} ${title}`;
+  const [groups, setGroups] = useState<{
+    key: string;
+    total?: number;
+    options?: { value: string; label: string; sub: ReactNode }[];
+    error?: string;
+  }>();
+  const [showAll, setShowAll] = useState(false);
+  const wanted = useRef('');
+  const findGroups = async () => {
+    if (!title) return;
+    wanted.current = groupKey;
+    setGroups({ key: groupKey });
+    setShowAll(false);
+    try {
+      const { fansubs, total } = await post<FansubRecognizeResult>(
+        '/api/admin/anime-subscription/recognize',
+        { title, source: form.source }
+      );
+      if (wanted.current !== groupKey) return;
+      const options = new Map(
+        fansubs.flatMap(({ fansub, fansubFilter, variants }) =>
+          variants.map(({ filter, label, count }) => {
+            const value = buildFilterTextFromRecognition(fansubFilter, filter);
+            return [
+              value,
+              {
+                value,
+                label: fansub === '未识别字幕组' ? '沒寫字幕組' : fansub,
+                sub: (
+                  <>
+                    {label}
+                    {'　找到 '}
+                    <Num>{count}</Num> 個檔案
+                  </>
+                ),
+              },
+            ];
+          })
+        )
+      );
+      const list = Array.from(options.values());
+      setGroups({ key: groupKey, total, options: list });
+      setForm((now) =>
+        now.auto ? { ...now, filterText: list[0]?.value ?? '' } : now
+      );
+    } catch (error) {
+      if (wanted.current !== groupKey) return;
+      setGroups({ key: groupKey, error: (error as Error).message });
+    }
+  };
+  const findRef = useRef(findGroups);
+  useEffect(() => void findRef.current(), []);
+
+  // ── 試找、送出 ──
+  const testBody = {
+    title,
+    filterText,
+    excludeText: form.excludeText.trim(),
+    source: form.source,
+    episodeRegex,
+    lastEpisode,
+  };
+  const testKey = JSON.stringify(testBody);
+  const [busy, setBusy] = useState<'test' | 'send'>();
+  const [advanced, setAdvanced] = useState(false);
+  const [notice, setNotice] = useState<{
+    /** 條件改過就不算數了 */
+    key: string;
+    result?: EpisodeTestResult;
+    problem?: [string, string];
+  }>();
+  const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!isOpen || sourcesLoaded) return;
-    let cancelled = false;
-    fetch('/api/openlist/sources')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled) return;
-        if (Array.isArray(data?.sources) && data.sources.length) {
-          setSourceNames(data.sources);
-          setSourcesLoaded(true);
-        }
-      })
-      .catch(() => {
-        // 拉取失败时只保留主源，路径仍可手填
+    if (notice) top.current?.scrollIntoView({ block: 'nearest' });
+  }, [notice]);
+
+  const run = async (kind: 'test' | 'send', action: () => Promise<void>) => {
+    let problem: [string, string] | undefined;
+    if (!title) problem = ['還沒填動漫名稱', '用這個名字去找新集數。'];
+    else if (!filterText) {
+      problem = [
+        '還沒選字幕組',
+        '從清單或「其他常用的字幕組」選一個，也可以在「進階」自己填片名一定要有的字。',
+      ];
+    } else if (regexBad) problem = explain('正则', site);
+    if (problem) {
+      setNotice({ key: testKey, problem });
+      if (regexBad) setAdvanced(true);
+      return;
+    }
+    setBusy(kind);
+    try {
+      await action();
+    } catch (error) {
+      setNotice({
+        key: testKey,
+        problem:
+          kind === 'send' && !/无权限|已存在|关键词|正则/.test(String(error))
+            ? ['沒有加進去', '請再按一次「開始追這部」。']
+            : explain((error as Error).message, site),
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, sourcesLoaded]);
-
-  useEffect(() => {
-    if (isOpen) {
-      setVisible(true);
-      setError('');
-      setRecognizeError('');
-      setRecognition(null);
-      setTestError('');
-      setTestResult(null);
-      setForm({
-        title: initialTitle || '',
-        filterText: '',
-        excludeText: '',
-        source: 'mikan',
-        lastEpisode:
-          typeof initialLastEpisode === 'number' && initialLastEpisode > 0
-            ? initialLastEpisode
-            : 0,
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  const test = () =>
+    run('test', async () => {
+      const result = await post<EpisodeTestResult>(
+        '/api/admin/anime-subscription/test',
+        testBody
+      );
+      setNotice({ key: testKey, result });
+    });
+  const send = () =>
+    run('send', async () => {
+      const folder = form.folder.trim();
+      await post('/api/admin/anime-subscription', {
+        ...testBody,
         enabled: true,
-        onePerEpisode: false,
-        refillMissingEpisodes: false,
-        episodeRegex: '',
-        downloadPath: '',
+        onePerEpisode: form.onePerEpisode,
+        refillMissingEpisodes: form.refillMissingEpisodes,
+        // 主源不寫名字；別的地方就算沒填資料夾也要寫，才不會存錯地方
+        downloadPath:
+          place === MAIN_SOURCE_NAME ? folder : `${place}@${folder}`,
       });
-    } else {
-      setVisible(false);
-    }
-  }, [isOpen, initialTitle, initialLastEpisode]);
-
-  if (!isOpen) return null;
-
-  const chipClass = (active: boolean) =>
-    `px-2 py-0.5 text-xs rounded-full border transition-colors ${
-      active
-        ? 'bg-green-600 text-white border-green-600'
-        : 'bg-gray-50 dark:bg-gray-700/60 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-600'
-    }`;
-
-  const handleFansubSelect = (preset: AnimeFansubPreset) => {
-    setForm((prev) => ({
-      ...prev,
-      filterText: applyFansubSingleSelect(prev.filterText, preset),
-    }));
-  };
-
-  const handleExcludeSelect = (preset: AnimeExcludePreset) => {
-    setForm((prev) => ({
-      ...prev,
-      excludeText: applyExcludeSingleSelect(prev.excludeText, preset),
-    }));
-  };
-
-  /** 智能识别：按番剧名在当前源搜一次，对结果做字幕组 × 字幕形态分组 */
-  const handleRecognize = async () => {
-    const keyword = form.title.trim();
-    if (!keyword) {
-      setRecognizeError('请先填写番剧名称');
-      return;
-    }
-    try {
-      setRecognizing(true);
-      setRecognizeError('');
-      const res = await fetch('/api/admin/anime-subscription/recognize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: keyword, source: form.source }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '智能识别失败');
-      }
-      const data: FansubRecognizeResult = await res.json();
-      setRecognition(data);
-    } catch (e) {
-      setRecognition(null);
-      setRecognizeError(e instanceof Error ? e.message : '智能识别失败');
-    } finally {
-      setRecognizing(false);
-    }
-  };
-
-  /** 点击识别结果：将「字幕组&字幕形态」写入过滤关键词（替换） */
-  const applyRecognition = (fansub: FansubRecognition, variant: FansubVariant) => {
-    setForm((prev) => ({
-      ...prev,
-      filterText: buildFilterTextFromRecognition(
-        fansub.fansubFilter,
-        variant.filter
-      ),
-    }));
-  };
-
-  /** 校验自定义集数正则（客户端快速反馈） */
-  const checkEpisodeRegex = (regex: string): string | null => {
-    const trimmed = regex.trim();
-    if (!trimmed) return null;
-    try {
-      // eslint-disable-next-line no-new
-      new RegExp(trimmed);
-      return null;
-    } catch (e) {
-      return e instanceof Error ? e.message : '正则无效';
-    }
-  };
-
-  /** 测试：按当前表单实际搜索一次，展示关键词命中与集数提取结果 */
-  const handleTest = async () => {
-    const keyword = form.title.trim();
-    if (!keyword) {
-      setTestError('请先填写番剧名称');
-      return;
-    }
-    if (!form.filterText.trim()) {
-      setTestError('请先填写过滤关键词');
-      return;
-    }
-    const regexError = checkEpisodeRegex(form.episodeRegex);
-    if (regexError) {
-      setTestError(`集数正则无效: ${regexError}`);
-      return;
-    }
-    try {
-      setTesting(true);
-      setTestError('');
-      const res = await fetch('/api/admin/anime-subscription/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: keyword,
-          filterText: form.filterText.trim(),
-          excludeText: form.excludeText.trim(),
-          source: form.source,
-          episodeRegex: form.episodeRegex.trim(),
-          lastEpisode: form.lastEpisode,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '测试失败');
-      }
-      const data: EpisodeTestResult = await res.json();
-      setTestResult(data);
-    } catch (e) {
-      setTestResult(null);
-      setTestError(e instanceof Error ? e.message : '测试失败');
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!form.title.trim() || !form.filterText.trim()) {
-      setError('番剧名称和过滤关键词不能为空');
-      return;
-    }
-    const regexError = checkEpisodeRegex(form.episodeRegex);
-    if (regexError) {
-      setError(`集数正则无效: ${regexError}`);
-      return;
-    }
-    try {
-      setLoading(true);
-      setError('');
-      const res = await fetch('/api/admin/anime-subscription', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: form.title.trim(),
-          filterText: form.filterText.trim(),
-          excludeText: form.excludeText.trim(),
-          source: form.source,
-          enabled: form.enabled,
-          lastEpisode: form.lastEpisode,
-          onePerEpisode: form.onePerEpisode,
-          refillMissingEpisodes: form.refillMissingEpisodes,
-          episodeRegex: form.episodeRegex.trim(),
-          downloadPath: form.downloadPath.trim(),
-        }),
-      });
-      if (res.status === 403) {
-        setError('无权限：仅管理员可添加追番订阅');
-        return;
-      }
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || '创建订阅失败');
-        return;
-      }
       onSuccess?.();
       onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '创建订阅失败');
-    } finally {
-      setLoading(false);
-    }
-  };
+    });
 
-  return createPortal(
-    <div className='fixed inset-0 z-[10000] flex items-center justify-center p-4'>
-      <div
-        className={`absolute inset-0 bg-black transition-opacity duration-200 ${
-          visible ? 'opacity-50' : 'opacity-0'
-        }`}
-        onClick={onClose}
-      />
-      <div
-        className={`relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-gray-800 shadow-xl transition-all duration-200 ${
-          visible ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
-        }`}
-      >
-        <div className='sticky top-0 z-10 flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800'>
-          <h3 className='text-base font-semibold text-gray-900 dark:text-white'>
-            添加追番订阅
-          </h3>
-          <button
-            type='button'
-            onClick={onClose}
-            className='p-1 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+  const shown = notice?.key === testKey ? notice : undefined;
+  const preset = ANIME_FANSUB_PRESETS.find((item) =>
+    isFansubPresetActive(form.filterText, item)
+  );
+  const current = groups?.key === groupKey ? groups : undefined;
+
+  let groupList: ReactNode;
+  if (!title) groupList = <p className='ui-dim'>先填動漫名稱。</p>;
+  else if (!current) {
+    groupList = (
+      <p className='ui-dim'>名稱或網站改過了，按「重新找」看有哪些字幕組。</p>
+    );
+  } else if (current.error) {
+    const [name, text] = explain(current.error, site);
+    groupList = (
+      <Note kind='bad' title={name}>
+        {text}
+      </Note>
+    );
+  } else if (!current.options) groupList = <RowSkel count={3} />;
+  else if (!current.options.length) {
+    groupList = current.total ? (
+      <Note kind='warn' title='看不出有哪些字幕組'>
+        找到 <Num>{current.total}</Num>{' '}
+        個檔案，但檔名沒有寫清楚。可以從下面常用的裡面選，或在「進階」自己填片名一定要有的字。
+      </Note>
+    ) : (
+      <Note kind='warn' title={`${site}上沒有找到這部`}>
+        換成簡體或日文片名再找一次，或到「進階」換個網站。
+      </Note>
+    );
+  } else {
+    const { options } = current;
+    groupList = (
+      <>
+        <Opts
+          label='要哪個字幕組'
+          value={filterText}
+          options={showAll ? options : options.slice(0, 5)}
+          onChange={(value) => set({ filterText: value, auto: false })}
+        />
+        {!showAll && options.length > 5 && (
+          <Btn kind='q' onClick={() => setShowAll(true)}>
+            再看 <Num>{options.length - 5}</Num> 種
+          </Btn>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <Sheet
+      open
+      wide
+      onClose={onClose}
+      title='追番訂閱'
+      sub='有新集數就自動下載到私人影庫'
+      foot={
+        <>
+          <Btn href='/admin?s=anime'>看全部訂閱</Btn>
+          <Btn
+            kind='p'
+            icon={BellPlus}
+            busy={busy === 'send'}
+            disabled={!!busy}
+            onClick={send}
           >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className='p-4 space-y-3'>
-          <p className='text-xs text-gray-500 dark:text-gray-400'>
-            将按番剧名在 ACG 源搜索，过滤后自动离线下载（仅管理员）。
-          </p>
-
+            開始追這部
+          </Btn>
+        </>
+      }
+    >
+      <div ref={top} className={shown ? 'ui-fb-w0' : undefined}>
+        {shown?.problem && (
+          <Note kind='bad' title={shown.problem[0]}>
+            {shown.problem[1]}
+          </Note>
+        )}
+        {shown?.result && <Found result={shown.result} site={site} />}
+      </div>
+      <div className='ui-fb-f2'>
+        <div className='ui-stack'>
+          <Field
+            label='動漫名稱'
+            hint='用這個名字去找新集數'
+            value={form.title}
+            onChange={(event) => set({ title: event.target.value })}
+          />
+          <Field
+            label='已經看到第幾集'
+            type='number'
+            inputMode='numeric'
+            min={0}
+            hint={
+              <>
+                從第 <Num>{lastEpisode + 1}</Num> 集開始自動下載
+              </>
+            }
+            value={form.seen}
+            onChange={(event) => set({ seen: event.target.value })}
+          />
           <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-              番剧名称 *
-            </label>
-            <input
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
-              placeholder='搜索用的番剧名'
-            />
-          </div>
-
-          <div>
-            <div className='flex items-center justify-between mb-1'>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300'>
-                过滤关键词 *
-              </label>
-              <button
-                type='button'
-                onClick={handleRecognize}
-                disabled={recognizing}
-                title='按番剧名搜索一次，识别字幕组与字幕形态'
-                className='flex items-center gap-1 px-2 py-0.5 text-xs rounded-full border border-blue-300 dark:border-blue-500/60 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors disabled:opacity-50'
+            <div className='ui-fb-pick'>
+              <h3>要哪個字幕組</h3>
+              <Btn
+                kind='q'
+                sm
+                icon={RefreshCw}
+                busy={!!current && !current.options && !current.error}
+                disabled={!title}
+                onClick={findGroups}
               >
-                {recognizing ? (
-                  <Loader2 size={12} className='animate-spin' />
-                ) : (
-                  <Sparkles size={12} />
-                )}
-                智能识别
-              </button>
+                重新找
+              </Btn>
             </div>
-            <input
-              value={form.filterText}
-              onChange={(e) => setForm({ ...form, filterText: e.target.value })}
-              className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
-              placeholder='喵萌奶茶屋&简日双语'
-            />
-            {recognizeError ? (
-              <p className='mt-1 text-xs text-red-600 dark:text-red-400'>
-                {recognizeError}
-              </p>
-            ) : null}
-            {recognition ? (
-              <div className='mt-2 rounded-lg border border-gray-200 dark:border-gray-700 p-2.5 space-y-2.5'>
-                <div className='flex items-center justify-between'>
-                  <p className='text-[11px] text-gray-500 dark:text-gray-400'>
-                    识别到 {recognition.total} 条种子，点击填入过滤关键词
-                  </p>
-                  <button
-                    type='button'
-                    onClick={() => setRecognition(null)}
-                    className='p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'
+            {groupList}
+          </div>
+          <Fold
+            title='其他常用的字幕組'
+            sub={
+              <>
+                上面沒有想要的，從 <Num>{ANIME_FANSUB_PRESETS.length}</Num>{' '}
+                組裡選
+              </>
+            }
+          >
+            <div className='ui-stack ui-fb-gp'>
+              <div className='ui-row'>
+                {ANIME_FANSUB_PRESETS.map((item) => (
+                  <Chip
+                    key={item.id}
+                    on={item === preset}
+                    onClick={() =>
+                      set({
+                        filterText: applyFansubSingleSelect(
+                          form.filterText,
+                          item
+                        ),
+                        auto: false,
+                      })
+                    }
                   >
-                    <X size={12} />
-                  </button>
-                </div>
-                {recognition.fansubs.length === 0 ? (
-                  <p className='text-xs text-gray-400'>搜索结果为空</p>
-                ) : (
-                  recognition.fansubs.map((fansub) => (
-                    <div key={fansub.fansub}>
-                      <div className='flex items-baseline gap-1.5'>
-                        <span className='text-xs font-medium text-gray-800 dark:text-gray-100'>
-                          {fansub.fansub}
-                        </span>
-                        <span className='text-[10px] text-gray-400'>
-                          {fansub.count} 条
-                        </span>
-                      </div>
-                      <div className='mt-1 flex flex-wrap gap-1.5'>
-                        {fansub.variants.map((variant) => (
-                          <button
-                            key={variant.id}
-                            type='button'
-                            title={variant.sampleTitle}
-                            onClick={() => applyRecognition(fansub, variant)}
-                            className={chipClass(
-                              form.filterText ===
-                                buildFilterTextFromRecognition(
-                                  fansub.fansubFilter,
-                                  variant.filter
-                                )
-                            )}
-                          >
-                            {variant.label} ×{variant.count}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))
-                )}
+                    {item.label}
+                  </Chip>
+                ))}
               </div>
-            ) : null}
-            <p className='mt-1 text-[11px] text-gray-400'>字幕组</p>
-            <div className='mt-1.5 flex flex-wrap gap-1.5'>
-              {ANIME_FANSUB_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type='button'
-                  title={p.hint ? `${p.insert}\n${p.hint}` : p.insert}
-                  onClick={() => handleFansubSelect(p)}
-                  className={chipClass(isFansubPresetActive(form.filterText, p))}
-                >
-                  {p.label}
-                </button>
-              ))}
+              {preset && (
+                <p className='ui-dim' role='status'>
+                  只抓片名同時有「
+                  <Raw>{preset.insert.split('&').join('」和「')}</Raw>
+                  」的檔案。{preset.hint}
+                </p>
+              )}
             </div>
-          </div>
-
+          </Fold>
+        </div>
+        <div className='ui-stack'>
           <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-              排除关键词
-            </label>
-            <input
+            <h3 className='ui-fb-h'>要跳過哪些</h3>
+            <List>
+              {SKIPS.map(({ id, name, sub, words }) => (
+                <Sw
+                  key={id}
+                  name={name}
+                  sub={sub}
+                  checked={hasWords(form.excludeText, words)}
+                  onChange={(on) =>
+                    set({ excludeText: toggleWords(form.excludeText, words, on) })
+                  }
+                />
+              ))}
+            </List>
+          </div>
+          <List>
+            <Sw
+              name='同一集只下載一個'
+              sub='好幾個版本時只抓第一個'
+              checked={form.onePerEpisode}
+              onChange={(onePerEpisode) => set({ onePerEpisode })}
+            />
+            <Sw
+              name='中間缺的集數也補'
+              sub='例如有 21、23 集，會再去找 22 集'
+              checked={form.refillMissingEpisodes}
+              onChange={(refillMissingEpisodes) =>
+                set({ refillMissingEpisodes })
+              }
+            />
+          </List>
+          <Fold
+            title='進階'
+            sub='搜尋網站、關鍵字、存放位置'
+            open={advanced}
+          >
+            <Sel
+              label='去哪裡找'
+              icon={Globe}
+              value={form.source}
+              options={SITES}
+              onChange={(source) => set({ source })}
+            />
+            <Field
+              label='片名一定要有的字'
+              hint={
+                <>
+                  & 是都要有，| 是有一個就好。例如：
+                  <Raw>喵萌奶茶屋&简日双语</Raw>
+                </>
+              }
+              value={form.filterText}
+              onChange={(event) =>
+                set({ filterText: event.target.value, auto: false })
+              }
+            />
+            <Field
+              label='不要有的字'
+              hint={
+                <>
+                  上面「要跳過哪些」打開的也會寫在這裡。例如：
+                  <Raw>预告|PV</Raw>
+                </>
+              }
               value={form.excludeText}
-              onChange={(e) => setForm({ ...form, excludeText: e.target.value })}
-              className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
-              placeholder='先行|预告|PV'
+              onChange={(event) => set({ excludeText: event.target.value })}
             />
-            <div className='mt-2 flex flex-wrap gap-1.5'>
-              {ANIME_EXCLUDE_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type='button'
-                  title={p.insert}
-                  onClick={() => handleExcludeSelect(p)}
-                  className={chipClass(isExcludePresetActive(form.excludeText, p))}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className='flex items-center justify-between mb-1'>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300'>
-                集数提取正则
-              </label>
-              <button
-                type='button'
-                onClick={handleTest}
-                disabled={testing}
-                title='按当前表单实际搜索一次，查看能过滤到哪些集数'
-                className='flex items-center gap-1 px-2 py-0.5 text-xs rounded-full border border-blue-300 dark:border-blue-500/60 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors disabled:opacity-50'
-              >
-                {testing ? (
-                  <Loader2 size={12} className='animate-spin' />
-                ) : (
-                  <FlaskConical size={12} />
-                )}
-                测试
-              </button>
-            </div>
-            <input
-              value={form.episodeRegex}
-              onChange={(e) => setForm({ ...form, episodeRegex: e.target.value })}
-              className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
-              placeholder='第(\d{1,3})[话話集]'
-            />
-            <p className='mt-1 text-[11px] text-gray-400'>
-              可选；首个捕获组将作为集数，留空使用内置规则
-            </p>
-            {testError ? (
-              <p className='mt-1 text-xs text-red-600 dark:text-red-400'>
-                {testError}
-              </p>
-            ) : null}
-            {testResult ? (
-              <div className='mt-2 rounded-lg border border-gray-200 dark:border-gray-700 p-2.5 space-y-2.5'>
-                <div className='flex items-center justify-between'>
-                  <p className='text-[11px] text-gray-500 dark:text-gray-400'>
-                    搜索到 {testResult.total} 条 · 关键词命中 {testResult.matched} 条
-                  </p>
-                  <button
-                    type='button'
-                    onClick={() => setTestResult(null)}
-                    className='p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-                {testResult.matched === 0 ? (
-                  <p className='text-xs text-gray-400'>没有种子命中过滤条件</p>
+            <Field
+              label='怎麼認出第幾集'
+              hint={
+                regexBad ? (
+                  '這個寫法不對，清空就會自動判斷'
                 ) : (
                   <>
-                    <div className='flex flex-wrap gap-1.5'>
-                      {testResult.episodes.map((ep) => {
-                        const isNew = testResult.newEpisodes.includes(ep);
-                        return (
-                          <span
-                            key={ep}
-                            className={`px-2 py-0.5 text-xs rounded-full border ${
-                              isNew
-                                ? 'bg-green-600 text-white border-green-600'
-                                : 'bg-gray-50 dark:bg-gray-700/60 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-600'
-                            }`}
-                            title={isNew ? '新集数，会触发下载' : '不大于当前集数，不会下载'}
-                          >
-                            第 {ep} 集{isNew ? ' ·新' : ''}
-                          </span>
-                        );
-                      })}
-                      {testResult.unparsed > 0 ? (
-                        <span
-                          className='px-2 py-0.5 text-xs rounded-full border border-amber-300 dark:border-amber-500/60 text-amber-600 dark:text-amber-400'
-                          title='命中过滤关键词但未能提取集数'
-                        >
-                          {testResult.unparsed} 条未识别集数
-                        </span>
-                      ) : null}
-                    </div>
-                    {testResult.newEpisodes.length > 0 ? (
-                      <p className='text-[11px] text-gray-500 dark:text-gray-400'>
-                        当前集数 {testResult.lastEpisode}，会下载新集数：
-                        {testResult.newEpisodes.join('、')}
-                      </p>
-                    ) : (
-                      <p className='text-[11px] text-gray-500 dark:text-gray-400'>
-                        当前集数 {testResult.lastEpisode}，没有需要下载的新集数
-                      </p>
-                    )}
-                    <div className='max-h-48 overflow-y-auto space-y-1'>
-                      {testResult.items.map((item, idx) => (
-                        <div
-                          key={`${idx}-${item.title}`}
-                          className='flex items-start gap-1.5 text-[11px] leading-relaxed'
-                        >
-                          <span
-                            className={`flex-shrink-0 mt-px px-1.5 rounded ${
-                              item.episode == null
-                                ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20'
-                                : 'text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700'
-                            }`}
-                          >
-                            {item.episode == null ? '未识别' : `第${item.episode}集`}
-                          </span>
-                          <span className='break-all text-gray-500 dark:text-gray-400'>
-                            {item.title}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    自動判斷錯了才要填，用正規表示式，括號裡是集數。例如：
+                    <Raw>{'第(\\d{1,3})[话集]'}</Raw>
                   </>
-                )}
-              </div>
-            ) : null}
-          </div>
-
-          <div className='grid grid-cols-2 gap-3'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                搜索源
-              </label>
-              <select
-                value={form.source}
-                onChange={(e) =>
-                  setForm({ ...form, source: e.target.value as SourceType })
-                }
-                className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
-              >
-                <option value='mikan'>蜜柑</option>
-                <option value='acgrip'>ACG.RIP</option>
-                <option value='dmhy'>动漫花园</option>
-                <option value='nyaa'>Nyaa</option>
-              </select>
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-                当前集数
-              </label>
-              <input
-                type='number'
-                min={0}
-                value={form.lastEpisode}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    lastEpisode: parseInt(e.target.value, 10) || 0,
-                  })
-                }
-                className='w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
+                )
+              }
+              placeholder='留空就自動判斷'
+              aria-invalid={regexBad}
+              value={form.episodeRegex}
+              onChange={(event) => set({ episodeRegex: event.target.value })}
+            />
+            {places && places.length > 1 && (
+              <Sel
+                label='存到哪裡'
+                icon={HardDrive}
+                value={place}
+                options={places.map((name) => ({ value: name, label: name }))}
+                onChange={(next) => set({ place: next })}
               />
-            </div>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'>
-              覆盖路径
-            </label>
-            <OpenListPathInput
-              value={form.downloadPath}
-              onChange={(value) => setForm({ ...form, downloadPath: value })}
-              sourceNames={sourceNames}
-              placeholder='/anime'
-              fieldClass='px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm'
-            />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              可选；留空用「离线下载目录/番剧名称」
-            </p>
-          </div>
-
-          <label className='flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300'>
-            <input
-              type='checkbox'
-              checked={form.onePerEpisode}
-              onChange={(e) =>
-                setForm({ ...form, onePerEpisode: e.target.checked })
+            )}
+            <Field
+              label='放在哪個資料夾'
+              hint={
+                <>
+                  填 /動漫 會存成 /動漫/<Raw>{title || '片名'}</Raw>。
+                  {place === MAIN_SOURCE_NAME
+                    ? '留空就用後台設定的位置'
+                    : `留空就放在「${place}」的最外層`}
+                </>
               }
-              className='rounded border-gray-300'
+              placeholder='/動漫'
+              value={form.folder}
+              onChange={(event) => set({ folder: event.target.value })}
             />
-            单集只下载一次（同集多种子时只入队一条）
-          </label>
-          <label className='flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300'>
-            <input
-              type='checkbox'
-              checked={form.refillMissingEpisodes}
-              onChange={(e) =>
-                setForm({ ...form, refillMissingEpisodes: e.target.checked })
-              }
-              className='rounded border-gray-300'
-            />
-            缺集重新检索（跳集时按「番名+集数」补搜）
-          </label>
-
-          {error ? (
-            <p className='text-sm text-red-600 dark:text-red-400'>{error}</p>
-          ) : null}
-
-          <div className='flex justify-end gap-2 pt-1'>
-            <button
-              type='button'
-              onClick={onClose}
-              disabled={loading}
-              className='px-4 py-2 rounded-lg text-sm bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200'
-            >
-              取消
-            </button>
-            <button
-              type='button'
-              onClick={handleSubmit}
-              disabled={loading}
-              className='px-4 py-2 rounded-lg text-sm bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 flex items-center gap-2'
-            >
-              {loading ? <Loader2 size={16} className='animate-spin' /> : null}
-              添加订阅
-            </button>
-          </div>
+          </Fold>
+          <Btn
+            wide
+            icon={Search}
+            busy={busy === 'test'}
+            disabled={!!busy}
+            onClick={test}
+          >
+            {notice?.result ? '再試找一次' : '先試找一次'}
+          </Btn>
         </div>
       </div>
-    </div>,
-    document.body
+    </Sheet>
+  );
+}
+
+/** 試找的結果：會不會下載、下載哪幾集 */
+function Found({ result, site }: { result: EpisodeTestResult; site: string }) {
+  const { total, matched, episodes, newEpisodes, unparsed, items } = result;
+  if (!total) {
+    return (
+      <Note kind='warn' title={`${site}上沒有找到這部`}>
+        換成簡體或日文片名再找一次，或到「進階」換個網站。
+      </Note>
+    );
+  }
+  if (!matched) {
+    return (
+      <Note kind='warn' title='沒有符合的檔案'>
+        找到 <Num>{total}</Num>{' '}
+        個檔案，但都不符合。換一個字幕組，或少跳過幾種再試。
+      </Note>
+    );
+  }
+  const counts = (
+    <>
+      找到 <Num>{total}</Num> 個檔案，其中 <Num>{matched}</Num> 個符合。
+      {unparsed > 0 && (
+        <>
+          有 <Num>{unparsed}</Num> 個看不出是第幾集，不會下載。
+        </>
+      )}
+    </>
+  );
+  let note = (
+    <Note
+      kind='ok'
+      title={
+        <>
+          會下載第 <Num>{episodeRanges(newEpisodes)}</Num> 集
+        </>
+      }
+    >
+      {counts}
+    </Note>
+  );
+  if (!episodes.length) {
+    note = (
+      <Note kind='warn' title='看不出是第幾集，不會下載'>
+        {counts}可以在「進階」填「怎麼認出第幾集」。
+      </Note>
+    );
+  } else if (!newEpisodes.length) {
+    note = (
+      <Note kind='info' title='現在沒有新的集數'>
+        {counts}最新到第 <Num>{episodes[episodes.length - 1]}</Num>{' '}
+        集，之後有新的就會自動下載。
+      </Note>
+    );
+  }
+  // 集數大的排前面，看不出第幾集的留在最後
+  const files = [...items].sort(
+    (a, b) => (b.episode ?? -1) - (a.episode ?? -1)
+  );
+  return (
+    <>
+      {note}
+      <Fold title='看是哪些檔案' sub='新的排前面'>
+        <List>
+          {files.map((item, index) => {
+            let state = <Badge>看過了</Badge>;
+            if (item.episode === null) {
+              state = <Badge kind='warn'>不會下載</Badge>;
+            } else if (newEpisodes.includes(item.episode)) {
+              state = <Badge kind='ok'>會下載</Badge>;
+            }
+            return (
+              <Li
+                key={index}
+                plain
+                className='ui-fb-file'
+                name={
+                  item.episode === null ? (
+                    '看不出第幾集'
+                  ) : (
+                    <>
+                      第 <Num>{item.episode}</Num> 集
+                    </>
+                  )
+                }
+                sub={<Raw>{item.title}</Raw>}
+                right={state}
+              />
+            );
+          })}
+        </List>
+      </Fold>
+    </>
   );
 }

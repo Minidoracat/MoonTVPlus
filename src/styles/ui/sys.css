@@ -793,7 +793,8 @@ code {
 .ui-yb-un .ui-stack {
   grid-template-columns: minmax(0, 1fr);
 }
-.ui-yb-un .ui-sec {
+.ui-yb-un .ui-sec,
+.ui-yb-un .ui-fold:first-child {
   margin-top: 22px;
 }
 .ui-yb-un .ui-fold-b .ui-li {
@@ -892,7 +893,8 @@ code {
   .ui-yb-un > div:last-child {
     grid-column: 1;
   }
-  .ui-yb-un > div:last-child .ui-sec {
+  .ui-yb-un > div:last-child .ui-sec,
+  .ui-yb-un .ui-fold:first-child {
     margin-top: 0;
   }
   .ui-yb-ur {

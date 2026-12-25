@@ -859,7 +859,7 @@ html.dark .ui-when-l {
   display: none;
 }
 .ui-savebar.ui-idle {
-  box-shadow: none;
+  box-shadow: 0 0 0 12px var(--bg);
 }
 @media (max-width: 899px) {
   .ui-hide-m {
@@ -1664,7 +1664,8 @@ html.dark .ui-when-l {
   border-radius: var(--r-card);
   background: var(--surface);
   border: 1px solid var(--edge);
-  box-shadow: var(--shadow);
+  /* 外面一圈底色遮住捲到旁邊的半行字 */
+  box-shadow: 0 0 0 12px var(--bg), var(--shadow);
   font-size: 0.9375rem;
 }
 .ui-savebar .ui-btn.ui-sm {

@@ -28,6 +28,7 @@ import {
   getSkipConfig,
   savePlayRecord,
 } from '@/lib/db.client';
+import { spaced } from '@/lib/film';
 import { goBack, replaceUrl } from '@/lib/layers';
 import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
 import {
@@ -672,7 +673,7 @@ function TVPlayClient() {
     setEpisodeIndex(land.index);
     setKept(land.kept);
     setSaid(
-      `已換成${label}${
+      `已換成${spaced(label)}${
         land.kept
           ? `，${fewerText(count, land.index)}`
           : land.startTime

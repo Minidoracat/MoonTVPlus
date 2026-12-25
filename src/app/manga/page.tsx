@@ -29,6 +29,7 @@ import type {
   MangaSourceFilterOption,
   MangaSourceProbeSummary,
 } from '@/lib/manga.types';
+import { spaced } from '@/lib/film';
 import {
   appendUniqueMangas,
   MANGA_BROWSE_STATE_KEY,
@@ -973,7 +974,7 @@ export default function MangaRecommendPage() {
             setPanel(null);
             if (picked.id === sourceId) return;
             setSourceId(picked.id);
-            toast(`已換成${mangaSourceName(picked)}`);
+            toast(`已換成${spaced(mangaSourceName(picked))}`);
           }}
           onClose={() => setPanel(null)}
         />

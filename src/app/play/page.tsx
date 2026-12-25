@@ -98,6 +98,7 @@ import {
   EPISODE_TITLE_CORRECTION_EVENT,
   getEpisodeTitleCorrection,
 } from '@/lib/episode-title-correction';
+import { spaced } from '@/lib/film';
 import { dropHidden } from '@/lib/hide-rules';
 import {
   createAdFilteringHlsLoader,
@@ -6516,7 +6517,9 @@ function PlayPageClient() {
         )
       );
       // 真的播得出來才說換好了（video:canplay）
-      switchedToastRef.current = `已換成${newDetail.source_name || newSource}${
+      switchedToastRef.current = `已換成${spaced(
+        newDetail.source_name || newSource
+      )}${
         resumeTime && resumeTime > 1 ? `，從 ${clock(resumeTime)} 接著播` : ''
       }`;
       await persistTVBoxPlaybackLine(newDetail, targetIndex);
@@ -6646,7 +6649,7 @@ function PlayPageClient() {
       // 同一集号换线路不必切集：清掉「切集中」标记，让进度走续播而不是切集恢复
       suppressPlayRecordJumpOnNextEpisodeChangeRef.current = false;
 
-      switchedToastRef.current = `已換成${lineInfo.name}`;
+      switchedToastRef.current = `已換成${spaced(lineInfo.name)}`;
       setDetail(nextDetail);
       setSourceProxyMode(nextDetail.proxyMode || false);
       setCurrentEpisodeIndex(targetIndex);

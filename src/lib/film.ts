@@ -27,7 +27,8 @@ export const INFO_SOURCES: Record<string, string> = {
 };
 
 /** 英文站名放進中文句子，前後要空一格 */
-export const spaced = (name: string) => (/^\w/.test(name) ? ` ${name} ` : name);
+export const spaced = (name: string) =>
+  `${/^\w/.test(name) ? ' ' : ''}${name}${/\w$/.test(name) ? ' ' : ''}`;
 
 export const isInfoSource = (source?: string) =>
   !!source && source in INFO_SOURCES;

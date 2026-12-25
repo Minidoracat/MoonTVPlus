@@ -1,3 +1,4 @@
+import { spaced } from '@/lib/film';
 import { playHref } from '@/lib/play-link';
 import type { Notification } from '@/lib/types';
 
@@ -60,16 +61,17 @@ export const noticeOf = (
   if (type === 'movie_request') {
     const [, who, joined, name = title, people] =
       message.match(/^(.+?) (?:(也想看)|求片)：(.+?)(?: \((\d+)人\))?$/) ?? [];
+    const one = who && spaced(who).trimStart();
     let what = message;
-    if (who) {
+    if (one) {
       what = joined
-        ? `${who}也想看，現在有 ${people} 個人`
-        : `${who}想看這部${isAdmin ? '，等你處理' : ''}`;
+        ? `${one}也想看，現在有 ${people} 個人`
+        : `${one}想看這部${isAdmin ? '，等你處理' : ''}`;
     }
     return {
       name,
       what,
-      line: who ? `${who}想看「${name}」` : message,
+      line: one ? `${one}想看「${name}」` : message,
       href: isAdmin ? '/admin?s=request' : '/movie-request',
     };
   }

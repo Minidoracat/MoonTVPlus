@@ -30,6 +30,7 @@ import type {
   MangaReadRecord,
   MangaShelfItem,
 } from '@/lib/manga.types';
+import { spaced } from '@/lib/film';
 import type { MangaShelfSwap } from '@/lib/manga-alternative';
 import {
   applyMangaShelfSwap,
@@ -331,7 +332,7 @@ function Detail({ mangaId, sourceId }: { mangaId: string; sourceId: string }) {
           },
         };
       });
-      toast(`書架已換成${shortSourceName(detail.sourceName)}`, {
+      toast(`書架已換成${spaced(shortSourceName(detail.sourceName))}`, {
         act: '復原',
         onAct: () => void undoSwap(swap),
       });

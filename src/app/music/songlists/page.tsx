@@ -11,6 +11,7 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
+import { spaced } from '@/lib/film';
 import { nextSource, pageCount, sourceName } from '@/lib/music/browse';
 import { normalizeSource } from '@/lib/music/shared';
 import type { MusicSource } from '@/lib/music/types';
@@ -179,7 +180,7 @@ export default function MusicSongListsPage() {
         acts={
           <>
             <Btn kind='p' onClick={() => changeSource(other)}>
-              換成{sourceName(other)}
+              換成{spaced(sourceName(other))}
             </Btn>
             <Btn onClick={() => setPanel('source')}>選別的來源</Btn>
             <Btn icon={RefreshCw} onClick={() => void reload()}>

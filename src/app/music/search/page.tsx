@@ -12,6 +12,7 @@ import {
 
 import '@/styles/ui/music.css';
 
+import { spaced } from '@/lib/film';
 import { playMusicList } from '@/lib/music/actions';
 import {
   addPage,
@@ -371,7 +372,7 @@ export default function MusicSearchPage() {
         acts={
           <>
             <Btn onClick={() => changeSource(other)}>
-              換成{sourceName(other)}
+              換成{spaced(sourceName(other))}
             </Btn>
             <Btn onClick={() => setPicking(true)}>選別的來源</Btn>
             <Btn icon={RefreshCw} onClick={() => void load(1)}>

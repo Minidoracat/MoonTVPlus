@@ -89,8 +89,10 @@ export async function POST(request: NextRequest) {
       ((text: string) => text);
     const plain = simplify(keyword);
     const at = history.indexOf(keyword);
+    // 同一個字不能算進來：兩台同時搜會有兩筆，刪的時候是整個字一起刪
     const older = history.filter(
-      (word, index) => at >= 0 && index > at && simplify(word) === plain
+      (word, index) =>
+        at >= 0 && index > at && word !== keyword && simplify(word) === plain
     );
     for (const word of older) {
       await db.deleteSearchHistory(authInfo.username, word);

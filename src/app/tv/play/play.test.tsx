@@ -217,14 +217,12 @@ it('先播最後一集時又選了這一集：馬上記下來，重新整理不�
   mockSearch = window.location.search.slice(1);
   mockSave.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '選集' }));
+  // 之後沒有再回報時間：暫停著也要記
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /第 3 集/ }));
   });
-  await act(async () => video?.onTime?.(31, 2700));
-  expect(mockSave.mock.calls[0]).toEqual([
-    'b',
-    '7',
-    expect.objectContaining({ index: 3, play_time: 31 }),
+  expect(mockSave.mock.calls).toEqual([
+    ['b', '7', expect.objectContaining({ index: 3, play_time: 30 })],
   ]);
   await act(() => new Promise((done) => setTimeout(done, 350)));
   expect(window.location.search).not.toMatch(/index=|from=|[?&]t=/);

@@ -511,10 +511,10 @@ function TVPlayClient() {
     setButton('play');
     setSeek(null);
     // 自己選了集數，之後就照這一集記；原本看到哪裡的那筆留著
-    if (kept) {
+    if (kept && detail) {
       movingRef.current = null;
-      // 選的就是正在播的那一集：當成剛播出來，馬上記一筆、清掉網址
-      playedRef.current = false;
+      // 選的就是正在播的那一集：不會重新播，網址在這裡清
+      if (index === episodeIndex) syncUrl(detail, null);
     }
     setKept(null);
     // 最後一集播到片尾、或選到正在看的那一集：不要從頭來
@@ -653,6 +653,8 @@ function TVPlayClient() {
     };
 
     saveRef.current = saveProgress;
+    // 先播別集時選了正在播的這一集，從這時候開始記；暫停著也要記
+    saveProgress();
     const timer = window.setInterval(saveProgress, 20000);
     return () => {
       window.clearInterval(timer);

@@ -1,669 +1,463 @@
 'use client';
 
-import { BookX, Compass, RefreshCw } from 'lucide-react';
-import Link from 'next/link';
+import {
+  BookOpen,
+  ChevronRight,
+  Library,
+  List as ListIcon,
+  LoaderCircle,
+  RefreshCw,
+  Search,
+  Unplug,
+} from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { CSSProperties, Fragment, useEffect, useRef, useState } from 'react';
+
+import type {
+  BookCatalogResult,
+  BookListItem,
+  BookNavLink,
+} from '@/lib/book.types';
+
+import { FoundBooks } from '@/components/books/BookCard';
 import {
-  PointerEvent as ReactPointerEvent,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  WheelEvent as ReactWheelEvent,
-} from 'react';
-
-import { BookCatalogResult, BookListItem, BookSource } from '@/lib/book.types';
+  type Category,
+  catalogPath,
+  locate,
+  mergeBooks,
+  readPath,
+  toCategories,
+} from '@/components/books/books';
+import BooksPage from '@/components/books/BooksPage';
+import { LibraryPicker } from '@/components/books/Libraries';
+import { getJson, useShelf, useSources } from '@/components/books/use-books';
+import { Zone } from '@/components/PageLayout';
 import {
-  buildBookDetailPath,
-  cacheBookListItem,
-} from '@/lib/book-route-cache.client';
-import { cn } from '@/lib/cn';
+  Act,
+  Btn,
+  Chip,
+  Empty,
+  Li,
+  List,
+  Note,
+  ScrollRow,
+  Sheet,
+  Skel,
+} from '@/components/ui';
 
-import { bookCardItem } from '@/components/media/adapters';
-import EmptyState from '@/components/media/EmptyState';
-import {
-  LIBRARY_GHOST_BUTTON,
-  LIBRARY_SKELETON,
-  SPINE_TAB,
-  SPINE_TAB_ACTIVE,
-  SPINE_TAB_IDLE,
-} from '@/components/media/library';
-import MediaCard from '@/components/media/MediaCard';
-import MediaGrid from '@/components/media/MediaGrid';
-import MediaGridSkeleton from '@/components/media/MediaGridSkeleton';
-
-function makeHref(sourceId: string, item: BookListItem) {
-  return buildBookDetailPath(sourceId, item.id);
-}
-
-/** 书源 / 分类两排都是书脊标签，横向拖拽滚动，隐藏滚动条。 */
-const CHIP_ROW =
-  'flex flex-nowrap gap-1 overflow-x-auto border-b border-library-edge px-1 pt-1 cursor-grab select-none touch-pan-x [scrollbar-width:none] active:cursor-grabbing dark:border-library-night-edge [&::-webkit-scrollbar]:hidden';
-
-function CatalogSkeleton() {
-  return (
-    <div className='space-y-6'>
-      <div className='flex gap-1 overflow-x-auto pb-1'>
-        {Array.from({ length: 4 }).map((_, index) => (
-          <div
-            key={index}
-            className={cn('h-9 w-24 shrink-0', LIBRARY_SKELETON)}
-          />
-        ))}
-      </div>
-      <div className='flex gap-1 overflow-x-auto pb-1'>
-        {Array.from({ length: 5 }).map((_, index) => (
-          <div
-            key={index}
-            className={cn('h-9 w-28 shrink-0', LIBRARY_SKELETON)}
-          />
-        ))}
-      </div>
-      <MediaGridSkeleton count={12} />
-    </div>
-  );
-}
-
-function LoadingMoreSkeleton() {
-  return <MediaGridSkeleton count={6} />;
-}
-
-function isMeaningfulNavTitle(title?: string) {
-  const text = (title || '').trim();
-  return !!text && text !== '目录';
-}
-
-export default function BooksCatalogPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const sourceId = searchParams.get('sourceId') || '';
-  const href = searchParams.get('href') || '';
-  const [sources, setSources] = useState<BookSource[]>([]);
-  const [selectedSourceId, setSelectedSourceId] = useState(sourceId);
-  const [selectedHref, setSelectedHref] = useState(href);
-  const [data, setData] = useState<BookCatalogResult | null>(null);
-  const [catalogNavigation, setCatalogNavigation] = useState<
-    BookCatalogResult['navigation']
-  >([]);
-  const [entries, setEntries] = useState<BookListItem[]>([]);
-  const [nextHref, setNextHref] = useState<string | undefined>(undefined);
-  const [error, setError] = useState('');
-  const [loadingCatalog, setLoadingCatalog] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const loaderRef = useRef<HTMLDivElement | null>(null);
-  const sourceScrollerRef = useRef<HTMLDivElement | null>(null);
-  const activeSourceItemRef = useRef<HTMLAnchorElement | null>(null);
-  const navScrollerRef = useRef<HTMLDivElement | null>(null);
-  const activeNavItemRef = useRef<HTMLAnchorElement | null>(null);
-  const loadedPageHrefsRef = useRef<Set<string>>(new Set());
-  const failedPageHrefsRef = useRef<Set<string>>(new Set());
-  const sourceDragStateRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startScrollLeft: number;
-    moved: boolean;
-    pointerType: string;
-  } | null>(null);
-  const suppressSourceClickRef = useRef(false);
-  const navDragStateRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startScrollLeft: number;
-    moved: boolean;
-    pointerType: string;
-  } | null>(null);
-  const suppressNavClickRef = useRef(false);
-
-  const showImmediateContentLoading = useCallback(() => {
-    setError('');
-    setLoadingCatalog(true);
-    setEntries([]);
-    setNextHref(undefined);
-  }, []);
-
-  useEffect(() => {
-    fetch('/api/books/sources')
-      .then((res) => res.json())
-      .then((json) => setSources(json.sources || []));
-  }, []);
-
-  useEffect(() => {
-    setSelectedSourceId(sourceId);
-    setCatalogNavigation([]);
-  }, [sourceId]);
-
-  useEffect(() => {
-    setSelectedHref(href);
-  }, [href]);
-
-  useEffect(() => {
-    if (!sourceId || !href || catalogNavigation.length > 0) return;
-    let cancelled = false;
-
-    const loadRootNavigation = async () => {
-      try {
-        const params = new URLSearchParams({ sourceId });
-        const res = await fetch(`/api/books/catalog?${params.toString()}`);
-        const json = await res.json();
-        if (!res.ok) return;
-        if (!cancelled)
-          setCatalogNavigation((json as BookCatalogResult).navigation || []);
-      } catch {
-        // 当前分类内容仍可正常展示，根目录分类加载失败时忽略。
-      }
-    };
-
-    void loadRootNavigation();
-    return () => {
-      cancelled = true;
-    };
-  }, [sourceId, href, catalogNavigation.length]);
-
-  useEffect(() => {
-    if (!sourceId || href || catalogNavigation.length === 0) return;
-    const firstNavigationItem = catalogNavigation.find((item) => {
-      const rel = (item.rel || '').toLowerCase();
-      return (
-        item.href &&
-        rel !== 'next' &&
-        rel !== 'previous' &&
-        isMeaningfulNavTitle(item.title)
-      );
-    });
-    if (!firstNavigationItem?.href) return;
-    setSelectedHref(firstNavigationItem.href);
-    router.replace(
-      `/books/catalog?sourceId=${encodeURIComponent(
-        sourceId
-      )}&href=${encodeURIComponent(firstNavigationItem.href)}`
-    );
-  }, [catalogNavigation, href, router, sourceId]);
-
-  const mergeEntries = useCallback(
-    (prev: BookListItem[], next: BookListItem[]) => {
-      const seen = new Set(
-        prev.map(
-          (item) =>
-            `${item.sourceId}::${item.id}::${
-              item.detailHref || item.acquisitionLinks[0]?.href || ''
-            }`
-        )
-      );
-      const merged = [...prev];
-      for (const item of next) {
-        const key = `${item.sourceId}::${item.id}::${
-          item.detailHref || item.acquisitionLinks[0]?.href || ''
-        }`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          merged.push(item);
-        }
-      }
-      return merged;
-    },
-    []
+const readCatalog = (sourceId: string, href: string) =>
+  getJson<BookCatalogResult>(
+    `/api/books/catalog?${new URLSearchParams({
+      sourceId,
+      ...(href && { href }),
+    })}`
   );
 
-  const loadCatalog = useCallback(
-    async (targetHref?: string, append = false) => {
-      if (!sourceId) return;
-      const normalizedHref = targetHref || '';
-      if (append) {
-        if (
-          !normalizedHref ||
-          loadedPageHrefsRef.current.has(normalizedHref) ||
-          failedPageHrefsRef.current.has(normalizedHref)
-        )
-          return;
-        setLoadingMore(true);
-      } else {
-        setError('');
-        setLoadingCatalog(true);
-        if (!normalizedHref) setData(null);
-        setEntries([]);
-        setNextHref(undefined);
-        loadedPageHrefsRef.current = new Set(
-          normalizedHref ? [normalizedHref] : ['__root__']
-        );
-        failedPageHrefsRef.current = new Set();
-      }
-
-      try {
-        const params = new URLSearchParams({ sourceId });
-        if (normalizedHref) params.set('href', normalizedHref);
-        const res = await fetch(`/api/books/catalog?${params.toString()}`);
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || '获取目录失败');
-        const nextData = json as BookCatalogResult;
-        if (append) {
-          loadedPageHrefsRef.current.add(normalizedHref);
-          setEntries((prev) => mergeEntries(prev, nextData.entries || []));
-        } else {
-          setData(nextData);
-          setCatalogNavigation((prev) =>
-            normalizedHref
-              ? prev.length > 0
-                ? prev
-                : nextData.navigation || []
-              : nextData.navigation || []
-          );
-          setEntries(nextData.entries || []);
-        }
-        setNextHref(nextData.nextHref || undefined);
-        if (!append) setData(nextData);
-      } catch (err) {
-        if (append && normalizedHref) {
-          failedPageHrefsRef.current.add(normalizedHref);
-          setNextHref(undefined);
-        }
-        setError(err instanceof Error ? err.message : '获取目录失败');
-      } finally {
-        if (!append) setLoadingCatalog(false);
-        setLoadingMore(false);
-      }
-    },
-    [mergeEntries, sourceId]
-  );
+/** 這一類的書，往下滑會一頁一頁接著讀 */
+function useBooks(
+  sourceId: string,
+  href: string,
+  onRead: (href: string, navigation: BookNavLink[]) => void
+) {
+  /** 記著是哪一類的結果：剛換分類時，手上的還是上一類的 */
+  const [done, setDone] = useState<{ href: string; ok: boolean }>();
+  const [items, setItems] = useState<BookListItem[]>([]);
+  const [title, setTitle] = useState('');
+  const [next, setNext] = useState<string>();
+  const [moreFailed, setMoreFailed] = useState(false);
+  const [round, setRound] = useState(0);
+  const end = useRef<HTMLSpanElement>(null);
+  /** 讀過的頁：有些書庫的「下一頁」會繞回前面 */
+  const read = useRef(new Set<string>());
+  const save = useRef(onRead);
+  save.current = onRead;
 
   useEffect(() => {
     if (!sourceId) return;
-    void loadCatalog(href, false);
-  }, [sourceId, href, loadCatalog]);
-
-  // 失败态和空目录态的「重试」都走这里：留在原页重取当前分类，不整页刷新。
-  const retryCatalog = useCallback(() => {
-    void loadCatalog(href, false);
-  }, [href, loadCatalog]);
+    let cancelled = false;
+    setDone(undefined);
+    setItems([]);
+    setNext(undefined);
+    setMoreFailed(false);
+    read.current = new Set([href]);
+    readCatalog(sourceId, href)
+      .then((data) => {
+        if (cancelled) return;
+        save.current(href, data.navigation ?? []);
+        setTitle(data.title);
+        setItems(mergeBooks([], data.entries ?? []));
+        setNext(data.nextHref);
+        setDone({ href, ok: true });
+      })
+      .catch(() => !cancelled && setDone({ href, ok: false }));
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceId, href, round]);
 
   useEffect(() => {
-    const node = loaderRef.current;
-    if (!node || !nextHref || loadingMore || !data) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry?.isIntersecting && nextHref && !loadingMore) {
-          void loadCatalog(nextHref, true);
-        }
-      },
-      { rootMargin: '800px 0px' }
-    );
-
+    const node = end.current;
+    if (!node || !next || moreFailed) return;
+    let cancelled = false;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      readCatalog(sourceId, next)
+        .then((data) => {
+          if (cancelled) return;
+          read.current.add(next);
+          const all = mergeBooks(items, data.entries ?? []);
+          setItems(all);
+          // 有些書庫翻過頭還是一直回最後一頁：沒有新的書就停，不然會問個沒完
+          setNext(
+            all.length > items.length &&
+              data.nextHref &&
+              !read.current.has(data.nextHref)
+              ? data.nextHref
+              : undefined
+          );
+        })
+        .catch(() => !cancelled && setMoreFailed(true));
+    });
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [data, nextHref, loadingMore, loadCatalog]);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [sourceId, items, next, moreFailed]);
 
-  const handleSourcePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      const node = sourceScrollerRef.current;
-      if (!node) return;
-      sourceDragStateRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startScrollLeft: node.scrollLeft,
-        moved: false,
-        pointerType: event.pointerType,
-      };
-      suppressSourceClickRef.current = false;
-      if (event.pointerType !== 'mouse') {
-        node.setPointerCapture?.(event.pointerId);
-      }
-    },
-    []
-  );
+  return {
+    loading: done?.href !== href,
+    failed: done?.href === href && !done.ok,
+    items,
+    title,
+    next,
+    end,
+    moreFailed,
+    retry: () => setRound((value) => value + 1),
+    retryMore: () => setMoreFailed(false),
+  };
+}
 
-  const handleSourcePointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const node = sourceScrollerRef.current;
-      const dragState = sourceDragStateRef.current;
-      if (!node || !dragState || dragState.pointerId !== event.pointerId)
-        return;
-      const deltaX = event.clientX - dragState.startX;
-      const moveThreshold = dragState.pointerType === 'mouse' ? 8 : 4;
-      if (Math.abs(deltaX) > moveThreshold) {
-        dragState.moved = true;
-        suppressSourceClickRef.current = true;
-      }
-      node.scrollLeft = dragState.startScrollLeft - deltaX;
-    },
-    []
-  );
+function Catalog({ sourceId }: { sourceId: string }) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const sources = useSources();
+  const shelf = useShelf();
+  /** 每一層書庫回傳的連結；'' 是最上層 */
+  const [links, setLinks] = useState<Record<string, BookNavLink[]>>({});
+  const [pickLibrary, setPickLibrary] = useState(!sourceId);
+  const [pickCategory, setPickCategory] = useState(false);
 
-  const handleSourcePointerUp = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const node = sourceScrollerRef.current;
-      const dragState = sourceDragStateRef.current;
-      if (!dragState || dragState.pointerId !== event.pointerId) return;
-      if (dragState.moved) {
-        event.preventDefault();
-        window.setTimeout(() => {
-          suppressSourceClickRef.current = false;
-        }, 0);
-      }
-      sourceDragStateRef.current = null;
-      if (dragState.pointerType !== 'mouse') {
-        node?.releasePointerCapture?.(event.pointerId);
-      }
-    },
-    []
-  );
+  const root = links[''];
+  const tree = toCategories(root ?? []);
+  const path = locate(tree, readPath(params));
+  const href = path[path.length - 1]?.href ?? '';
+  const addLinks = (key: string, navigation: BookNavLink[]) =>
+    setLinks((prev) => ({ ...prev, [key]: navigation }));
+  const books = useBooks(sourceId, href, addLinks);
 
-  const handleSourcePointerLeave = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === 'mouse') return;
-      handleSourcePointerUp(event);
-    },
-    [handleSourcePointerUp]
-  );
+  // 直接打開某一類時，上面幾層有哪些分類還不知道；讀不到就少列幾個，不影響看書
+  const missing = [
+    '',
+    ...path.slice(0, -1).flatMap((level) => (level.children ? [] : level.href)),
+  ].find((level) => level !== href && !links[level]);
+  useEffect(() => {
+    if (!sourceId || missing === undefined) return;
+    const save = (navigation: BookNavLink[]) =>
+      setLinks((prev) => ({ ...prev, [missing]: navigation }));
+    readCatalog(sourceId, missing)
+      .then((data) => save(data.navigation ?? []))
+      .catch(() => save([]));
+  }, [sourceId, missing]);
 
-  const handleSourceWheel = useCallback(
-    (event: ReactWheelEvent<HTMLDivElement>) => {
-      const node = sourceScrollerRef.current;
-      if (!node) return;
-      const delta =
-        Math.abs(event.deltaX) > Math.abs(event.deltaY)
-          ? event.deltaX
-          : event.deltaY;
-      if (!delta) return;
-      node.scrollLeft += delta;
-    },
-    []
-  );
+  // 進書庫先打開第一類
+  const first = href ? undefined : tree[0];
+  const firstPath = first && catalogPath(sourceId, [first]);
+  useEffect(() => {
+    if (firstPath) router.replace(firstPath);
+  }, [firstPath, router]);
 
-  const handleNavPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      const node = navScrollerRef.current;
-      if (!node) return;
-      navDragStateRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startScrollLeft: node.scrollLeft,
-        moved: false,
-        pointerType: event.pointerType,
-      };
-      suppressNavClickRef.current = false;
-      if (event.pointerType !== 'mouse') {
-        node.setPointerCapture?.(event.pointerId);
-      }
-    },
-    []
-  );
+  const roots = tree.flatMap((item) => [
+    item.href,
+    ...(item.children ?? []).map((child) => child.href),
+  ]);
+  /** 走到的每一層底下有哪些分類；上面幾層列過的不再列 */
+  const known = [...roots];
+  const below = path.map((level) => {
+    known.push(level.href);
+    const list = level.children ?? toCategories(links[level.href] ?? [], known);
+    known.push(...list.map((item) => item.href));
+    return list;
+  });
 
-  const handleNavPointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const node = navScrollerRef.current;
-      const dragState = navDragStateRef.current;
-      if (!node || !dragState || dragState.pointerId !== event.pointerId)
-        return;
-      const deltaX = event.clientX - dragState.startX;
-      const moveThreshold = dragState.pointerType === 'mouse' ? 8 : 4;
-      if (Math.abs(deltaX) > moveThreshold) {
-        dragState.moved = true;
-        suppressNavClickRef.current = true;
-      }
-      node.scrollLeft = dragState.startScrollLeft - deltaX;
-    },
-    []
-  );
+  const current = path[path.length - 1];
+  const parent = path[path.length - 2];
+  const children = below[path.length - 1] ?? [];
+  // 群組自己沒有書，看的是裡面某一類：把同一組的並排列出來才換得了
+  const siblings = parent?.children ?? [];
+  const nameOf = (level: Category) => level.title || books.title || '這一類';
+  const go = (...levels: Category[]) => catalogPath(sourceId, levels);
 
-  const handleNavPointerUp = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const node = navScrollerRef.current;
-      const dragState = navDragStateRef.current;
-      if (!dragState || dragState.pointerId !== event.pointerId) return;
-      if (dragState.moved) {
-        event.preventDefault();
-        window.setTimeout(() => {
-          suppressNavClickRef.current = false;
-        }, 0);
-      }
-      navDragStateRef.current = null;
-      if (dragState.pointerType !== 'mouse') {
-        node?.releasePointerCapture?.(event.pointerId);
-      }
-    },
-    []
-  );
-
-  const handleNavPointerLeave = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === 'mouse') return;
-      handleNavPointerUp(event);
-    },
-    [handleNavPointerUp]
-  );
-
-  const handleNavWheel = useCallback(
-    (event: ReactWheelEvent<HTMLDivElement>) => {
-      const node = navScrollerRef.current;
-      if (!node) return;
-      const delta =
-        Math.abs(event.deltaX) > Math.abs(event.deltaY)
-          ? event.deltaX
-          : event.deltaY;
-      if (!delta) return;
-      node.scrollLeft += delta;
-    },
-    []
-  );
-
-  const navigationItems = useMemo(() => {
-    const items = (catalogNavigation || []).filter((item) => {
-      const rel = (item.rel || '').toLowerCase();
-      if (rel === 'next' || rel === 'previous') return false;
-      return isMeaningfulNavTitle(item.title);
+  const branch = (items: Category[], depth: number) =>
+    items.map((item) => {
+      const on = path[depth]?.href === item.href;
+      const here = on && depth === path.length - 1;
+      return (
+        <Fragment key={item.href}>
+          <Act
+            href={go(...path.slice(0, depth), item)}
+            className={[depth && 'ui-ch', here && 'ui-on']
+              .filter(Boolean)
+              .join(' ')}
+            style={{ '--depth': depth } as CSSProperties}
+            aria-current={here ? 'page' : undefined}
+          >
+            {item.title}
+          </Act>
+          {on && branch(below[depth], depth + 1)}
+        </Fragment>
+      );
     });
 
-    const seen = new Set<string>();
-    return items.filter((item) => {
-      const key = `${item.href}::${(item.title || '').trim()}`;
-      if (!item.href || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [catalogNavigation]);
+  const source = sources.data?.find((item) => item.id === sourceId);
+  const name = source?.name || '這個書庫';
+  const can = source?.capabilities;
+  const searchOnly =
+    can && !can.lastError && !can.catalogSupported && can.searchSupported;
+  const again = (
+    <Btn icon={RefreshCw} onClick={books.retry}>
+      再試一次
+    </Btn>
+  );
+  const allCategories = tree.length > 0 && (
+    <Btn
+      icon={ListIcon}
+      className='ui-only-m'
+      onClick={() => setPickCategory(true)}
+    >
+      看全部分類
+    </Btn>
+  );
 
-  useLayoutEffect(() => {
-    if (!selectedHref || navigationItems.length === 0) return;
+  let body;
+  if (searchOnly) {
+    body = (
+      <Empty
+        icon={Search}
+        title='這個書庫只能用搜尋找'
+        acts={
+          <Btn
+            kind='p'
+            icon={Search}
+            href={`/books/search?sourceId=${encodeURIComponent(sourceId)}`}
+          >
+            去搜尋
+          </Btn>
+        }
+      >
+        它沒有提供分類，打書名或作者就找得到。
+      </Empty>
+    );
+  } else if (books.failed) {
+    body = (
+      <Empty
+        icon={Unplug}
+        title={`${name}連不上`}
+        acts={
+          <>
+            <Btn kind='p' icon={RefreshCw} onClick={books.retry}>
+              再試一次
+            </Btn>
+            <Btn icon={Library} onClick={() => setPickLibrary(true)}>
+              換個書庫
+            </Btn>
+          </>
+        }
+      >
+        那邊的網站沒有回應，可以晚點再試，或先看別的書庫。
+      </Empty>
+    );
+  } else if (books.loading || first) {
+    body = <Skel count={9} />;
+  } else if (books.items.length > 0) {
+    body = (
+      <>
+        <FoundBooks items={books.items} shelf={shelf.data} />
+        {books.next && !books.moreFailed && (
+          <p className='ui-bk-more ui-dim' role='status'>
+            <span ref={books.end} aria-hidden />
+            <LoaderCircle className='ui-ic' aria-hidden />
+            往下滑會繼續載入
+          </p>
+        )}
+        {books.moreFailed && (
+          <div className='ui-bk-gap'>
+            <Note
+              kind='bad'
+              title='後面的書沒有載入'
+              acts={
+                <Btn icon={RefreshCw} onClick={books.retryMore}>
+                  再試一次
+                </Btn>
+              }
+            >
+              上面的書還是可以看。
+            </Note>
+          </div>
+        )}
+      </>
+    );
+  } else if (children.length > 0) {
+    // 有些書庫的上層只列分類，一本書都沒有：直接列出下一層讓人選
+    body = (
+      <List>
+        {children.map((item) => (
+          <Li key={item.href} name={item.title} href={go(...path, item)} />
+        ))}
+      </List>
+    );
+  } else {
+    body = (
+      <Empty
+        icon={BookOpen}
+        title='這個分類還沒有書'
+        acts={
+          <>
+            {allCategories}
+            {again}
+          </>
+        }
+      >
+        換一個分類看看，或再載入一次。
+      </Empty>
+    );
+  }
 
-    const frameId = window.requestAnimationFrame(() => {
-      const container = navScrollerRef.current;
-      const activeItem = activeNavItemRef.current;
-      if (!container || !activeItem) return;
-
-      const containerRect = container.getBoundingClientRect();
-      const activeRect = activeItem.getBoundingClientRect();
-      const targetLeft =
-        container.scrollLeft +
-        activeRect.left -
-        containerRect.left -
-        (container.clientWidth - activeItem.clientWidth) / 2;
-      container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [selectedHref, navigationItems]);
-
-  useLayoutEffect(() => {
-    if (!selectedSourceId || sources.length === 0) return;
-
-    const frameId = window.requestAnimationFrame(() => {
-      const container = sourceScrollerRef.current;
-      const activeItem = activeSourceItemRef.current;
-      if (!container || !activeItem) return;
-
-      const containerRect = container.getBoundingClientRect();
-      const activeRect = activeItem.getBoundingClientRect();
-      const targetLeft =
-        container.scrollLeft +
-        activeRect.left -
-        containerRect.left -
-        (container.clientWidth - activeItem.clientWidth) / 2;
-      container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [selectedSourceId, sources.length]);
+  const crumbs = current && (
+    <nav className='ui-bk-cr' aria-label='目前在哪一層'>
+      <button
+        type='button'
+        className='ui-only-m'
+        aria-haspopup='dialog'
+        onClick={() => setPickCategory(true)}
+      >
+        全部分類
+      </button>
+      <Act className='ui-only-d' href={go()}>
+        全部分類
+      </Act>
+      {path.map((level, index) => (
+        <Fragment key={level.href + index}>
+          <ChevronRight className='ui-ic ui-chev' aria-hidden />
+          {index < path.length - 1 ? (
+            <Act href={go(...path.slice(0, index + 1))}>{nameOf(level)}</Act>
+          ) : (
+            <b aria-current='page'>{nameOf(level)}</b>
+          )}
+        </Fragment>
+      ))}
+    </nav>
+  );
 
   return (
-    <div className='space-y-4'>
-      <div
-        ref={sourceScrollerRef}
-        className={CHIP_ROW}
-        onPointerDown={handleSourcePointerDown}
-        onPointerMove={handleSourcePointerMove}
-        onPointerUp={handleSourcePointerUp}
-        onPointerCancel={handleSourcePointerUp}
-        onPointerLeave={handleSourcePointerLeave}
-        onWheel={handleSourceWheel}
-      >
-        {sources.map((source) => (
-          <Link
-            key={source.id}
-            ref={
-              source.id === selectedSourceId ? activeSourceItemRef : undefined
-            }
-            href={`/books/catalog?sourceId=${encodeURIComponent(source.id)}`}
-            draggable={false}
-            onDragStart={(event) => event.preventDefault()}
-            onClick={(event) => {
-              if (suppressSourceClickRef.current) {
-                event.preventDefault();
-                suppressSourceClickRef.current = false;
-                return;
-              }
-              setSelectedSourceId(source.id);
-              setSelectedHref('');
-              showImmediateContentLoading();
-            }}
-            className={cn(
-              SPINE_TAB,
-              source.id === selectedSourceId ? SPINE_TAB_ACTIVE : SPINE_TAB_IDLE
-            )}
-          >
-            {source.name}
-          </Link>
-        ))}
-      </div>
-      {/* 没带 sourceId 时以前会一直停在骨架屏上——那是加载态，不是「等参数」态。 */}
-      {!sourceId ? (
-        <EmptyState
-          icon={<Compass className='h-7 w-7' />}
-          title='还没有选择书源'
-          description='从电子书馆挑一个书源，再进它的目录浏览。'
-          action={
-            <Link href='/books' className={LIBRARY_GHOST_BUTTON}>
-              回到电子书馆
-            </Link>
-          }
-        />
-      ) : data || navigationItems.length > 0 || error ? (
-        <>
-          {navigationItems.length > 0 ? (
-            <div
-              ref={navScrollerRef}
-              className={CHIP_ROW}
-              onPointerDown={handleNavPointerDown}
-              onPointerMove={handleNavPointerMove}
-              onPointerUp={handleNavPointerUp}
-              onPointerCancel={handleNavPointerUp}
-              onPointerLeave={handleNavPointerLeave}
-              onWheel={handleNavWheel}
-            >
-              {navigationItems.map((item, index) => (
-                <Link
-                  key={`${item.href}-${index}`}
-                  ref={
-                    item.href === selectedHref ? activeNavItemRef : undefined
-                  }
-                  href={`/books/catalog?sourceId=${encodeURIComponent(
-                    sourceId
-                  )}&href=${encodeURIComponent(item.href)}`}
-                  draggable={false}
-                  onDragStart={(event) => event.preventDefault()}
-                  onClick={(event) => {
-                    if (suppressNavClickRef.current) {
-                      event.preventDefault();
-                      suppressNavClickRef.current = false;
-                      return;
-                    }
-                    setSelectedHref(item.href);
-                    showImmediateContentLoading();
-                  }}
-                  className={cn(
-                    SPINE_TAB,
-                    item.href === selectedHref
-                      ? SPINE_TAB_ACTIVE
-                      : SPINE_TAB_IDLE
-                  )}
-                >
-                  {item.title.trim()}
-                </Link>
-              ))}
-            </div>
-          ) : null}
-          {error ? (
-            <EmptyState
-              tone='error'
-              title='目录加载失败'
-              description={error}
-              action={
-                <button
-                  type='button'
-                  onClick={retryCatalog}
-                  className={LIBRARY_GHOST_BUTTON}
-                >
-                  <RefreshCw className='h-4 w-4' />
-                  重试
-                </button>
-              }
-            />
-          ) : loadingCatalog ? (
-            <LoadingMoreSkeleton />
-          ) : entries.length === 0 ? (
-            // 请求成功但一本都没有（空分类、分页越界、或是源自己出了问题）：
-            // 以前这里渲染的是空网格，整页只剩顶上两排标签，看着就是白屏。
-            <EmptyState
-              icon={<BookX className='h-7 w-7' />}
-              title='这个分类里没有书'
-              description='换一个分类看看，或重新加载一次。'
-              action={
-                <button
-                  type='button'
-                  onClick={retryCatalog}
-                  className={LIBRARY_GHOST_BUTTON}
-                >
-                  <RefreshCw className='h-4 w-4' />
-                  重新加载
-                </button>
-              }
-            />
-          ) : (
-            <MediaGrid>
-              {entries.map((item) => (
-                <MediaCard
-                  key={`${item.sourceId}-${item.id}-${
-                    item.detailHref || item.acquisitionLinks[0]?.href || ''
-                  }`}
-                  item={bookCardItem(item)}
-                  href={makeHref(sourceId, item)}
-                  onNavigate={() => cacheBookListItem(item)}
-                />
-              ))}
-            </MediaGrid>
+    <BooksPage title='書庫' back='/books' zone={<Zone title='書庫' />}>
+      <div className={tree.length ? 'ui-bk-cat' : 'ui-bk-cat ui-one'}>
+        <div className='ui-bk-side'>
+          <LibraryPicker
+            label='書庫'
+            title='選書庫'
+            sources={sources.data}
+            failed={sources.failed}
+            onRetry={sources.load}
+            value={sourceId}
+            open={pickLibrary}
+            setOpen={setPickLibrary}
+          />
+          {tree.length > 0 && (
+            <nav className='ui-bk-tree' aria-label='分類'>
+              {branch(tree, 0)}
+            </nav>
           )}
-          {loadingMore ? <LoadingMoreSkeleton /> : null}
-          {!loadingMore && nextHref ? (
-            <div ref={loaderRef} className='h-8 w-full' />
-          ) : null}
-        </>
-      ) : (
-        <CatalogSkeleton />
-      )}
-    </div>
+        </div>
+        <div>
+          {crumbs}
+          {siblings.length > 0 && (
+            <ScrollRow className='ui-bk-sub'>
+              {siblings.map((item) => (
+                <Chip
+                  key={item.href}
+                  on={item.href === href}
+                  href={go(parent, item)}
+                >
+                  {item.title}
+                </Chip>
+              ))}
+            </ScrollRow>
+          )}
+          {children.length > 0 && books.items.length > 0 && (
+            <ScrollRow className='ui-bk-sub'>
+              <Chip on href={go(...path)}>
+                {!nameOf(current).startsWith('全部') && '全部'}
+                {nameOf(current)}
+              </Chip>
+              {children.map((item) => (
+                <Chip key={item.href} href={go(...path, item)}>
+                  {item.title}
+                </Chip>
+              ))}
+            </ScrollRow>
+          )}
+          {sourceId ? (
+            body
+          ) : (
+            <Empty
+              icon={Library}
+              title='先選一個書庫'
+              acts={
+                <Btn
+                  kind='p'
+                  icon={Library}
+                  onClick={() => setPickLibrary(true)}
+                >
+                  選書庫
+                </Btn>
+              }
+            >
+              選好之後，這裡會列出那個書庫的分類和書。
+            </Empty>
+          )}
+        </div>
+      </div>
+      <Sheet
+        open={pickCategory}
+        onClose={() => setPickCategory(false)}
+        title='全部分類'
+        sub={name}
+      >
+        <List>
+          {tree.map((item) => (
+            <Li
+              key={item.href}
+              name={item.title}
+              sub={(
+                item.children ?? toCategories(links[item.href] ?? [], roots)
+              )
+                .map((child) => child.title)
+                .join('、')}
+              on={path[0]?.href === item.href}
+              href={go(item)}
+              onClick={() => setPickCategory(false)}
+            />
+          ))}
+        </List>
+      </Sheet>
+    </BooksPage>
   );
+}
+
+/** 換書庫就整個重來，上一個書庫的分類不會留下來 */
+export default function BooksCatalogPage() {
+  const sourceId = useSearchParams().get('sourceId') || '';
+  return <Catalog key={sourceId} sourceId={sourceId} />;
 }

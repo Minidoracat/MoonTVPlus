@@ -4,25 +4,14 @@
 .ui-bk-d {
   display: none;
 }
-.ui-bk-h[hidden],
-.ui-bk-sh > div[hidden] {
-  display: none !important;
-}
-.ui-bk-day:not(:has(.ui-bk-h:not([hidden]))) {
-  display: none;
-}
-.ui-page {
-  counter-reset: bk-row;
-}
-.ui-bk-h,
-.ui-bk-sh > div {
-  counter-increment: bk-row;
-}
 .ui-bk-ct {
   margin-top: 16px;
 }
-.ui-bk-ct .ui-num::before {
-  content: counter(bk-row);
+/* 長按是打開「更多」，不要跳出瀏覽器自己的連結選單、也不要選到字 */
+.ui-bk-press {
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
 }
 .ui-bk-tap {
   padding-bottom: 6px;
@@ -40,6 +29,28 @@
   line-height: 1.4;
   color: var(--ink);
   text-wrap: balance;
+}
+/* 封面疊在書名上面：沒有圖或圖壞了，就露出書名 */
+.ui-bk-nc img {
+  position: absolute;
+  inset: 0;
+}
+.ui-bk-nc > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow-wrap: anywhere;
+}
+/* 介紹頁的封面可以按 */
+.ui-bk-cv {
+  display: block;
+  width: 100%;
+}
+/* 書庫給的介紹常自己分段 */
+.ui-bk-in {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .ui-bk-home {
   display: grid;
@@ -99,17 +110,32 @@
   margin-bottom: 14px !important;
 }
 .ui-bk-more,
+.ui-bk-wl,
 .ui-bk-stat > span {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .ui-bk-more {
+  position: relative;
   justify-content: center;
   margin-top: 24px;
   font-size: 0.9375rem;
 }
+/* 往上伸出去，還沒滑到底就先載下一頁（捲的是 body，IntersectionObserver 的 rootMargin 沒有用） */
+.ui-bk-more > span {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 800px;
+  pointer-events: none;
+}
+.ui-bk-wl {
+  min-height: 72px;
+  font-size: 0.9375rem;
+}
 .ui-bk-more .ui-ic,
+.ui-bk-wl .ui-ic,
 .ui-bk-stat .ui-ic {
   width: 16px;
   height: 16px;
@@ -146,7 +172,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 10px 16px;
   margin-bottom: 14px;
   font-size: 0.9375rem;
@@ -225,15 +250,46 @@
 .ui-sh-b > .ui-sel {
   width: 100%;
 }
+/* --pp 紙、--pi 字、--pa 連結；--fs 字級倍數、--lh 行距，由頁面帶進來 */
 .ui-bk-r {
-  --l: 2.025rem;
+  --z: 1.125rem;
+  --l: calc(var(--z) * var(--fs, 1) * var(--lh, 1.7));
+  /* 上下的工具列和頁尾佔掉的高度 */
+  --off: calc(72px + env(safe-area-inset-bottom));
   --pp: var(--bg);
   --pi: color-mix(in oklab, var(--ink) 92%, var(--bg));
-  background: var(--pp) !important;
+  --pa: var(--accentText);
+  min-height: 100dvh;
+  background: var(--pp);
   color: var(--pi);
 }
-.ui-bk-r .ui-hd {
-  display: none;
+.ui-bk-r[data-paper='sepia'] {
+  --pp: color-mix(in oklab, var(--onDark) 20%, var(--surface));
+}
+.dark .ui-bk-r[data-paper='sepia'] {
+  --pp: color-mix(in oklab, var(--onDark) 18%, var(--ink));
+  --pi: var(--bg);
+}
+.dark .ui-bk-r[data-paper='light'],
+html:not(.dark) .ui-bk-r[data-paper='dark'] {
+  --pp: var(--ink);
+  --pi: var(--bg);
+}
+.dark .ui-bk-r:is([data-paper='sepia'], [data-paper='light']),
+html:not(.dark) .ui-bk-r[data-paper='dark'] {
+  --pa: color-mix(in oklab, var(--accentText) 55%, var(--bg));
+}
+/* 紙和網站深淺相反時，紙上的按鈕、說明也要跟著紙走 */
+.dark .ui-bk-r:is([data-paper='sepia'], [data-paper='light']) .ui-page,
+html:not(.dark) .ui-bk-r[data-paper='dark'] .ui-page {
+  --bg: var(--pp);
+  --ink: var(--pi);
+  --ink2: color-mix(in oklab, var(--pi) 76%, var(--pp));
+  --accentText: var(--pa);
+  --surface: color-mix(in oklab, var(--pi) 6%, var(--pp));
+  --surface2: color-mix(in oklab, var(--pi) 10%, var(--pp));
+  --line: color-mix(in oklab, var(--pi) 18%, var(--pp));
+  --edge: color-mix(in oklab, var(--pi) 55%, var(--pp));
 }
 .ui-bk-r .ui-page {
   padding: calc(24px + var(--safe-top)) 20px 0;
@@ -241,15 +297,78 @@
 .ui-bk-tx {
   max-width: 38em;
   margin: 0 auto;
-  font-size: 1.125rem;
+  font-size: calc(var(--z) * var(--fs, 1));
   line-height: var(--l);
   text-align: justify;
-  height: calc(100dvh - 72px);
-  height: round(down, calc(100dvh - 72px - var(--safe-top)), var(--l));
+  height: calc(100dvh - var(--off) - var(--safe-top) - var(--dock-h, 0px));
   overflow: hidden;
+}
+/* 一頁剛好是整數行，翻頁才不會切到半行字 */
+@supports (width: round(1px, 1px)) {
+  .ui-bk-r {
+    --l: round(calc(var(--z) * var(--fs, 1) * var(--lh, 1.7)), 1px);
+  }
+  .ui-bk-tx {
+    height: round(
+      down,
+      calc(100dvh - var(--off) - var(--safe-top) - var(--dock-h, 0px)),
+      var(--l)
+    );
+  }
 }
 .ui-bk-tx p {
   text-indent: 2em;
+}
+.ui-bk-tx p:has(img) {
+  text-indent: 0;
+}
+.ui-bk-tx img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+/* EPUB 的字在 iframe 裡，這裡量好顏色和字級帶進去 */
+.ui-bk-ep {
+  position: fixed;
+  inset: var(--safe-top) 5px
+    calc(36px + env(safe-area-inset-bottom) + var(--dock-h, 0px));
+  overflow: hidden;
+  background: var(--pp);
+  font-size: calc(var(--z) * var(--fs, 1));
+}
+.ui-file .ui-bk-ep {
+  visibility: hidden;
+}
+.ui-flow .ui-bk-ep {
+  inset-inline: 0;
+}
+.ui-bk-ev {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  max-width: calc(38em * 12 / 11);
+  margin: 0 auto;
+}
+.ui-flow .ui-bk-ev {
+  max-width: none;
+}
+/* epub.js 量高度只算字，書頁自己的上下留白會切到字，所以留在外層；底下讓出章尾那一塊 */
+.ui-flow .ui-bk-ev > .epub-container {
+  padding: 24px 0 9.5rem;
+}
+/* 章尾墊在書頁底下，捲到底才露出來 */
+.ui-bk-eb {
+  position: absolute;
+  inset: auto 20px 0;
+  height: 9.5rem;
+  font-size: 1rem;
+  pointer-events: none;
+}
+.ui-bk-eb.ui-on {
+  z-index: 2;
+}
+.ui-bk-eb .ui-btn {
+  pointer-events: auto;
 }
 .ui-bk-tx h2 {
   height: calc(var(--l) * 3);
@@ -261,7 +380,7 @@
 .ui-bk-bot,
 .ui-bk-ls {
   position: fixed;
-  inset: auto 0 0;
+  inset: auto 0 var(--dock-h, 0px);
   z-index: 20;
   background: var(--surface);
   color: var(--ink);
@@ -305,7 +424,7 @@
   display: none;
   padding: 12px 16px calc(6px + env(safe-area-inset-bottom));
 }
-.ui-bk-r.ui-menu .ui-bk-top {
+.ui-bk-r:is(.ui-menu, .ui-file) .ui-bk-top {
   display: grid;
 }
 .ui-bk-r.ui-menu .ui-bk-bot {
@@ -346,7 +465,7 @@
 }
 .ui-bk-ft {
   position: fixed;
-  inset: auto 20px calc(10px + env(safe-area-inset-bottom));
+  inset: auto 20px calc(10px + env(safe-area-inset-bottom) + var(--dock-h, 0px));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -367,9 +486,11 @@
   top: 0;
   bottom: 60px;
   z-index: 5;
+  /* 手機由內文自己判斷點在哪，這三塊只給鍵盤和報讀軟體用 */
+  pointer-events: none;
 }
 .ui-bk-z > * {
-  visibility: hidden;
+  opacity: 0;
 }
 .ui-bk-z.ui-l {
   left: 0;
@@ -390,7 +511,7 @@
   height: auto;
 }
 .ui-flow .ui-bk-ft {
-  inset: auto 0 0;
+  inset: auto 0 var(--dock-h, 0px);
   padding: 8px 20px calc(8px + env(safe-area-inset-bottom));
   background: var(--pp);
 }
@@ -428,31 +549,12 @@
   font-size: 0.9375rem;
 }
 .ui-bk-pdf {
-  display: grid;
-  gap: 12px;
-  justify-content: center;
+  display: block;
+  width: calc(100% + 40px);
+  height: calc(100dvh - 180px - var(--safe-top) - var(--dock-h, 0px));
   margin: 0 -20px;
-  padding: 12px;
+  border: 0;
   background: var(--surface2);
-}
-.ui-bk-pdf > div {
-  max-width: 720px;
-  padding: 9%;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 0.8125rem;
-  line-height: 1.7;
-}
-.dark .ui-bk-pdf > div {
-  background: var(--ink);
-  color: var(--bg);
-}
-.ui-bk-pdf h2 {
-  font-size: 1rem;
-  margin-bottom: 1em;
-}
-.ui-bk-pdf p {
-  text-indent: 2em;
 }
 .ui-bk-wait {
   display: grid;
@@ -476,7 +578,7 @@
   max-width: 760px;
   margin: 0 auto;
 }
-.ui-bk-ls > div:last-child {
+.ui-bk-ls > div:not(.ui-note) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -486,14 +588,14 @@
   border: 0;
   padding: 8px 10px 10px;
 }
-.ui-bk-ls button {
+.ui-bk-ls button:not(.ui-btn) {
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   border-radius: 50%;
 }
-.ui-bk-ls .ui-pp {
+.ui-bk-ls .ui-pp:not(.ui-btn) {
   width: 52px;
   height: 52px;
   background: var(--accent);
@@ -502,10 +604,16 @@
 .ui-bk-ls .ui-btn {
   padding: 0 12px;
 }
-.ui-lis .ui-bk-tx {
-  height: round(down, calc(100dvh - 190px - var(--safe-top)), var(--l));
+.ui-bk-ls .ui-num {
+  white-space: nowrap;
 }
-.ui-bk-clear .ui-scrim {
+.ui-lis {
+  --off: calc(24px + 10rem + env(safe-area-inset-bottom));
+}
+.ui-lis .ui-bk-ep {
+  bottom: calc(10rem + env(safe-area-inset-bottom) + var(--dock-h, 0px));
+}
+.ui-layer:has(> .ui-bk-clear) > .ui-scrim {
   background: none;
 }
 .ui-bk-toc .ui-fold-b {
@@ -562,18 +670,6 @@ html:not(.dark) .ui-bk-pa.ui-k {
   background: color-mix(in oklab, var(--onDark) 18%, var(--ink));
   color: var(--bg);
 }
-body:has(.ui-bk-pa.ui-w :checked) .ui-bk-r {
-  --pp: color-mix(in oklab, var(--onDark) 20%, var(--surface));
-}
-.dark body:has(.ui-bk-pa.ui-w :checked) .ui-bk-r {
-  --pp: color-mix(in oklab, var(--onDark) 18%, var(--ink));
-  --pi: var(--bg);
-}
-.dark body:has(.ui-bk-pa.ui-l :checked) .ui-bk-r,
-html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
-  --pp: var(--ink);
-  --pi: var(--bg);
-}
 @media (max-width: 899px) {
   .ui-bk-sh.ui-grid {
     display: block;
@@ -587,9 +683,6 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
   }
   .ui-bk-sh > div + div {
     border-top: 1px solid var(--line);
-  }
-  .ui-bk-sh > div[hidden]:first-child + div {
-    border-top: 0;
   }
   .ui-bk-sh .ui-pc {
     display: grid;
@@ -627,6 +720,9 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
   }
   .ui-bk-ls .ui-btn .ui-ic {
     display: none;
+  }
+  .ui-bk-ls > div:not(.ui-note) {
+    gap: 2px;
   }
   .ui-bk-st em {
     min-width: 3em;
@@ -693,7 +789,7 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
     font-weight: 500;
   }
   .ui-bk-tree .ui-ch {
-    margin-left: 18px;
+    margin-left: calc(18px * var(--depth, 1));
     color: var(--ink2);
     font-size: 0.9375rem;
   }
@@ -723,21 +819,29 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
   .ui-bk-hd {
     margin-bottom: 8px;
   }
-  .ui-bk-r {
-    --l: 2.25rem;
-    display: block !important;
+  .ui-bk-hd > button {
+    margin-left: auto;
   }
-  .ui-bk-r .ui-side,
-  .ui-bk-r .ui-top {
-    display: none;
+  .ui-bk-r {
+    --z: 1.25rem;
+    --off: 176px;
   }
   .ui-bk-r .ui-page {
     max-width: none;
     padding: 88px 24px 0;
   }
-  .ui-bk-tx {
-    font-size: 1.25rem;
-    height: round(down, calc(100dvh - 176px), var(--l));
+  .ui-bk-ep {
+    inset: 64px 0 calc(76px + var(--dock-h, 0px));
+  }
+  /* 兩側留給「上一頁」「下一頁」，字調再大也不會疊到 */
+  .ui-bk-r:not(.ui-flow) .ui-bk-tx {
+    max-width: min(38em, 100% - 14rem);
+  }
+  .ui-bk-r:not(.ui-flow) .ui-bk-ev {
+    max-width: min(38em * 12 / 11, 100% - 14rem);
+  }
+  .ui-flow .ui-bk-ep {
+    bottom: calc(56px + var(--dock-h, 0px));
   }
   .ui-bk-top {
     display: grid;
@@ -762,6 +866,7 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
     display: none;
   }
   .ui-bk-z {
+    pointer-events: auto;
     top: calc(50% - 32px);
     bottom: auto;
     display: inline-flex;
@@ -774,17 +879,18 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
     color: var(--pi);
   }
   .ui-bk-z > * {
-    visibility: visible;
+    opacity: 1;
   }
   .ui-bk-z.ui-l,
   .ui-bk-z.ui-r {
+    --side: max(4px, 50% - var(--z) * var(--fs, 1) * 19 - 10rem);
     width: auto;
   }
   .ui-bk-z.ui-l {
-    left: calc(50% - 540px);
+    left: var(--side);
   }
   .ui-bk-z.ui-r {
-    right: calc(50% - 540px);
+    right: var(--side);
   }
   .ui-bk-z.ui-c {
     display: none;
@@ -811,23 +917,23 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
     padding: 88px 24px 40px;
   }
   .ui-bk-pdf {
-    margin: 0 -24px;
-    padding: 24px;
-  }
-  .ui-bk-pdf > div {
-    padding: 72px;
-    font-size: 1rem;
+    width: 100%;
+    height: calc(100dvh - 170px - var(--dock-h, 0px));
+    margin: 0;
   }
   .ui-bk-ls {
     padding: 8px 24px 12px;
   }
-  .ui-bk-ls > div:last-child {
+  .ui-bk-ls > div:not(.ui-note) {
     padding: 0 14px;
   }
-  .ui-lis .ui-bk-tx {
-    height: round(down, calc(100dvh - 262px), var(--l));
+  .ui-lis {
+    --off: calc(88px + 10.5rem);
   }
-  .ui-bk-clear .ui-sheet {
+  .ui-lis .ui-bk-ep {
+    bottom: calc(10.5rem + var(--dock-h, 0px));
+  }
+  .ui-sheet.ui-bk-clear {
     left: auto;
     right: 24px;
     top: 84px;
@@ -836,19 +942,12 @@ html:not(.dark) body:has(.ui-bk-pa.ui-k :checked) .ui-bk-r {
     max-height: calc(100dvh - 180px);
   }
 }
+/* 面板打開時內文往左讓，用移的不用縮的，縮了會重新排版跑掉位置 */
 @media (min-width: 1200px) {
-  body:has(.ui-bk-clear) .ui-bk-r .ui-page {
-    padding-right: 420px;
+  body:has(.ui-bk-clear) :is(.ui-bk-tx, .ui-bk-end, .ui-bk-ev) {
+    translate: min(0px, max(-212px, (100vw - 38em) / -2 + 24px));
   }
   body:has(.ui-bk-clear) .ui-bk-z {
     display: none;
-  }
-}
-@media (min-width: 900px) and (max-width: 1120px) {
-  .ui-bk-z.ui-l {
-    left: 4px;
-  }
-  .ui-bk-z.ui-r {
-    right: 4px;
   }
 }

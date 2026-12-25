@@ -105,6 +105,8 @@ export async function saveBookReadRecord(sourceId: string, bookId: string, recor
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key, record }),
+      // 關掉分頁時的最後一筆進度，沒有 keepalive 常被瀏覽器丟掉
+      keepalive: true,
     });
     return;
   }

@@ -19,7 +19,7 @@ export type DiskKey = keyof NetDiskConfig;
 /** 七組欄位名稱不一樣，畫面用同一種形狀處理，存的時候原樣送回去 */
 export type DiskDraft = Record<string, string | boolean>;
 
-interface Disk {
+export interface Disk {
   key: DiskKey;
   name: string;
   /** 檢查時的代號；夸克是最早做的，不用帶 */

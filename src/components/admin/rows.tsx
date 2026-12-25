@@ -169,7 +169,7 @@ export const Row = ({
   </div>
 );
 
-/** 名單上撥了就生效的開關：先換畫面再送，沒成功就換回來 */
+/** 名單上撥了就生效的開關：先換畫面再送，沒成功就把那一個換回來 */
 export function useAdminRows<T>(
   saved: T[],
   idOf: (row: T) => string,
@@ -177,30 +177,50 @@ export function useAdminRows<T>(
   refresh: () => Promise<void>
 ) {
   const [rows, setRows] = useState(saved);
-  const latest = useRef(saved);
-  latest.current = saved;
+  /** 還在送的那幾個開關，送完之前再撥不算。不用 disabled 擋，鍵盤的焦點才不會跑掉 */
+  const sending = useRef(new Set<string>());
   const writing = useRef(0);
-  useEffect(() => setRows(saved), [saved]);
+  // 連續撥好幾個時，等最後一個存完才重讀、才換，畫面才不會跳回去又跳過來
+  useEffect(() => {
+    if (!writing.current) setRows(saved);
+  }, [saved]);
 
-  const call = async (body: Record<string, unknown>, failed?: string) => {
+  const call = async (
+    body: Record<string, unknown>,
+    failed?: string,
+    onSent?: (done: boolean) => void
+  ) => {
     writing.current += 1;
     const data = await postAdmin(url, body, failed);
     writing.current -= 1;
-    if (!data) setRows(latest.current);
-    // 連續撥好幾個時，等最後一個存完才重讀，畫面才不會跳回去又跳過來
+    onSent?.(!!data);
     if (!writing.current) await refresh();
     return data;
   };
 
-  const flip = (
-    id: string,
-    patch: Partial<T>,
-    body: Record<string, unknown>
-  ) => {
-    setRows((prev) =>
-      prev.map((row) => (idOf(row) === id ? { ...row, ...patch } : row))
-    );
-    return call(body);
+  const flip = (row: T, patch: Partial<T>, body: Record<string, unknown>) => {
+    const id = idOf(row);
+    const fields = Object.keys(patch) as (keyof T)[];
+    const key = `${id} ${fields}`;
+    if (sending.current.has(key)) return;
+    sending.current.add(key);
+    const put = (change: Partial<T>) =>
+      setRows((prev) =>
+        prev.map((other) =>
+          idOf(other) === id ? { ...other, ...change } : other
+        )
+      );
+    put(patch);
+    void call(body, undefined, (done) => {
+      sending.current.delete(key);
+      if (!done) {
+        put(
+          Object.fromEntries(
+            fields.map((field) => [field, row[field]])
+          ) as Partial<T>
+        );
+      }
+    });
   };
 
   return { rows, call, flip };
@@ -216,10 +236,15 @@ export function useOrder<T>(rows: T[], idOf: (row: T) => string) {
     return [...rows].sort((a, b) => place(a) - place(b));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, order]);
+  const moved = sorted.some((row, index) => row !== rows[index]);
+  // 存好又重讀到了才忘掉；沒讀到就留著，拖好的才不會跳回去
+  useEffect(() => {
+    if (!moved) setOrder(null);
+  }, [moved]);
 
   return {
     sorted,
-    moved: sorted.some((row, index) => row !== rows[index]),
+    moved,
     move: (from: number, to: number) =>
       setOrder(arrayMove(sorted.map(idOf), from, to)),
     reset: () => setOrder(null),

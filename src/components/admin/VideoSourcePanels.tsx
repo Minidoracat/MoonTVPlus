@@ -23,7 +23,7 @@ import {
   toast,
 } from '@/components/ui';
 
-import { FormSheet } from './kit';
+import { FormSheet, leave } from './kit';
 import { Grip, SortArea, SortRow } from './rows';
 
 type VideoSource = AdminConfig['SourceConfig'][number];
@@ -46,6 +46,7 @@ export function CheckSheet({
       title='檢查來源'
       action='開始檢查'
       icon={Activity}
+      quick
       onClose={onClose}
       onSubmit={async () => {
         if (!title.trim()) return false;
@@ -276,6 +277,7 @@ export function WeightSheet({
     }));
   const [list, setList] = useState(saved);
   const [busy, setBusy] = useState(false);
+  const edited = JSON.stringify(list) !== JSON.stringify(saved());
   const scored = (rows: typeof list) =>
     rows.map((row, index) => ({ ...row, weight: suggest(index, rows.length) }));
   const onWeight = useCallback(
@@ -290,7 +292,7 @@ export function WeightSheet({
     <Sheet
       open
       wide
-      onClose={onClose}
+      onClose={() => void leave(edited, onClose)}
       title='調整先後順序'
       sub='分數越高越先用，0 到 100 分'
       foot={
@@ -381,10 +383,10 @@ export function SpecialSheet({
   onSave: (keys: string[]) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const [picked, setPicked] = useState(
-    () =>
-      new Set(sources.map(({ key }) => key).filter((k) => value.includes(k)))
-  );
+  const saved = sources.map(({ key }) => key).filter((k) => value.includes(k));
+  const [picked, setPicked] = useState(() => new Set(saved));
+  const edited =
+    picked.size !== saved.length || saved.some((key) => !picked.has(key));
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
@@ -412,7 +414,7 @@ export function SpecialSheet({
     <Sheet
       open
       wide
-      onClose={onClose}
+      onClose={() => void leave(edited, onClose)}
       title='特殊來源'
       foot={
         <Btn kind='p' busy={busy} onClick={save}>

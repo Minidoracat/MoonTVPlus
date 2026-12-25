@@ -129,8 +129,8 @@ export function useDraft<T extends object>(saved: T, part?: string) {
     changes: (Object.keys(draft) as (keyof T)[]).filter(changed).length,
     changed,
     reset,
-    /** 存好了：現在的樣子就是存過的樣子。重讀設定之前呼叫 */
-    settle: () => setState((prev) => ({ ...prev, base: prev.draft })),
+    /** 存好了：送出去的那份就是存過的樣子，等的時候又改的還算沒存。重讀設定之前呼叫 */
+    settle: (sent = draft) => setState((prev) => ({ ...prev, base: sent })),
   };
 }
 
@@ -260,6 +260,21 @@ export const okToSave = async (changed: boolean, result?: TestResult) =>
     no: '先不儲存',
     yes: '直接儲存',
   });
+
+/** 改到一半要關面板先問 */
+export const leave = async (dirty: boolean, close: () => void) => {
+  if (
+    !dirty ||
+    (await confirmBox({
+      title: '改過的還沒儲存',
+      text: '關掉的話，剛才改的不會留下。',
+      yes: '不儲存，關掉',
+      no: '留在這裡',
+    }))
+  ) {
+    close();
+  }
+};
 
 /** 給看得懂的人查的原文 */
 export const Detail = ({ children }: { children: ReactNode }) => (
@@ -705,11 +720,12 @@ export const bind = <T extends object>(
   };
 };
 
-/** 填幾格再送出的面板，按 Enter 也行。onSubmit 回 true 就關掉 */
+/** 填幾格再送出的面板，按 Enter 也行。onSubmit 回 true 就關掉，填到一半要關會先問 */
 export function FormSheet({
   title,
   action,
   icon,
+  quick,
   onClose,
   onSubmit,
   children,
@@ -718,16 +734,19 @@ export function FormSheet({
   /** 下面那顆按鈕的字 */
   action: string;
   icon?: LucideIcon;
+  /** 填的不是要存的東西，關掉不用問 */
+  quick?: boolean;
   onClose: () => void;
   onSubmit: () => Promise<boolean>;
   children: ReactNode;
 }) {
   const form = useRef<HTMLFormElement>(null);
+  const edited = useRef(false);
   const [busy, setBusy] = useState(false);
   return (
     <Sheet
       open
-      onClose={onClose}
+      onClose={() => void leave(!quick && edited.current, onClose)}
       title={title}
       foot={
         <Btn
@@ -742,6 +761,9 @@ export function FormSheet({
     >
       <form
         ref={form}
+        onChange={() => {
+          edited.current = true;
+        }}
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy) return;

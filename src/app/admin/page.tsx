@@ -115,6 +115,7 @@ import {
   WebLiveSheet,
 } from '@/components/admin/ListPanels';
 import {
+  type Disk,
   type DiskCheck,
   type DiskDraft,
   type DiskKey,
@@ -122,6 +123,7 @@ import {
   NET_DISKS,
   NetDiskGuide,
 } from '@/components/admin/NetDisks';
+import { syncServerNames } from '@/components/admin/openlist-names';
 import OpenListVideos from '@/components/admin/openlist-videos';
 import {
   type RegistrationSettings,
@@ -327,13 +329,11 @@ const OpenListServerFold = ({
   server,
   open,
   onChange,
-  onRename,
   onRemove,
 }: {
   server: OpenListServer;
   open: boolean;
   onChange: (patch: Partial<OpenListServer>) => void;
-  onRename: () => void;
   onRemove: () => void;
 }) => {
   const { name, url, username, password } = server;
@@ -365,7 +365,6 @@ const OpenListServerFold = ({
           value={name}
           autoFocus={server.fresh}
           onChange={(event) => onChange({ name: event.target.value })}
-          onBlur={onRename}
         />
         <Field
           label='伺服器網址'
@@ -508,44 +507,27 @@ const OpenListConfigComponent = ({
   const nextId = (rows: { id: number }[]) =>
     Math.max(-1, ...rows.map((row) => row.id)) + 1;
 
-  // 伺服器改名後，用到它的資料夾一起換成新名稱
-  const rename = ({ id, was, name: typed }: OpenListServer) => {
-    const name = typed.trim();
-    const taken = [
-      MAIN_SOURCE_NAME,
-      ...servers.filter((item) => item.id !== id).map((item) => item.was),
-    ];
-    if (!name || name === was || name.includes('@') || taken.includes(name)) {
-      return;
-    }
-    const move = (path: string) =>
-      was && path.startsWith(`${was}@`)
-        ? `${name}${path.slice(was.length)}`
-        : path;
-    set({
-      servers: servers.map((item) =>
-        item.id === id ? { ...item, was: name } : item
-      ),
-      folders: folders.map(move),
-      offline: move(draft.offline),
-      rules: rules.map((rule) => ({ ...rule, path: move(rule.path) })),
-    });
-  };
-
-  const removeServer = ({ id, was }: OpenListServer) => {
+  const removeServer = ({ id, was, name }: OpenListServer) => {
     const used = [...folders, draft.offline, ...rules.map((rule) => rule.path)];
     if (was && used.some((path) => path.startsWith(`${was}@`))) {
-      toast(`還有資料夾放在「${was}」，先把那些資料夾換到別台`, { bad: true });
+      toast(`還有資料夾放在「${name.trim() || was}」，先把那些資料夾換到別台`, {
+        bad: true,
+      });
       return;
     }
     set({ servers: servers.filter((item) => item.id !== id) });
   };
 
-  const findProblem = () => {
+  const findProblem = ({
+    folders,
+    offline,
+    servers,
+    rules,
+  }: typeof draft) => {
     if (draft.enabled && !ready) {
       return '要開放私人影庫，先填主要伺服器的網址、帳號和密碼';
     }
-    if ([...folders, draft.offline].some((path) => !openListPathOf(path))) {
+    if ([...folders, offline].some((path) => !openListPathOf(path))) {
       return '有資料夾的路徑沒填，放在最上層就填 /';
     }
     const names = servers.map((server) => server.name.trim());
@@ -576,12 +558,15 @@ const OpenListConfigComponent = ({
   };
 
   const handleSave = async () => {
-    const problem = findProblem();
+    // 改名後沒關面板就直接按儲存，路徑也要一起換
+    const next = syncServerNames(draft);
+    const problem = findProblem(next);
     if (problem) {
       toast(problem, { bad: true });
       return;
     }
     if (!(await okToSave(changed('url'), test.result))) return;
+    set(next);
     await run('save', '沒有儲存成功', async () => {
       await sendJson('/api/admin/openlist', {
         action: 'save',
@@ -589,19 +574,19 @@ const OpenListConfigComponent = ({
         URL: draft.url,
         Username: draft.username,
         Password: draft.password,
-        RootPaths: folders,
-        ExtraSources: servers.map((server) => ({
+        RootPaths: next.folders,
+        ExtraSources: next.servers.map((server) => ({
           name: server.name.trim(),
           url: server.url.trim(),
           username: server.username.trim(),
           password: server.password,
         })),
-        OfflineDownloadPath: draft.offline,
+        OfflineDownloadPath: next.offline,
         ScanInterval: Number(draft.interval),
         ScanMode: draft.mode,
         DisableVideoPreview: draft.original,
         PathMeta: Object.fromEntries(
-          rules.map((rule) => {
+          next.rules.map((rule) => {
             const minutes = Number(rule.minutes);
             return [
               rule.path.trim(),
@@ -618,7 +603,7 @@ const OpenListConfigComponent = ({
           })
         ),
       });
-      settle();
+      settle(next);
       setSheet(null);
       toast('已經儲存');
       await refreshConfig();
@@ -827,7 +812,10 @@ const OpenListConfigComponent = ({
 
       <Sheet
         open={sheet === 'servers'}
-        onClose={() => setSheet(null)}
+        onClose={() => {
+          set(syncServerNames(draft));
+          setSheet(null);
+        }}
         title='備用伺服器'
         wide
         foot={saveInSheet}
@@ -842,7 +830,6 @@ const OpenListConfigComponent = ({
               server={server}
               open={index === 0 || !!server.fresh}
               onChange={(patch) => setServer(server.id, patch)}
-              onRename={() => rename(server)}
               onRemove={() => removeServer(server)}
             />
           ))}
@@ -1015,20 +1002,23 @@ const NetDiskConfigComponent = ({
       ) as Record<DiskKey, DiskDraft>,
     [config]
   );
-  const [edits, setEdits] = useState<Partial<Record<DiskKey, DiskDraft>>>({});
-  const [checks, setChecks] = useState<Partial<Record<DiskKey, DiskCheck>>>({});
-  const [checking, setChecking] = useState<DiskKey[]>([]);
+  const { draft, set, changes, changed, reset, settle } = useDraft(saved);
+  /** of 是檢查的那份內容：後來又改過，結果就不算數。沒有 result 是還在檢查 */
+  const [checks, setChecks] = useState<
+    Partial<Record<DiskKey, { of: string; result?: DiskCheck }>>
+  >({});
   const [saving, setSaving] = useState(false);
 
-  const draftOf = (key: DiskKey) => ({ ...saved[key], ...edits[key] });
-  const dirty = NET_DISKS.filter(({ key }) =>
-    Object.entries(edits[key] ?? {}).some(
-      ([name, value]) => saved[key][name] !== value
-    )
-  );
+  const contentOf = ({ key, fields }: Disk) =>
+    JSON.stringify(fields.map((field) => draft[key][field.key]));
+  const checkOf = (disk: Disk) => {
+    const last = checks[disk.key];
+    return last?.of === contentOf(disk) ? last : undefined;
+  };
 
-  const check = async (disk: (typeof NET_DISKS)[number]) => {
-    setChecking((prev) => [...prev, disk.key]);
+  const check = async (disk: Disk) => {
+    const of = contentOf(disk);
+    setChecks((prev) => ({ ...prev, [disk.key]: { of } }));
     let result: DiskCheck;
     try {
       const response = await fetch('/api/admin/netdisk', {
@@ -1037,7 +1027,7 @@ const NetDiskConfigComponent = ({
         body: JSON.stringify({
           action: 'validate',
           provider: disk.provider,
-          [disk.key]: draftOf(disk.key),
+          [disk.key]: draft[disk.key],
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -1048,19 +1038,21 @@ const NetDiskConfigComponent = ({
     } catch {
       result = { ok: false, text: '連不上伺服器，看看網路再試一次' };
     }
-    setChecks((prev) => ({ ...prev, [disk.key]: result }));
-    setChecking((prev) => prev.filter((key) => key !== disk.key));
+    // 等的時候又改過、重新檢查了，就不要蓋掉新的
+    setChecks((prev) =>
+      prev[disk.key]?.of === of ? { ...prev, [disk.key]: { of, result } } : prev
+    );
     return result.ok;
   };
 
   const save = async () => {
     // 開放了、改過、又還沒檢查過的，先提醒
-    const risky = dirty.filter(
+    const risky = NET_DISKS.filter(
       (disk) =>
-        draftOf(disk.key).Enabled &&
-        !checks[disk.key]?.ok &&
+        draft[disk.key].Enabled &&
+        !checkOf(disk)?.result?.ok &&
         disk.fields.some(
-          ({ key }) => draftOf(disk.key)[key] !== saved[disk.key][key]
+          ({ key }) => draft[disk.key][key] !== saved[disk.key][key]
         )
     );
     if (risky.length) {
@@ -1084,12 +1076,12 @@ const NetDiskConfigComponent = ({
     setSaving(true);
     const done = await postAdmin('/api/admin/netdisk', {
       action: 'save',
-      ...Object.fromEntries(NET_DISKS.map(({ key }) => [key, draftOf(key)])),
+      ...draft,
     });
     if (done) {
-      await refreshConfig();
-      setEdits({});
+      settle();
       toast('已經儲存');
+      await refreshConfig();
     }
     setSaving(false);
   };
@@ -1114,32 +1106,22 @@ const NetDiskConfigComponent = ({
               <DiskFold
                 key={disk.key}
                 disk={disk}
-                draft={draftOf(disk.key)}
-                dirty={dirty.includes(disk)}
-                check={checks[disk.key]}
-                busy={checking.includes(disk.key)}
+                draft={draft[disk.key]}
+                dirty={changed(disk.key)}
+                check={checkOf(disk)?.result}
+                busy={!!checkOf(disk) && !checkOf(disk)?.result}
                 open={index === 0}
-                onChange={(patch) => {
-                  setEdits((prev) => ({
-                    ...prev,
-                    [disk.key]: { ...prev[disk.key], ...patch },
-                  }));
-                  // 帳號或 Cookie 改了，剛才的檢查就不算數
-                  if (disk.fields.some(({ key }) => key in patch)) {
-                    setChecks((prev) => ({ ...prev, [disk.key]: undefined }));
-                  }
-                }}
+                onChange={(patch) =>
+                  set({ [disk.key]: { ...draft[disk.key], ...patch } })
+                }
                 onCheck={() => check(disk)}
               />
             ))}
             <SaveBar
-              changes={dirty.length}
+              changes={changes}
               busy={saving}
               onSave={save}
-              onReset={() => {
-                setEdits({});
-                setChecks({});
-              }}
+              onReset={reset}
             />
           </div>
           <NetDiskGuide />
@@ -1220,12 +1202,8 @@ const EmbyConfigComponent = ({
   const checkAll = useRef(() => sources.forEach(checkSource));
   useEffect(() => checkAll.current(), []);
 
-  const save = async (next: EmbySource[]) => {
-    await sendJson('/api/admin/config', {
-      ...config,
-      EmbyConfig: { Sources: next },
-    });
-  };
+  const save = (next: EmbySource[]) =>
+    sendJson('/api/admin/config', { EmbyConfig: { Sources: next } });
 
   const edit = (item: EmbySource) =>
     editing.open(
@@ -1271,8 +1249,10 @@ const EmbyConfigComponent = ({
     }
     if (!(await okToSave(editing.changed('ServerURL'), test.result))) return;
     await run('source', '沒有儲存成功', async () => {
+      // 編輯到一半，前面的可能被刪掉，位置會變；自己被刪掉了就加回最後面
+      const at = sources.findIndex((other) => other.key === item.key);
       const next = [...sources];
-      next[editing.at < 0 ? sources.length : editing.at] = item;
+      next[at < 0 ? sources.length : at] = item;
       await save(next);
       editing.done();
       toast(`已經儲存「${item.name}」`);
@@ -1459,6 +1439,7 @@ const EmbyConfigComponent = ({
                       <Btn
                         sm
                         aria-label={`編輯${item.name}`}
+                        disabled={!!busy}
                         onClick={() => edit(item)}
                       >
                         編輯
@@ -1501,7 +1482,7 @@ const EmbyConfigComponent = ({
                 <Btn sm onClick={() => checkSource(item)}>
                   重新測試
                 </Btn>
-                <Btn sm onClick={() => edit(item)}>
+                <Btn sm disabled={!!busy} onClick={() => edit(item)}>
                   改網址
                 </Btn>
                 <Detail>{results[item.key]?.sub}</Detail>
@@ -1516,6 +1497,7 @@ const EmbyConfigComponent = ({
             icon={Eraser}
             name='清除快取'
             sub='封面或片名沒更新時用，會重新抓一次'
+            disabled={!!busy}
             onClick={() => void clearCache()}
           />
           {owner && (
@@ -1523,6 +1505,7 @@ const EmbyConfigComponent = ({
               icon={FileDown}
               name='匯出設定'
               sub='存成檔案，搬家或備份用。只有站長看得到'
+              disabled={!!busy}
               onClick={() => void exportSources()}
             />
           )}
@@ -1531,6 +1514,7 @@ const EmbyConfigComponent = ({
               icon={FileUp}
               name='匯入設定'
               sub='代號一樣的會被取代，其他的會加進來。只有站長看得到'
+              disabled={!!busy}
               onClick={() => file.current?.click()}
             />
           )}
@@ -1589,6 +1573,7 @@ const EmbyConfigComponent = ({
               kind='p'
               wide
               busy={busy === 'source'}
+              disabled={!!busy}
               onClick={() => void saveSource()}
             >
               儲存
@@ -1768,9 +1753,12 @@ const nameList = (rows: { name: string }[]) =>
 const VideoSourceConfig = ({
   config,
   refreshConfig,
+  owner,
 }: {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
+  /** 設定檔只有站長能改 */
+  owner: boolean;
 }) => {
   const params = useSearchParams();
   const only = params.get('p') || 'all';
@@ -1828,11 +1816,19 @@ const VideoSourceConfig = ({
     );
 
   const turn = async (rows: DataSource[], on: boolean) => {
-    const keys = rows.map((source) => source.key);
+    const what = on ? '啟用' : '停用';
+    // 只送真的要改的，按「復原」才不會動到原本就是這樣的
+    const keys = rows
+      .filter((source) => !!source.disabled === on)
+      .map((source) => source.key);
+    if (!keys.length) {
+      toast(`選的來源本來就${what}了`);
+      return;
+    }
     const act = on ? 'batch_enable' : 'batch_disable';
     const undo = on ? 'batch_disable' : 'batch_enable';
     if (!(await call({ action: act, keys }))) return;
-    toast(`${on ? '啟用' : '停用'}了 ${keys.length} 個來源`, {
+    toast(`${what}了 ${keys.length} 個來源`, {
       act: '復原',
       onAct: () => call({ action: undo, keys }),
     });
@@ -1846,7 +1842,9 @@ const VideoSourceConfig = ({
     );
     const kept = [
       file.length > 0 &&
-        `${nameList(file)}寫在設定檔裡，不會刪；要刪請到設定檔改。`,
+        `${nameList(file)}寫在設定檔裡，不會刪；${
+          owner ? '要刪請到設定檔改' : '要刪請站長改設定檔'
+        }。`,
       bridge.length > 0 && `${nameList(bridge)}在 TVBox 橋接管理，不會刪。`,
     ]
       .filter(Boolean)
@@ -1887,16 +1885,27 @@ const VideoSourceConfig = ({
     const action = editing ? 'update' : 'add';
     if (!(await call({ action, key, name, api, detail }))) return false;
     // 這兩個開關各有自己的動作，有改才送
-    let switched = true;
-    if (!!draft.proxyMode !== !!editing?.proxyMode) {
-      switched = !!(await call({ action: 'toggle_proxy_mode', key }));
+    const missed: string[] = [];
+    const proxyMode = !!draft.proxyMode;
+    if (
+      proxyMode !== !!editing?.proxyMode &&
+      !(await call({ action: 'toggle_proxy_mode', key, proxyMode }))
+    ) {
+      missed.push('「經由伺服器」');
     }
-    if (!!draft.disabled !== !!editing?.disabled) {
-      const flipped = draft.disabled ? 'disable' : 'enable';
-      switched = !!(await call({ action: flipped, key })) && switched;
+    if (
+      !!draft.disabled !== !!editing?.disabled &&
+      !(await call({ action: draft.disabled ? 'disable' : 'enable', key }))
+    ) {
+      missed.push('「啟用」');
     }
-    if (editing && editing.api === api) {
-      if (switched) toast('已經儲存');
+    if (missed.length) {
+      toast(
+        `「${name}」存好了，但${missed.join('和')}沒有改到，按「編輯」再改一次`,
+        { bad: true }
+      );
+    } else if (editing && editing.api === api) {
+      toast('已經儲存');
     } else {
       toast(
         `${editing ? '網址改過了' : '新增好了'}，檢查一次才知道能不能用`,
@@ -1953,9 +1962,9 @@ const VideoSourceConfig = ({
         checked={!!source.proxyMode}
         onChange={(proxyMode) =>
           flip(
-            source.key,
+            source,
             { proxyMode },
-            { action: 'toggle_proxy_mode', key: source.key }
+            { action: 'toggle_proxy_mode', key: source.key, proxyMode }
           )
         }
       />
@@ -1998,13 +2007,15 @@ const VideoSourceConfig = ({
           checked={!source.disabled}
           onChange={(on) =>
             flip(
-              source.key,
+              source,
               { disabled: !on },
               { action: on ? 'enable' : 'disable', key: source.key }
             )
           }
         />,
-        source.from === 'config' ? (
+        source.from === 'config' && !bridge && !owner ? (
+          <span className='ui-dim'>寫在設定檔裡，要請站長改</span>
+        ) : source.from === 'config' ? (
           <Btn
             sm
             kind='q'
@@ -2109,12 +2120,7 @@ const VideoSourceConfig = ({
                 bad.some((source) => !source.disabled) && (
                   <Btn
                     sm
-                    onClick={() =>
-                      turn(
-                        bad.filter((source) => !source.disabled),
-                        false
-                      )
-                    }
+                    onClick={() => turn(bad, false)}
                   >
                     停用連不上的來源
                   </Btn>
@@ -2159,11 +2165,12 @@ const VideoSourceConfig = ({
               <Btn icon={Plus} onClick={() => setPanel('new')}>
                 新增來源
               </Btn>
-              <Btn href='/admin?s=file'>去設定檔貼上一整份</Btn>
+              {owner && <Btn href='/admin?s=file'>去設定檔貼上一整份</Btn>}
             </>
           }
         >
-          要有來源，才搜尋得到影片。可以一個一個加，或在設定檔一次貼上全部。
+          要有來源，才搜尋得到影片。可以一個一個加，或
+          {owner ? '' : '請站長'}在設定檔一次貼上全部。
         </Empty>
       ) : (
         <>
@@ -2469,7 +2476,7 @@ const CategoryConfig = ({
           checked={!category.disabled}
           onChange={(on) =>
             flip(
-              idOf(category),
+              category,
               { disabled: !on },
               {
                 action: on ? 'enable' : 'disable',
@@ -2545,7 +2552,6 @@ const CategoryConfig = ({
                 setSaving(true);
                 const order = sorted.map(idOf);
                 if (await call({ action: 'sort', order })) {
-                  reset();
                   toast('已經儲存新的順序');
                 }
                 setSaving(false);
@@ -2685,7 +2691,19 @@ const VideoSourceScriptLab = () => {
   ) => {
     setBusy(name);
     const done = await postAdmin('/api/admin/source-script', body, failed);
-    if (done) await load();
+    const item: StandaloneSourceScript | undefined = done?.item;
+    if (item) {
+      // 有回那一支就直接換上，不用整份重讀；沒讀到時，剛存的才不會變回舊的
+      setData(
+        (prev) =>
+          prev && {
+            ...prev,
+            items: [item, ...prev.items.filter(({ id }) => id !== item.id)],
+          }
+      );
+    } else if (done) {
+      await load();
+    }
     setBusy('');
     return done;
   };
@@ -3062,29 +3080,23 @@ const VideoSourceScriptLab = () => {
           />
         </List>
         <List title='這支腳本'>
-          <Li
-            icon={Eraser}
-            name='清空編輯區'
-            sub={
-              current ? '已經儲存的版本不受影響' : '換回剛新增時的範本'
-            }
-            onClick={() => {
-              setMore(false);
-              setDraft({
-                key: '',
-                name: '',
-                description: '',
-                code: data?.template ?? '',
-              });
-            }}
-          />
-          {current && (
+          {current ? (
             <Li
               icon={Trash2}
               name={<span className='ui-bad-t'>刪除「{current.name}」…</span>}
               onClick={() => {
                 setMore(false);
                 remove();
+              }}
+            />
+          ) : (
+            <Li
+              icon={RotateCcw}
+              name='換回範本'
+              sub='程式變回剛新增時的樣子，名稱和代號會留著'
+              onClick={() => {
+                setMore(false);
+                setDraft({ ...draft, code: saved.code });
               }}
             />
           )}
@@ -4409,10 +4421,10 @@ const XiaoyaConfigComponent = ({
   const { busy, run } = useTask();
   const login = {
     ServerURL: draft.serverURL,
-    // 伺服器有金鑰就先用金鑰，選帳號密碼時要清掉
+    // 只送選的那一種，另一種清掉。兩種都有時伺服器會先用金鑰；金鑰留空就不登入
     Token: draft.login === 'token' ? draft.token : '',
-    Username: draft.username,
-    Password: draft.password,
+    Username: draft.login === 'account' ? draft.username : '',
+    Password: draft.login === 'account' ? draft.password : '',
   };
   const test = useTest(JSON.stringify(login), '連不上', HOST_HINT);
 
@@ -6052,7 +6064,6 @@ const LiveSourceConfig = ({
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<LiveDataSource | null>(null);
   const [busy, setBusy] = useState('');
-  const [hours, setHours] = useState<string | null>(null);
   useEffect(() => {
     if (openFirst !== 'new') return;
     setAdding(true);
@@ -6066,12 +6077,10 @@ const LiveSourceConfig = ({
     call,
     flip,
   } = useAdminRows(saved, idOf, '/api/admin/live', refreshConfig);
-  const { sorted, moved, move, reset } = useOrder(sources, idOf);
+  const order = useOrder(sources, idOf);
+  const { sorted, moved, move } = order;
   const savedHours = config?.LiveRefreshIntervalHours || 12;
-  const newHours =
-    hours === null
-      ? savedHours
-      : Math.max(1, Math.round(Number(hours)) || savedHours);
+  const timing = useDraft({ hours: String(savedHours) });
   const channels = sources.reduce(
     (sum, source) => sum + (source.channelNumber || 0),
     0
@@ -6105,22 +6114,18 @@ const LiveSourceConfig = ({
   const saveAll = async () => {
     setBusy('save');
     let done = true;
-    if (newHours !== savedHours) {
-      // 這支會寫回整份設定，要排在存順序前面，不然新的順序會被蓋掉
+    if (timing.changes) {
+      const hours = Math.round(Number(timing.draft.hours)) || savedHours;
       done = !!(await postAdmin('/api/admin/config', {
-        ...config,
-        LiveRefreshIntervalHours: newHours,
+        LiveRefreshIntervalHours: Math.max(1, hours),
       }));
+      if (done) timing.settle();
       if (done && !moved) await refreshConfig();
     }
     if (done && moved) {
       done = !!(await call({ action: 'sort', order: sorted.map(idOf) }));
     }
-    if (done) {
-      reset();
-      setHours(null);
-      toast('已經儲存');
-    }
+    if (done) toast('已經儲存');
     setBusy('');
   };
 
@@ -6129,11 +6134,16 @@ const LiveSourceConfig = ({
     const proxyMode = draft.proxyMode || 'full';
     const action = editing ? 'edit' : 'add';
     if (!(await call({ action, key, name, url, ua, epg }))) return false;
+    // 播放方式有自己的動作，有改才送
     if (
       proxyMode === (editing?.proxyMode || 'full') ||
       (await call({ action: 'set_proxy_mode', key, proxyMode }))
     ) {
       toast(editing ? '已經儲存' : '新增好了');
+    } else {
+      toast(`「${name}」存好了，但「播放方式」沒有改到，按「編輯」再選一次`, {
+        bad: true,
+      });
     }
     return true;
   };
@@ -6170,7 +6180,7 @@ const LiveSourceConfig = ({
         options={LIVE_MODES}
         onChange={(proxyMode) =>
           flip(
-            source.key,
+            source,
             { proxyMode },
             { action: 'set_proxy_mode', key: source.key, proxyMode }
           )
@@ -6211,7 +6221,7 @@ const LiveSourceConfig = ({
           checked={!source.disabled}
           onChange={(on) =>
             flip(
-              source.key,
+              source,
               { disabled: !on },
               { action: on ? 'enable' : 'disable', key: source.key }
             )
@@ -6252,7 +6262,7 @@ const LiveSourceConfig = ({
         <Btn
           icon={RefreshCw}
           busy={busy === 'refresh'}
-          disabled={!sources.length}
+          disabled={!sources.length || !!busy}
           onClick={refreshChannels}
         >
           重新整理頻道
@@ -6292,9 +6302,9 @@ const LiveSourceConfig = ({
             inputMode='numeric'
             min={1}
             step={1}
-            value={hours ?? savedHours}
+            value={timing.draft.hours}
             hint='最少 1 小時'
-            onChange={(event) => setHours(event.target.value)}
+            onChange={(event) => timing.set({ hours: event.target.value })}
           />
         </div>
         <div className='ui-fd'>
@@ -6303,7 +6313,7 @@ const LiveSourceConfig = ({
             <Btn
               icon={CloudDownload}
               busy={busy === 'tvbox'}
-              disabled={!config?.TVBoxBridgeConfig?.Enabled}
+              disabled={!config?.TVBoxBridgeConfig?.Enabled || !!busy}
               onClick={syncTVBox}
             >
               從 TVBox 讀取
@@ -6319,13 +6329,13 @@ const LiveSourceConfig = ({
         </div>
       </section>
       <SaveBar
-        changes={Number(moved) + Number(newHours !== savedHours)}
-        save={moved && newHours === savedHours ? '儲存順序' : '儲存'}
-        busy={busy === 'save'}
+        changes={Number(moved) + timing.changes}
+        save={moved && !timing.changes ? '儲存順序' : '儲存'}
+        busy={!!busy}
         onSave={saveAll}
         onReset={() => {
-          reset();
-          setHours(null);
+          order.reset();
+          timing.reset();
         }}
       />
 
@@ -6347,9 +6357,12 @@ const LiveSourceConfig = ({
 const WebLiveConfig = ({
   config,
   refreshConfig,
+  owner,
 }: {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
+  /** 設定檔只有站長能改 */
+  owner: boolean;
 }) => {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<WebLiveRoom | null>(null);
@@ -6402,7 +6415,7 @@ const WebLiveConfig = ({
           checked={!room.disabled}
           onChange={(on) =>
             flip(
-              room.key,
+              room,
               { disabled: !on },
               { action: on ? 'enable' : 'disable', key: room.key }
             )
@@ -6468,11 +6481,19 @@ const WebLiveConfig = ({
             />
             {rooms.some((room) => room.from === 'config') && (
               <p className='ui-dim'>
-                寫在設定檔裡的直播間，要到
-                <Link className='ui-ab-l' href='/admin?s=file'>
-                  設定檔
-                </Link>
-                修改。
+                寫在設定檔裡的直播間，要
+                {owner ? (
+                  <>
+                    到
+                    <Link className='ui-ab-l' href='/admin?s=file'>
+                      設定檔
+                    </Link>
+                    修改
+                  </>
+                ) : (
+                  '請站長修改'
+                )}
+                。
               </p>
             )}
           </>
@@ -6509,6 +6530,25 @@ const WebLiveConfig = ({
     </>
   );
 };
+
+/** 一般管理員從舊網址或別人給的連結進來時 */
+const OwnerOnly = () => (
+  <>
+    <AdminHead />
+    <Empty
+      icon={ShieldBan}
+      title='只有站長看得到'
+      acts={
+        <Btn kind='p' href='/admin'>
+          回後台首頁
+        </Btn>
+      }
+    >
+      這一項會動到整個網站，要改的話請站長處理。
+    </Empty>
+  </>
+);
+
 function AdminPageClient() {
   const active = useAdminSection();
   /** 有些項目底下還有一頁：漫畫的來源、OpenList 的影片清單 */
@@ -6632,8 +6672,8 @@ function AdminPageClient() {
       config && (
         <AdminHome config={config} owner={owner} onReload={fetchConfig} />
       ),
-    file: () => owner && <ConfigFileComponent {...shared} />,
-    video: () => <VideoSourceConfig {...shared} />,
+    file: () => (owner ? <ConfigFileComponent {...shared} /> : <OwnerOnly />),
+    video: () => <VideoSourceConfig {...shared} owner={owner} />,
     script: () => <VideoSourceScriptLab />,
     tvbox: () => <TVBoxBridgeAdminComponent {...shared} />,
     live: () => <LiveSourceConfig {...shared} />,
@@ -6664,7 +6704,7 @@ function AdminPageClient() {
         <SuwayomiConfigComponent {...shared} />
       ),
     books: () => <OPDSConfigComponent {...shared} />,
-    weblive: () => <WebLiveConfig {...shared} />,
+    weblive: () => <WebLiveConfig {...shared} owner={owner} />,
     openlist: () =>
       page === 'list' ? (
         <OpenListVideos {...shared} />
@@ -6682,7 +6722,11 @@ function AdminPageClient() {
     cat: () => <CategoryConfig {...shared} />,
     ad: () => <CustomAdFilterConfig {...shared} />,
     data: () =>
-      owner && <DataMigration onRefreshConfig={refreshConfigAndUsers} />,
+      owner ? (
+        <DataMigration onRefreshConfig={refreshConfigAndUsers} />
+      ) : (
+        <OwnerOnly />
+      ),
   };
 
   let body: React.ReactNode = (sections[active] ?? sections.home)();

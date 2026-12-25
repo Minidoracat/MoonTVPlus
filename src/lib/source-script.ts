@@ -529,8 +529,12 @@ export async function saveSourceScript(input: {
     ? registry.items.find((item) => item.id === input.id)
     : undefined;
 
-  if (!existing && registry.items.some((item) => item.key === input.key)) {
-    throw new Error('脚本 Key 已存在');
+  if (
+    registry.items.some(
+      (item) => item.key === input.key && item.id !== existing?.id
+    )
+  ) {
+    throw new Error(`代號「${input.key}」已經有別支腳本在用`);
   }
 
   if (existing) {

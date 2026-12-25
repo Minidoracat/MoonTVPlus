@@ -44,6 +44,26 @@ test.each([
   expect(saved).toEqual({ 'b+1': { ...record, index: 6 } });
 });
 
+test('一直存不進去的時候，不會先把舊的刪掉', async () => {
+  jest.useFakeTimers();
+  Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
+  const { migratePlayRecord, savePlayRecord } = await import('./db.client');
+  const removed: string[] = [];
+  global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') throw new Error('斷線');
+    removed.push(url);
+    return { ok: true, status: 200 } as Response;
+  }) as typeof fetch;
+
+  await migratePlayRecord('c', '1', 'd', '1', record);
+  await settle();
+  await savePlayRecord('d', '1', { ...record, index: 6 });
+  jest.advanceTimersByTime(3000);
+  await settle();
+  jest.useRealTimers();
+  expect(removed).toEqual([]);
+});
+
 test('換過去又馬上換回來，前一次最後的刪除不會刪掉剛搬回來的紀錄', async () => {
   Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
   const { migratePlayRecord } = await import('./db.client');

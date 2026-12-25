@@ -510,7 +510,10 @@ function TVPlayClient() {
     setButton('play');
     setSeek(null);
     // 自己選了集數，之後就照這一集記；原本看到哪裡的那筆留著
-    if (kept) movingRef.current = null;
+    if (kept && detail) {
+      movingRef.current = null;
+      syncUrl(detail, null);
+    }
     setKept(null);
     // 最後一集播到片尾、或選到正在看的那一集：不要從頭來
     if (index === episodeIndex) return;

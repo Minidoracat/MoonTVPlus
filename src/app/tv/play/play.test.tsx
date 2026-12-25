@@ -205,6 +205,23 @@ it('換到集數少的來源又自己選別集，原本看到哪裡的那筆留�
   ]);
 });
 
+it('先播最後一集時又選了這一集，重新整理不會跳回原本那一集', async () => {
+  window.history.replaceState({}, '', '/tv/play?source=a&id=7&title=長片');
+  await open(65);
+  await play(601);
+  openPane();
+  await pick({ ...sourceOf(3), source: 'b' });
+  await play(30);
+  await act(() => new Promise((done) => setTimeout(done, 350)));
+  expect(window.location.search).toContain('index=39');
+  fireEvent.click(screen.getByRole('button', { name: '選集' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /第 3 集/ }));
+  });
+  await act(() => new Promise((done) => setTimeout(done, 350)));
+  expect(window.location.search).not.toMatch(/index=|from=|[?&]t=/);
+});
+
 it('先播別集時重新整理，還是從原本看到的那一集接，也還搬得走', async () => {
   window.history.replaceState({}, '', '/tv/play?source=a&id=7&title=長片');
   const page = await open(65);

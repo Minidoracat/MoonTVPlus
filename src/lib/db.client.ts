@@ -1051,15 +1051,8 @@ const keepDuanju = (record: PlayRecord, previous?: PlayRecord): PlayRecord =>
     ? { ...record, is_duanju: true }
     : record;
 
-/** 每一筆紀錄最後是哪一次動的 */
-const lastTurns = new Map<string, object>();
-
-/** 說好這幾筆由這一次來寫。連線不好、過幾秒才補寫時，用回傳的函式看是不是又被後來的動過 */
-const takeTurn = (...keys: string[]) => {
-  const turn = {};
-  keys.forEach((key) => lastTurns.set(key, turn));
-  return (key: string) => lastTurns.get(key) === turn;
-};
+/** 每一筆觀看紀錄最後要存成什麼，null 是搬走或刪掉了。連線不好、過幾秒才補寫時照這裡，不會寫回舊的 */
+const wantedRecords = new Map<string, PlayRecord | null>();
 
 /**
  * 保存播放记录。
@@ -1081,7 +1074,7 @@ export async function savePlayRecord(
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
-    const latest = takeTurn(key);
+    wantedRecords.set(key, record);
     const sync = () =>
       fetchWithAuth('/api/playrecords', {
         method: 'POST',
@@ -1115,7 +1108,7 @@ export async function savePlayRecord(
       // 后台再尝试补一次，不打断当前播放流程。
       window.setTimeout(() => {
         // 這幾秒又存了新的、或整筆搬走刪掉了，就不能再寫回舊的
-        if (!latest(key)) return;
+        if (wantedRecords.get(key) !== record) return;
         sync().catch((retryErr) => {
           console.warn('播放记录后台重试失败:', retryErr);
         });
@@ -1161,7 +1154,7 @@ export async function deletePlayRecord(
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
-    takeTurn(key);
+    wantedRecords.set(key, null);
     // 立即更新缓存
     const cachedRecords = cacheManager.getCachedPlayRecords() || {};
     delete cachedRecords[key];
@@ -1219,9 +1212,9 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
 
   // 数据库存储模式：一次性乐观更新 + 一次 API 请求
   if (STORAGE_TYPE !== 'localstorage') {
-    takeTurn(...uniqueKeys);
     const cachedRecords = cacheManager.getCachedPlayRecords() || {};
     uniqueKeys.forEach((key) => {
+      wantedRecords.set(key, null);
       delete cachedRecords[key];
     });
     cacheManager.cachePlayRecords(cachedRecords);
@@ -1294,7 +1287,7 @@ export async function migratePlayRecord(
   record = keepDuanju(record, getCachedPlayRecordsSnapshotRaw()[fromKey]);
 
   if (STORAGE_TYPE !== 'localstorage') {
-    const latest = takeTurn(fromKey, toKey);
+    wantedRecords.set(fromKey, null).set(toKey, record);
     const cachedRecords = {
       ...(cacheManager.getCachedPlayRecords() || {}),
     };
@@ -1310,17 +1303,19 @@ export async function migratePlayRecord(
     );
 
     const persistMove = async () => {
-      // 排隊或補做的時候，新的來源又往下看了、或已經換回來了，那一邊就不要動
-      if (latest(toKey)) {
+      // 排隊或補做的時候可能又往下看了，寫最新的那一份；又搬走、刪掉了就不寫
+      const newest = wantedRecords.get(toKey);
+      if (newest) {
         await fetchWithAuth('/api/playrecords', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ key: toKey, record }),
+          body: JSON.stringify({ key: toKey, record: newest }),
         });
       }
-      if (latest(fromKey)) {
+      // 新的確定存好了才刪舊的；已經換回來的不能刪
+      if (!wantedRecords.get(fromKey)) {
         await fetchWithAuth(
           `/api/playrecords?key=${encodeURIComponent(fromKey)}`,
           {

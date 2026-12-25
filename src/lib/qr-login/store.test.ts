@@ -7,10 +7,7 @@ import {
   saveQrLoginSession,
 } from './store';
 
-const newTV = async () => {
-  const session = await createQrLoginSession();
-  return session as typeof session & { code: string };
-};
+const newTV = () => createQrLoginSession();
 /** 現在沒有任何電視在用的號碼 */
 const wrongCode = () => {
   const used = Array.from(qrLoginStore.values(), ({ code }) => code);
@@ -107,8 +104,37 @@ describe('用六位數字讓電視登入', () => {
     );
   });
 
-  it('同時太多台電視就只給 QR 碼', async () => {
-    for (let i = 0; i < 200; i += 1) expect((await newTV()).code).toBeTruthy();
-    expect((await newTV()).code).toBeUndefined();
+  it('電視太多時丟掉最舊、沒人掃的；新的一定有號碼，總數不超過 200', async () => {
+    const scanned = await newTV();
+    await markQrLoginScanned(scanned.token);
+    const oldest = await newTV();
+    const second = await newTV();
+    for (let i = 3; i < 200; i += 1) await newTV();
+    expect((await newTV()).code).toMatch(/^\d{6}$/);
+    expect(qrLoginStore.size).toBe(200);
+    expect(await getQrLoginSession(oldest.token)).toBeNull();
+    expect((await getQrLoginSession(second.token))?.status).toBe('pending');
+    expect((await getQrLoginSession(scanned.token))?.status).toBe('scanned');
+  });
+
+  it('要丟的時候，先丟已經沒用的票', async () => {
+    const oldest = await newTV();
+    for (let i = 1; i < 200; i += 1) {
+      const { token } = await newTV();
+      if (i === 100) {
+        await saveQrLoginSession({ ...oldest, token, status: 'cancelled' });
+      }
+    }
+    await newTV();
+    expect(qrLoginStore.size).toBe(200);
+    expect(await getQrLoginSession(oldest.token)).not.toBeNull();
+  });
+
+  it('按了登入電視卻一直沒來拿，過期後不留手機的登入', async () => {
+    const tv = await newTV();
+    await saveQrLoginSession({ ...tv, status: 'confirmed', authToken: '手機' });
+    jest.advanceTimersByTime(120_000);
+    const late = await getQrLoginSession(tv.token);
+    expect(late).toMatchObject({ status: 'expired', authToken: undefined });
   });
 });

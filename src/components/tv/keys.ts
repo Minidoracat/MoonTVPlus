@@ -32,15 +32,25 @@ const KEYS: Record<string, string> = {
   ArrowLeft: 'left',
   ArrowRight: 'right',
   Enter: 'ok',
+  Select: 'ok',
+  Accept: 'ok',
   Escape: 'back',
   Back: 'back',
   GoBack: 'back',
   BrowserBack: 'back',
+  XF86Back: 'back',
   Backspace: 'back',
   Home: 'home',
 };
-/** 有些電視的返回鍵只給代號：webOS、Tizen */
-const BACK_CODES = [461, 10009];
+/** 有些電視只給代號不給名字。返回：Android、瀏覽器、webOS、Tizen；確定：Enter、Android */
+const CODES: Record<number, string> = {
+  4: 'back',
+  166: 'back',
+  461: 'back',
+  10009: 'back',
+  13: 'ok',
+  23: 'ok',
+};
 
 const FOCUSABLE =
   'a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
@@ -187,11 +197,11 @@ export const moveFocus = (way: Way, smooth = true) => {
   focusTV(next, smooth);
 };
 
-const nameOf = (event: KeyboardEvent) => {
-  if (BACK_CODES.includes(event.keyCode)) return 'back';
-  // 82 是 Android 選單鍵的代號，也是鍵盤的 R：有打出字就不是
-  if (event.key.length > 1 && isTVRemoteMenuKey(event)) return 'menu';
-  return KEYS[event.key] ?? event.key;
+export const nameOf = (event: KeyboardEvent) => {
+  if (KEYS[event.key]) return KEYS[event.key];
+  // 代號跟鍵盤的字會撞（82 是選單鍵，也是 R）：打出一個字的就不看代號
+  if (event.key.length === 1) return event.key;
+  return isTVRemoteMenuKey(event) ? 'menu' : CODES[event.keyCode] ?? event.key;
 };
 
 /** 按鍵的總開關，只掛一次 */
@@ -228,6 +238,11 @@ export const useTVKeyboard = () => {
     // 手機和虛擬遙控器會把同一個事件送三個地方，只處理一次
     let last: Event | null = null;
     let held = 0;
+    // 按著時切到別的程式就收不到放開，不清掉的話回來第一下會沒反應
+    const letGo = () => {
+      window.clearTimeout(held);
+      held = 0;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event === last || event.defaultPrevented) return;
       last = event;
@@ -235,14 +250,29 @@ export const useTVKeyboard = () => {
       const key = nameOf(event);
       const el = active();
       if (isTyping(el)) {
-        // 手機和虛擬遙控器送的確定不會真的送出，這裡代勞
-        if (key === 'ok' && !event.isTrusted) el.form?.requestSubmit();
+        // 只有真的 Enter 瀏覽器會自己送出；手機、虛擬遙控器和別種確定鍵這裡代勞
+        if (key === 'ok' && !(event.isTrusted && event.key === 'Enter')) {
+          el.form?.requestSubmit();
+        }
         if (event.isComposing || key === 'ok' || event.key === 'Backspace') {
           return;
         }
         const { selectionStart: start, selectionEnd: end, value } = el;
         if (key === 'left' && (start ?? 0) > 0) return;
         if (key === 'right' && (end ?? 0) < value.length) return;
+      }
+      if (key === 'Tab') {
+        // 開著面板時只在面板裡繞，不要跑到遮罩後面
+        const top = scope();
+        if (top?.getAttribute('aria-modal') !== 'true') return;
+        event.preventDefault();
+        const all = focusables(top);
+        const at = el ? all.indexOf(el) : -1;
+        const next = event.shiftKey
+          ? all[(at > 0 ? at : all.length) - 1]
+          : all[at + 1] ?? all[0];
+        if (next) focusTV(next);
+        return;
       }
       if (key === 'ok') {
         event.preventDefault();
@@ -259,18 +289,21 @@ export const useTVKeyboard = () => {
       if (event === last || nameOf(event) !== 'ok' || !held) return;
       last = event;
       event.preventDefault();
-      window.clearTimeout(held);
       const short = held > 0;
-      held = 0;
+      letGo();
       if (short) run('ok');
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', letGo);
+    document.addEventListener('visibilitychange', letGo);
     return () => {
-      window.clearTimeout(held);
+      letGo();
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', letGo);
+      document.removeEventListener('visibilitychange', letGo);
     };
   }, [router]);
 };

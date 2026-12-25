@@ -73,7 +73,8 @@ export default function TVPrivatePage() {
   const [found, setFound] = useState<{ url: string; data: Listing } | null>(
     null
   );
-  const [failed, setFailed] = useState(false);
+  /** 哪一個影庫拿不到；記名字，換到別的影庫才不會還說失敗 */
+  const [failedAt, setFailedAt] = useState('');
   const [round, setRound] = useState(0);
 
   const from = enabled?.find((id) => id === search.get('from')) ?? enabled?.[0];
@@ -89,6 +90,7 @@ export default function TVPrivatePage() {
           emby.key
         )}&sortBy=DateCreated&sortOrder=Descending`
       : '';
+  const failed = failedAt !== '' && failedAt === (url || from);
 
   useEffect(() => {
     if (!getAuthInfoFromBrowserCookie()) {
@@ -105,11 +107,11 @@ export default function TVPrivatePage() {
   useEffect(() => {
     if (from !== 'emby' || embys) return undefined;
     const stop = new AbortController();
-    setFailed(false);
+    setFailedAt('');
     getJson<{ sources?: Emby[] }>('/api/emby/sources', stop.signal)
       .then(({ sources }) => setEmbys(sources ?? []))
       .catch(() => {
-        if (!stop.signal.aborted) setFailed(true);
+        if (!stop.signal.aborted) setFailedAt(from);
       });
     return () => stop.abort();
   }, [from, embys, round]);
@@ -117,11 +119,11 @@ export default function TVPrivatePage() {
   useEffect(() => {
     if (!url) return undefined;
     const stop = new AbortController();
-    setFailed(false);
+    setFailedAt('');
     getJson<Listing>(url, stop.signal)
       .then((data) => setFound({ url, data }))
       .catch(() => {
-        if (!stop.signal.aborted) setFailed(true);
+        if (!stop.signal.aborted) setFailedAt(url);
       });
     return () => stop.abort();
   }, [url, round]);

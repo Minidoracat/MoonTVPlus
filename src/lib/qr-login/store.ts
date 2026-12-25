@@ -1,11 +1,13 @@
 import crypto from 'crypto';
 
+import type { AuthInfo } from '@/lib/auth';
+
 export type QrLoginStatus = 'pending' | 'scanned' | 'confirmed' | 'expired' | 'cancelled' | 'used';
 
 export interface QrLoginSession {
   token: string;
   /** 掃不到 QR 碼時在手機上輸入的六位數字 */
-  code?: string;
+  code: string;
   /** 哪個帳號輸入過號碼；別的帳號就不能再用這組 */
   claimedBy?: string;
   status: QrLoginStatus;
@@ -135,12 +137,17 @@ async function deletePersistedQrLoginSession(token: string) {
 const isLive = ({ status, expiresAt }: QrLoginSession) =>
   expiresAt > Date.now() && (status === 'pending' || status === 'scanned');
 
-/** 同時有效的號碼越多越容易矇到，超過就只給 QR 碼 */
-const MAX_LIVE_CODES = 200;
+/** 最多留幾張票。號碼越多越容易矇到；沒登入也能一直要，不設上限會塞滿記憶體 */
+const MAX_SESSIONS = 200;
 
-const newCode = (live: QrLoginSession[]) => {
-  if (live.length >= MAX_LIVE_CODES) return undefined;
-  const taken = new Set(live.map((session) => session.code));
+/** 滿了從小的開始丟：沒用的、沒人掃的、手機正在看的、電視正要來拿的 */
+const worth = ({ status, expiresAt }: QrLoginSession) =>
+  expiresAt > Date.now()
+    ? ['pending', 'scanned', 'confirmed'].indexOf(status) + 1
+    : 0;
+
+const newCode = (kept: QrLoginSession[]) => {
+  const taken = new Set(kept.map((session) => session.code));
   let code: string;
   do {
     code = String(crypto.randomInt(1_000_000)).padStart(6, '0');
@@ -149,12 +156,18 @@ const newCode = (live: QrLoginSession[]) => {
 };
 
 export async function createQrLoginSession(ttlMs = 120_000) {
-  const live = (await cleanupQrLoginSessions()).filter(isLive);
+  const kept = (await cleanupQrLoginSessions()).sort(
+    (a, b) => worth(a) - worth(b) || a.createdAt - b.createdAt
+  );
+  const extra = Math.max(0, kept.length + 1 - MAX_SESSIONS);
+  for (const old of kept.splice(0, extra)) {
+    await deletePersistedQrLoginSession(old.token);
+  }
   const token = crypto.randomBytes(24).toString('base64url');
   const now = Date.now();
   const session: QrLoginSession = {
     token,
-    code: newCode(live),
+    code: newCode(kept),
     status: 'pending',
     createdAt: now,
     expiresAt: now + ttlMs,
@@ -179,8 +192,9 @@ export async function getQrLoginSession(token?: string | null) {
     }
   }
 
-  if (session && session.expiresAt <= Date.now() && session.status !== 'confirmed' && session.status !== 'used') {
+  if (session && session.expiresAt <= Date.now() && session.status !== 'used') {
     session.status = 'expired';
+    session.authToken = undefined;
     await persistQrLoginSession(session);
   }
   return session;
@@ -204,14 +218,26 @@ export async function markQrLoginScanned(token: string) {
   await persistQrLoginSession(session);
 }
 
+/** 誰在用手機。只用密碼的站台不檢查帳號名稱，填什麼都會過，所以全站算同一個人 */
+export const qrLoginUser = ({ username }: AuthInfo) =>
+  (process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage') === 'localstorage'
+    ? 'default'
+    : username || 'default';
+
+/** 送來的東西不是 { token: 文字 } 就是空字串 */
+export const readQrLoginToken = async (request: Request): Promise<string> => {
+  const body = await request.json().catch(() => null);
+  return typeof body?.token === 'string' ? body.token : '';
+};
+
 /** 同一個帳號十分鐘內錯五次就擋，擋到十分鐘滿 */
 const MAX_MISSES = 5;
 const MISS_WINDOW_MS = 10 * 60_000;
-// shortcut: 每台伺服器各自算次數，要多台一起跑時改存到共用的資料庫
+// shortcut: 每台伺服器各自算次數，兩台同時收到同一組號碼也可能都放行；要多台一起跑時改存到共用的資料庫
 const misses = new Map<string, { count: number; until: number }>();
 
 /**
- * 用六位數字找到電視那張票。呼叫前要先確認登入過，username 是輸入的人。
+ * 用六位數字找到電視那張票。呼叫前要先確認登入過，username 是輸入的人（qrLoginUser）。
  * 猜中也不會把錯的次數歸零：不然可以用自己的電視拿新號碼來一直重算。
  */
 export async function claimQrLoginCode(

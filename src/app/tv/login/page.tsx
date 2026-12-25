@@ -13,7 +13,7 @@ import { safePath } from '@/app/login/entry';
 
 interface Ticket {
   token: string;
-  code?: string;
+  code: string;
   endsAt: number;
 }
 
@@ -70,20 +70,25 @@ export default function TVLoginPage() {
   }, [failed, make]);
 
   useEffect(() => {
-    // 手機已經在確認就不換，過期了由下面那段處理
     if (!ticket || step > 0) return undefined;
+    // 只負責倒數。要不要換碼由下面問伺服器：手機可能在最後一秒掃到了
     const timer = window.setInterval(() => {
       const seconds = Math.ceil((ticket.endsAt - Date.now()) / 1000);
-      if (seconds > 0) setLeft(seconds);
-      else void make();
+      setLeft(Math.max(0, seconds));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [ticket, step, make]);
+  }, [ticket, step]);
 
   useEffect(() => {
     if (!ticket) return undefined;
     let alive = true;
     let timer = 0;
+    let scanned = false;
+    const next = () => {
+      // 倒數到了就馬上問，不用等滿兩秒
+      const rest = ticket.endsAt - Date.now();
+      timer = window.setTimeout(poll, rest > 0 ? Math.min(rest, 2000) : 2000);
+    };
     const poll = async () => {
       try {
         const response = await fetch(
@@ -99,19 +104,22 @@ export default function TVLoginPage() {
           router.replace(safePath(redirect, '/tv'));
           return;
         }
-        if (status === 'scanned') setStep(1);
-        else if (status !== 'pending') {
-          const why =
-            status === 'cancelled' ? '手機上按了不要登入' : '時間過了';
-          if (await make()) toast(`${why}，請掃新的碼`);
+        if (status === 'scanned') {
+          scanned = true;
+          setStep(1);
+        } else if (status !== 'pending') {
+          const made = await make();
+          if (made && status === 'cancelled') {
+            toast('手機上按了不要登入，請掃新的碼');
+          } else if (made && scanned) toast('時間過了，請掃新的碼');
           return;
         }
       } catch {
         if (alive) setOffline(true);
       }
-      if (alive) timer = window.setTimeout(poll, 2000);
+      if (alive) next();
     };
-    timer = window.setTimeout(poll, 2000);
+    next();
     return () => {
       alive = false;
       window.clearTimeout(timer);
@@ -200,7 +208,7 @@ export default function TVLoginPage() {
               </>
             )}
           </p>
-          {ticket?.code && step === 0 && (
+          {ticket && step === 0 && (
             <p className='ui-tv-note'>
               掃不到就在手機打開{' '}
               <span className='ui-tv-url'>{window.location.host}/tv-code</span>

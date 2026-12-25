@@ -9,13 +9,15 @@ export async function GET(request: NextRequest) {
   const session = await getQrLoginSession(token);
   if (!session) return NextResponse.json({ status: 'expired' });
 
-  if (session.status === 'confirmed' && session.authToken) {
+  const { authToken } = session;
+  if (session.status === 'confirmed' && authToken) {
     session.status = 'used';
+    session.authToken = undefined;
     await saveQrLoginSession(session);
     const response = NextResponse.json({ status: 'confirmed' });
     const expires = new Date();
     expires.setDate(expires.getDate() + 60);
-    response.cookies.set('auth', session.authToken, {
+    response.cookies.set('auth', authToken, {
       path: '/',
       expires,
       sameSite: 'lax',

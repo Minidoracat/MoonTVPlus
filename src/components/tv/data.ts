@@ -74,7 +74,11 @@ const loadList = ({ kind, find }: TVList) => {
     return (list ?? []).map((item) => ({ ...item, type: kind }));
   });
   kept.set(url, { at: Date.now(), items });
-  items.catch(() => kept.delete(url));
+  // 空的多半是豆瓣一時不給，不留著，再來時重拿
+  items.then(
+    (list) => list.length || kept.delete(url),
+    () => kept.delete(url)
+  );
   return items;
 };
 
@@ -101,16 +105,17 @@ export const useTVLists = (lists: TVList[]) => {
     };
   }, [lists, round]);
   const first = states.find(({ items }) => items?.length !== 0);
+  const bare = states.every(({ items }) => !items?.length);
   return {
     states,
     /** 最上面那列好了才放焦點；先到的若是下面那列，一進頁就會被捲下去 */
     ready: Boolean(first?.items || first?.failed),
     /** 每一列都拿不到 */
     failed: states.every((state) => state.failed),
-    /** 只重拿失敗的那幾列 */
+    /** 重拿失敗的和空的；有別列可看時，空的那幾列先不佔位子 */
     retry: () => {
       setStates((now) =>
-        now.map((state) => (state.failed ? { items: null } : state))
+        now.map((state) => (state.failed || bare ? { items: null } : state))
       );
       setRound((value) => value + 1);
     },

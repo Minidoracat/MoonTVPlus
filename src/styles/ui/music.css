@@ -52,7 +52,7 @@
 .ui-mu-ot .ui-mu-vd {
   animation: mu-turn 16s linear infinite paused;
 }
-:is(.ui-mu-p, .ui-mu-dock):has(.ui-mu-tg :checked) .ui-mu-vd,
+[data-playing] .ui-mu-vd,
 .ui-pb-so .ui-mu-vd {
   animation-play-state: running;
 }
@@ -119,6 +119,17 @@
   font-weight: 700;
   white-space: nowrap;
 }
+/* 來源給的榜名有的很長，縮小換行，不能超出封面 */
+.ui-mu-fc b.ui-mu-long {
+  right: 8%;
+  font-size: clamp(0.8125rem, 12cqi, 1.875rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .ui-mu-tn {
   position: relative;
   flex: none;
@@ -149,36 +160,9 @@
   border-radius: 2px;
   background: var(--c);
 }
-.ui-mu-tg {
-  position: relative;
-  cursor: pointer;
-}
-.ui-mu-tg input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.ui-mu-tg :checked ~ .ui-ic + .ui-ic,
-.ui-mu-tg input:not(:checked) + .ui-ic {
-  display: none;
-}
-.ui-mu-tg:has(:focus-visible) {
-  outline: 3px solid var(--accentText);
-  outline-offset: 2px;
-}
 .ui-li > .ui-mu-v {
   width: 60px;
   flex: none;
-}
-.ui-mu .ui-page {
-  padding-bottom: calc(150px + env(safe-area-inset-bottom));
-}
-.ui-mu ~ .ui-toast {
-  bottom: calc(138px + env(safe-area-inset-bottom));
 }
 .ui-mu .ui-zone {
   display: flex;
@@ -236,6 +220,11 @@
   background: var(--surface);
   box-shadow: 0 -4px 16px rgb(0 0 0/0.08);
 }
+/* 看片、直播、閱讀和沒有外框的頁（登入、電視版）不放小播放列 */
+body:not(:has(.ui-app)) .ui-mu-dock,
+body:has(.ui-no-side:not(.ui-mu-now)) .ui-mu-dock {
+  display: none;
+}
 .ui-mu-dock > .ui-bar {
   position: absolute;
   inset: 0 0 auto;
@@ -249,6 +238,10 @@
   align-items: center;
   gap: 12px;
   min-height: 56px;
+  text-align: left;
+}
+.ui-mu-dn .ui-mu-bad {
+  color: var(--dangerText);
 }
 .ui-mu-dn .ui-mu-v {
   width: 54px;
@@ -276,7 +269,8 @@
   gap: 0;
 }
 .ui-mu-seek input {
-  height: 32px;
+  height: 44px;
+  margin-block: -6px;
 }
 .ui-mu-seek .ui-num {
   display: flex;
@@ -303,6 +297,9 @@
   display: grid;
   gap: 26px;
   grid-template-columns: minmax(0, 1fr);
+}
+.ui-note + .ui-mu-re {
+  margin-top: 12px;
 }
 .ui-mu-rn {
   display: none;
@@ -334,7 +331,7 @@
 }
 .ui-mu-kt {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   gap: 8px;
 }
 .ui-mu-kt :is(a, button) {
@@ -343,11 +340,17 @@
   justify-content: center;
   gap: 5px;
   min-height: 48px;
+  min-width: 0;
+  padding: 6px 8px;
   border: 1px solid var(--edge);
   border-radius: var(--r-ctl);
   background: var(--surface);
   font-weight: 500;
-  white-space: nowrap;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.ui-mu-kt .ui-mu-w2 {
+  grid-column: span 2;
 }
 .ui-mu-cg {
   display: grid;
@@ -402,6 +405,9 @@
   inset: 0 0 auto 48px;
   height: 1px;
   background: var(--line);
+}
+.ui-mu-r.ui-sk {
+  padding-right: 16px;
 }
 .ui-mu-a {
   flex: 1;
@@ -475,6 +481,16 @@
   height: 96px;
   font-size: 2.25rem;
 }
+/* 放不下就整段換到下一行，不要只掉一個「首」下去 */
+.ui-mu-nb {
+  display: inline-block;
+}
+.ui-mu .ui-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
 .ui-mu-hi {
   flex: 1;
   min-width: 0;
@@ -518,11 +534,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px 8px;
 }
-.ui-mu-f .ui-sb {
+.ui-mu-f > form {
   grid-column: 1/-1;
-}
-.ui-mu-f .ui-fd-b {
-  min-width: 0;
 }
 .ui-mu-f .ui-seg :is(a, button) {
   padding: 0 6px;
@@ -530,11 +543,12 @@
 .ui-mu-hot {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(10, auto);
+  /* 有幾個就分幾列，每個來源給的數量不一樣 */
+  grid-template-rows: repeat(var(--rm), auto);
   grid-auto-flow: column;
   column-gap: 16px;
 }
-.ui-mu-hot :is(a, button) {
+.ui-mu-hot > * {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -561,7 +575,13 @@
 .ui-mu-rh {
   margin: 12px 0 8px;
 }
+.ui-mu-hot .ui-tx {
+  flex: 1;
+}
 .ui-mu-end {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
   text-align: center;
   margin-top: 16px;
   font-size: 0.9375rem;
@@ -574,6 +594,14 @@
 }
 .ui-mu-sub .ui-mu-my-r {
   display: block;
+}
+.ui-mu-full {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
 }
 .ui-mu-now .ui-page {
   padding-top: 4px;
@@ -593,6 +621,10 @@
 .ui-mu-cv > .ui-im {
   border-radius: 6px;
 }
+.ui-mu-cb {
+  position: absolute;
+  inset: 0;
+}
 .ui-mu-er .ui-mu-cv {
   width: clamp(146px, (100dvh - 580px) * 1.22, 100%);
 }
@@ -607,7 +639,7 @@
 }
 .ui-mu-sp i {
   flex: 1;
-  height: var(--h);
+  height: var(--h, 6%);
   border-radius: 2px;
   background: var(--accent);
 }
@@ -620,6 +652,7 @@
 .ui-mu-ln {
   min-height: 48px;
   display: block;
+  text-align: left;
 }
 .ui-mu-ln b {
   display: block;
@@ -675,28 +708,83 @@
   justify-content: space-between;
   min-height: 44px;
 }
-.ui-mu-lb :is(a, button) {
+.ui-mu-lb {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ui-mu-lb button {
   display: block;
+  width: 100%;
   padding: 9px 0;
   font-size: 1.1875rem;
   line-height: 1.4;
   font-weight: 500;
+  text-align: left;
   color: var(--ink2);
 }
-.ui-mu-lb :is(a, button) small {
+.ui-mu-lb small {
   display: block;
   font-size: 0.9375rem;
   font-weight: 400;
 }
-.ui-mu-lb :is(a, button).ui-on {
+.ui-mu-lb .ui-on {
   font-size: 1.5rem;
   font-weight: 700;
   color: var(--accentText);
 }
-.ui-mu-lb :is(a, button).ui-on small {
+.ui-mu-lb .ui-on small {
   color: var(--ink);
 }
+/* 浮動歌詞：另一個小視窗，整個填滿 */
+.ui-mu-pip {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: 8px 18px 10px;
+  background: color-mix(in srgb, var(--surface) var(--o), transparent);
+}
+.ui-mu-ph {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ui-mu-ph b {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-mu-pip .ui-mu-lb button {
+  font-size: 1.0625rem;
+  padding: 6px 0;
+  text-align: center;
+}
+.ui-mu-pip .ui-mu-lb .ui-on {
+  font-size: 1.375rem;
+}
+.ui-mu-pip > p {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.ui-mu-one {
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--accentText);
+}
 @media (max-width: 899px) {
+  /* 後台沒有底部五格，貼到最下面 */
+  body:has(.ui-no-nav:not(.ui-mu-now)) .ui-mu-dock {
+    bottom: 0;
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
   .ui-mu-cg .ui-mu-cs:nth-child(n + 3),
   .ui-mu-cg .ui-mu-cs i {
     display: none;
@@ -740,14 +828,15 @@
     display: none;
   }
   .ui-mu-lyv .ui-mu-ly {
-    display: block;
+    display: flex;
+    flex-direction: column;
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
   }
   .ui-mu-lyv .ui-mu-ly ~ * {
     order: 2;
   }
+  .ui-mu-lyv .ui-mu-sp,
   .ui-mu-lyv .ui-mu-seek,
   .ui-mu-lyv .ui-mu-cl,
   .ui-mu-lyv .ui-tools {
@@ -785,6 +874,13 @@
   flex: none;
   color: var(--ink2);
   cursor: grab;
+  touch-action: none;
+}
+.ui-mu-drag {
+  z-index: 1;
+  background: var(--surface2);
+  border-radius: var(--r-ctl);
+  box-shadow: 0 4px 16px rgb(0 0 0/0.18);
 }
 .ui-mu-q .ui-mu-a {
   padding-left: 0;
@@ -819,6 +915,9 @@
 .ui-mu-tm .ui-btn {
   grid-column: 1/-1;
 }
+.ui-mu-tm .ui-sel > .ui-ic {
+  margin-left: auto;
+}
 .ui-mu-fx,
 .ui-mu-fx > div {
   display: grid;
@@ -837,11 +936,9 @@
   padding-inline: 0;
 }
 @media (min-width: 900px) {
-  .ui-mu .ui-page {
-    padding-bottom: 124px;
-  }
-  .ui-mu ~ .ui-toast {
-    bottom: 104px;
+  /* 小播放列蓋在每一頁下面，最後一列要捲得上來 */
+  .ui-app:not(.ui-mu-now) .ui-main {
+    padding-bottom: var(--dock-h, 0px);
   }
   .ui-mu .ui-zone {
     gap: 24px;
@@ -874,7 +971,8 @@
     height: 88px;
     padding: 0 36px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 1.5fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(max-content, 1.5fr) auto;
+    grid-auto-flow: column;
     gap: 28px;
     border-top: 1px solid var(--line);
     box-shadow: none;
@@ -895,7 +993,7 @@
   }
   .ui-mu-dc .ui-mu-seek input {
     height: 22px;
-    margin-top: -2px;
+    margin-block: -2px 0;
   }
   .ui-mu-dc .ui-mu-seek .ui-num {
     margin-top: -6px;
@@ -957,10 +1055,14 @@
   .ui-mu-ks {
     display: grid;
     grid-template-columns: 7fr 4fr;
-    gap: 40px;
+    column-gap: 40px;
   }
   .ui-mu-ks .ui-sec {
     margin-top: 28px;
+  }
+  .ui-mu-ks > :nth-child(3),
+  .ui-mu-ks > :only-child {
+    grid-column: 1/-1;
   }
   .ui-mu-kt :is(a, button) {
     font-size: 0.9375rem;
@@ -1069,7 +1171,7 @@
   .ui-mu-f {
     display: flex;
   }
-  .ui-mu-f .ui-sb {
+  .ui-mu-f > form {
     flex: 1;
     max-width: 560px;
   }
@@ -1081,10 +1183,10 @@
   }
   .ui-mu-hot {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-template-rows: repeat(5, auto);
+    grid-template-rows: repeat(var(--rd), auto);
     column-gap: 36px;
   }
-  .ui-mu-hot :is(a, button) {
+  .ui-mu-hot > * {
     min-height: 68px;
   }
   .ui-mu-hot span {
@@ -1167,19 +1269,14 @@
     height: calc(100dvh - 112px);
     min-height: 0;
   }
-  .ui-mu-lb {
-    flex: 1;
-    overflow-y: auto;
-    scrollbar-width: none;
-  }
-  .ui-mu-lb :is(a, button) {
+  .ui-mu-ly .ui-mu-lb button {
     font-size: 1.375rem;
     padding: 11px 0;
   }
-  .ui-mu-lb :is(a, button).ui-on {
+  .ui-mu-ly .ui-mu-lb .ui-on {
     font-size: 1.875rem;
   }
-  .ui-mu-lb :is(a, button) small {
+  .ui-mu-ly .ui-mu-lb small {
     font-size: 1rem;
   }
   .ui-mu-ci {
@@ -1187,37 +1284,6 @@
   }
   .ui-mu-now .ui-tool {
     white-space: nowrap;
-  }
-  .ui-mu-pip {
-    position: fixed;
-    z-index: 45;
-    right: 48px;
-    bottom: 48px;
-    width: 380px;
-    padding: 10px 18px 14px;
-    border-radius: var(--r-card);
-    background: var(--surface);
-    border: 1px solid var(--edge);
-    box-shadow: 0 24px 80px rgb(0 0 0/0.35);
-  }
-  .ui-mu-ph {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .ui-mu-ph b {
-    flex: 1;
-  }
-  .ui-mu-pip .ui-mu-lb {
-    text-align: center;
-    overflow: hidden;
-  }
-  .ui-mu-pip .ui-mu-lb :is(a, button) {
-    font-size: 1.0625rem;
-    padding: 6px 0;
-  }
-  .ui-mu-pip .ui-mu-lb :is(a, button).ui-on {
-    font-size: 1.375rem;
   }
   .ui-mu-fx {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1232,6 +1298,16 @@
 }
 [data-sidebar-collapsed] .ui-mu-dock {
   left: 0;
+}
+/* 視窗窄的電腦：歌名優先，歌詞按歌名就看得到 */
+@media (min-width: 900px) and (max-width: 1099px) {
+  .ui-mu-dock {
+    padding: 0 20px;
+    gap: 16px;
+  }
+  .ui-mu-dx > .ui-btn:first-child {
+    display: none;
+  }
 }
 @media (min-width: 1100px) {
   .ui-mu-dt {
@@ -1298,7 +1374,7 @@
     color: inherit;
   }
 }
-@media (min-width: 1280px) {
+@media (min-width: 1360px) {
   .ui-mu-x {
     display: inline-flex !important;
   }

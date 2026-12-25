@@ -1,51 +1,73 @@
 'use client';
 
-import { cn } from '@/lib/cn';
+import clsx from 'clsx';
+import type { ReactNode } from 'react';
 
-import {
-  MUSIC_BAR,
-  MUSIC_BAR_SUB,
-  MUSIC_BAR_TITLE,
-  MUSIC_PAGE_BODY,
-  MUSIC_TEXT,
-} from './tokens';
+import '@/styles/ui/music.css';
 
-/**
- * 音乐模块每个浏览页共用的外壳：顶部那一行（标题 / 眉标 / 右侧控件）。
- *
- * 这里不铺页面底色——底色是外壳（MusicClient）那层渐变底，模块只管内容和字色，
- * 见 tokens.ts 的 MUSIC_PAGE_BODY。
- */
+import type { MusicSource } from '@/lib/music/types';
+
+import PageLayout, { Zone } from '@/components/PageLayout';
+import { Tabs } from '@/components/ui';
+
+/** 音樂各頁的外框：頁首、三個分頁、右邊的「來源」 */
 export default function MusicPage({
-  title,
-  subtitle,
-  actions,
+  tab,
+  source,
+  picker,
+  title = '音樂',
+  back,
+  sub,
   children,
 }: {
-  title: React.ReactNode;
-  subtitle?: React.ReactNode;
-  /** 标题行右侧的控件（音源切换、类型切换这类）。 */
-  actions?: React.ReactNode;
-  children: React.ReactNode;
+  /** 給了才有分頁 */
+  tab?: 'rankings' | 'songlists' | 'my';
+  /** 換分頁、去搜尋時帶著走，不用重選 */
+  source?: MusicSource;
+  picker?: ReactNode;
+  title?: string;
+  back?: string;
+  /** 點進去的下一層 */
+  sub?: boolean;
+  children: ReactNode;
 }) {
+  const query = source ? `?source=${source}` : '';
   return (
-    <>
-      <div className={cn(MUSIC_PAGE_BODY, MUSIC_TEXT)}>
-        <div className={MUSIC_BAR}>
-          <div className='min-w-0'>
-            <h2 className={MUSIC_BAR_TITLE}>{title}</h2>
-            {subtitle ? <p className={MUSIC_BAR_SUB}>{subtitle}</p> : null}
-          </div>
-          {actions ? (
-            // 窄屏上动作会换行到标题下面，所以让它自己也能 wrap，而不是被压扁
-            // 或者把这一行撑出横向滚动条。
-            <div className='flex min-w-0 flex-wrap items-center justify-end gap-2'>
-              {actions}
-            </div>
-          ) : null}
-        </div>
-        {children}
-      </div>
-    </>
+    <PageLayout
+      className={clsx('ui-mu', sub && 'ui-mu-sub')}
+      title={title}
+      back={back}
+      find={`/music/search${query}`}
+      placeholder='找歌、歌手、專輯'
+      zone={
+        tab ? (
+          <Zone
+            title='音樂'
+            tabs={
+              <Tabs
+                label='音樂'
+                value={tab}
+                items={[
+                  {
+                    value: 'rankings',
+                    label: '排行榜',
+                    href: `/music/rankings${query}`,
+                  },
+                  {
+                    value: 'songlists',
+                    label: '歌單',
+                    href: `/music/songlists${query}`,
+                  },
+                  { value: 'my', label: '我的', href: '/music/my-playlists' },
+                ]}
+              />
+            }
+            right={picker}
+          />
+        ) : null
+      }
+    >
+      {children}
+    </PageLayout>
   );
 }

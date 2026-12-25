@@ -1,64 +1,87 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import { normalizeSource } from '@/lib/music/shared';
 
+import type { Song } from './types';
+
 /**
- * 「正在播放」这件事，页面只能靠猜。
- *
- * 播放器（MusicClient）只收事件、从不往回广播状态：音乐模块的事件总线是单向的。
- * 所以这里用两条能拿到的线索凑一个够用的答案——
- *   1. 播放器每次换歌都会把整份状态写进 localStorage.musicPlayState，挂载时读它；
- *   2. 本页点歌时会派发 music:play-song / music:play-all，同一路由内立刻跟上。
- * 跨标签页、或者播放器自己自动切到下一首时，这里的答案会过期——所以界面上
- * 只把它当"高亮当前这条"，不拿它做任何判断。
+ * 播放器（MusicPlayer）現在的狀態，任何一頁都讀得到。
+ * 播放器是用到才載入的，還沒載入時就是下面這份空的。
  */
+export interface MusicState {
+  /** 上次的播放清單讀完了；false 就先放灰底 */
+  ready: boolean;
+  /** 目前這首，包含上次停著、還沒按播放的 */
+  song: Song | null;
+  playing: boolean;
+  /** 正在找音檔 */
+  loading: boolean;
+  queue: Song[];
+  /** 目前這首在清單的第幾個；不在清單裡是 -1 */
+  index: number;
+}
 
-/** 一首歌的身份。不同接口回来的同一首歌，归一化后 key 是同一个。 */
-export function songKey(
+const EMPTY: MusicState = {
+  ready: false,
+  song: null,
+  playing: false,
+  loading: false,
+  queue: [],
+  index: -1,
+};
+const START = { time: 0, duration: 0 };
+
+let state = EMPTY;
+let clock = START;
+const listeners = new Set<() => void>();
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+const notify = () => listeners.forEach((listener) => listener());
+
+/** 只給播放器呼叫 */
+export const publishMusic = (next: MusicState) => {
+  state = next;
+  notify();
+};
+
+/** 只給播放器呼叫 */
+export const publishMusicTime = (time: number, duration: number) => {
+  if (time === clock.time && duration === clock.duration) return;
+  clock = { time, duration };
+  notify();
+};
+
+export const useMusic = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => EMPTY
+  );
+
+/** 播到第幾秒、總共幾秒。每秒變好幾次，只在畫進度的小元件裡用 */
+export const useMusicTime = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => clock,
+    () => START
+  );
+
+/** 從播放時間算出來的數字，例如第幾句歌詞；數字變了才重畫 */
+export const useMusicTimeAs = (read: (time: number) => number) =>
+  useSyncExternalStore(
+    subscribe,
+    () => read(clock.time),
+    () => read(0)
+  );
+
+/** 一首歌的身分：不同介面回來的同一首，這個值一樣 */
+export const songKey = (
   song: { platform?: string; id?: string | number } | null | undefined
-): string | null {
-  if (!song || song.id === undefined || song.id === null || song.id === '') {
-    return null;
-  }
-  return `${normalizeSource(song.platform)}:${String(song.id)}`;
-}
-
-function readPersistedKey(): string | null {
-  try {
-    const raw = localStorage.getItem('musicPlayState');
-    if (!raw) return null;
-    return songKey(JSON.parse(raw)?.currentSong);
-  } catch {
-    // 隐私模式 / 存储被清掉 / JSON 坏了，都当作"没有正在播放"
-    return null;
-  }
-}
-
-export function useNowPlaying(): string | null {
-  const [key, setKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    setKey(readPersistedKey());
-
-    const onPlaySong = (event: Event) => {
-      const next = songKey((event as CustomEvent)?.detail?.song);
-      if (next) setKey(next);
-    };
-    const onPlayAll = (event: Event) => {
-      const songs = (event as CustomEvent)?.detail?.songs;
-      const next = Array.isArray(songs) ? songKey(songs[0]) : null;
-      if (next) setKey(next);
-    };
-
-    window.addEventListener('music:play-song', onPlaySong);
-    window.addEventListener('music:play-all', onPlayAll);
-    return () => {
-      window.removeEventListener('music:play-song', onPlaySong);
-      window.removeEventListener('music:play-all', onPlayAll);
-    };
-  }, []);
-
-  return key;
-}
+) => (song?.id ? `${normalizeSource(song.platform)}:${song.id}` : null);

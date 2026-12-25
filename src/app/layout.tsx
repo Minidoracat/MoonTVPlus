@@ -19,6 +19,7 @@ import ActivityLogger from '../components/ActivityLogger';
 import { StartupCacheCleanup } from '../components/DanmakuCacheCleanup';
 import { DownloadBubble } from '../components/DownloadBubble';
 import { DownloadPanel } from '../components/DownloadPanel';
+import { MusicHost } from '../components/music/MusicHost';
 import RouteScrollReset from '../components/RouteScrollReset';
 import { RootJobs } from '../components/shell/RootJobs';
 import { SiteProvider } from '../components/SiteProvider';
@@ -530,6 +531,7 @@ export default async function RootLayout({
                 <DownloadPanel />
               </DownloadProvider>
               <RootJobs />
+              <MusicHost />
               <UiHost />
             </WatchRoomProvider>
           </SiteProvider>

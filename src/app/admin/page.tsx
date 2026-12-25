@@ -1761,7 +1761,7 @@ const nameList = (rows: { name: string }[]) =>
     ? `${rows
         .slice(0, 3)
         .map((row) => row.name)
-        .join('、')}等 ${rows.length} 個來源`
+        .join('、')} 等 ${rows.length} 個來源`
     : rows.map((row) => row.name).join('、');
 
 // 视频源配置组件

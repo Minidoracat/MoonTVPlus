@@ -286,18 +286,40 @@ self.addEventListener('message', (event) => {
   );
 });
 
-async function openPage(request, url) {
-  try {
-    return await fetch(request);
-  } catch (error) {
-    const page = await caches.match(OFFLINE_PATH);
-    if (!page) throw error;
-    if (url.pathname === OFFLINE_PATH) return page;
-    // 用轉址而不是直接給內容：網址變成 /offline，下面才認得出哪些檔案是它要的
-    return Response.redirect(
-      `${OFFLINE_PATH}?from=${encodeURIComponent(url.pathname + url.search)}`
-    );
+/** 只找上面存的那份；別的快取裡同名的頁面可能是舊版，或登入後的樣子 */
+async function matchSaved(request) {
+  for (const cacheName of await caches.keys()) {
+    if (!cacheName.startsWith(OFFLINE_CACHE_PREFIX)) continue;
+    const saved = await caches.match(request, { cacheName, ignoreVary: true });
+    if (saved) return saved;
   }
+  return undefined;
+}
+
+/** 正在看存好的離線頁的分頁，它們要的程式和樣式也從存好的那份拿 */
+const offlineClients = new Set();
+
+async function openPage({ request, resultingClientId }, url) {
+  const isOfflinePage = url.pathname === OFFLINE_PATH;
+  // 帶著 from 是下面轉過來的，剛剛已經等過一次連線，不要再等一次
+  let page =
+    isOfflinePage && url.searchParams.has('from') ? await matchSaved(OFFLINE_PATH) : undefined;
+  if (!page) {
+    try {
+      return await fetch(request);
+    } catch (error) {
+      page = await matchSaved(OFFLINE_PATH);
+      if (!page) throw error;
+    }
+  }
+  if (isOfflinePage) {
+    offlineClients.add(resultingClientId);
+    return page;
+  }
+  // 用轉址而不是直接給內容：離線頁要從網址知道原本想去哪裡
+  return Response.redirect(
+    `${OFFLINE_PATH}?from=${encodeURIComponent(url.pathname + url.search)}`
+  );
 }
 
 self.addEventListener('fetch', (event) => {
@@ -313,18 +335,12 @@ self.addEventListener('fetch', (event) => {
     ) {
       return;
     }
-    event.respondWith(openPage(request, url));
+    event.respondWith(openPage(event, url));
     return;
   }
 
   // 離線頁自己的程式和樣式；別的頁面要的同一個檔案不管
-  if (
-    url.pathname.startsWith('/_next/static/') &&
-    request.referrer &&
-    new URL(request.referrer).pathname === OFFLINE_PATH
-  ) {
-    event.respondWith(
-      caches.match(request, { ignoreVary: true }).then((saved) => saved || fetch(request))
-    );
+  if (url.pathname.startsWith('/_next/static/') && offlineClients.has(event.clientId)) {
+    event.respondWith(matchSaved(request).then((saved) => saved || fetch(request)));
   }
 });

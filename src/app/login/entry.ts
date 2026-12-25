@@ -28,7 +28,13 @@ export const safePath = (target: string | null, fallback = '/') => {
   if (!target) return fallback;
   try {
     const url = new URL(target, window.location.origin);
-    if (url.origin !== window.location.origin) return fallback;
+    // 兩條斜線開頭的路徑單獨拿去用，瀏覽器會當成別的網站
+    if (
+      url.origin !== window.location.origin ||
+      url.pathname.startsWith('//')
+    ) {
+      return fallback;
+    }
     return url.pathname + url.search + url.hash;
   } catch {
     return fallback;

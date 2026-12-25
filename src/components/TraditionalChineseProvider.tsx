@@ -16,9 +16,13 @@ const TEXT_ATTRIBUTES = ['title', 'placeholder', 'alt', 'aria-label'];
 
 const CHINESE_CHAR_REGEX = /[一-鿿]/;
 
-// 畫面文字本來就是台灣繁體；只有瀏覽器明確設成簡體的人才預設轉成簡體
+// 畫面文字本來就是台灣繁體；站長沒指定時，只有瀏覽器明確設成簡體的人才預設轉成簡體
 function detectTraditionalLocale(): boolean {
   if (typeof navigator === 'undefined') return true;
+  const language = window.RUNTIME_CONFIG?.DEFAULT_LANGUAGE;
+  if (language === 'traditional' || language === 'simplified') {
+    return language === 'traditional';
+  }
   const langs = navigator.languages?.length
     ? navigator.languages
     : [navigator.language];
@@ -28,7 +32,7 @@ function detectTraditionalLocale(): boolean {
 
 /**
  * 是否启用繁体中文界面：
- * 用户手动设置过则以设置为准，否则按浏览器系统语系自动判断
+ * 用户手动设置过则以设置为准，否則看站長設的預設，再看瀏覽器語系
  */
 export function isTraditionalChineseEnabled(): boolean {
   if (typeof window === 'undefined') return true;

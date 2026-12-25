@@ -120,6 +120,8 @@ export default async function RootLayout({
   let loginBackgroundImage = '';
   let registerBackgroundImage = '';
   let homeBackgroundImage = '';
+  // 沒選過語言的人看到的：browser 照瀏覽器、traditional 繁體、simplified 簡體
+  let defaultLanguage = 'browser';
   // 沒選過顏色的人看到的配色；自訂 CSS 疊在上面
   let palette = getPalette().id;
   let customCssVersion: number | null = null;
@@ -191,6 +193,7 @@ export default async function RootLayout({
 
     const config = await getConfig();
     siteName = config.SiteConfig.SiteName;
+    defaultLanguage = config.SiteConfig.DefaultLanguage || 'browser';
     announcement = config.SiteConfig.Announcement;
     announcementDisplayMode =
       config.SiteConfig.AnnouncementDisplayMode === 'every' ? 'every' : 'once';
@@ -341,6 +344,7 @@ export default async function RootLayout({
   const runtimeConfig = {
     STORAGE_TYPE: runtimeStorageType,
     DISPLAY_STORAGE_TYPE: displayStorageType,
+    DEFAULT_LANGUAGE: defaultLanguage,
     LOCAL_SETTINGS_SYNC_MODE: localSettingsSyncMode,
     DOUBAN_PROXY_TYPE: doubanProxyType,
     DOUBAN_PROXY: doubanProxy,

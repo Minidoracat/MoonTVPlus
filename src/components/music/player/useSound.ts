@@ -1,6 +1,8 @@
 'use client';
 
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
+
+import { toast } from '@/components/ui';
 
 export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -275,6 +277,15 @@ export function useSound(
   const [sound, setSound] = useState(readSound);
   const [graph, setGraph] = useState<Graph | null>(null);
 
+  const change = (patch: Partial<Sound>) => {
+    const next = { ...sound, ...patch };
+    setSound(next);
+    saveSound(next);
+  };
+  // 環境音檔要等一下才回來，那時設定可能又改過了，要改的是最新的
+  const latest = useRef(change);
+  latest.current = change;
+
   // 都沒開就讓瀏覽器自己播：手機切到背景、鎖住螢幕時最不會斷。接上去就拆不掉了
   const needed =
     usable &&
@@ -306,7 +317,12 @@ export function useSound(
 
   const file = ROOMS.find(({ value }) => value === sound.room)?.file;
   useEffect(() => {
-    if (!graph || !sound.reverb || !file) return undefined;
+    if (!graph) return undefined;
+    if (!sound.reverb || !file) {
+      // 留著的話，沒開也會一直算
+      graph.echo.buffer = null;
+      return undefined;
+    }
     let stale = false;
     fetch(`/music/effects/${file}`)
       .then((response) => response.arrayBuffer())
@@ -314,7 +330,13 @@ export function useSound(
       .then((buffer) => {
         if (!stale) graph.echo.buffer = buffer;
       })
-      .catch((error) => console.warn('環境音讀不到', error));
+      .catch((error) => {
+        if (stale) return;
+        console.warn('環境音讀不到', error);
+        // 「電話」把原本的聲音關到 0，不關掉環境音就什麼都聽不到
+        latest.current({ reverb: false });
+        toast('環境音載入失敗，先關掉了。再打開會重試', { bad: true });
+      });
     return () => {
       stale = true;
     };
@@ -343,20 +365,15 @@ export function useSound(
     };
   }, [distance, graph, speed, surround]);
 
+  const pitch = usable ? sound.pitch : 1;
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.preservesPitch = false;
     // 換歌時瀏覽器會把速度重設成 defaultPlaybackRate
-    audio.defaultPlaybackRate = sound.pitch;
-    audio.playbackRate = sound.pitch;
-  }, [audioRef, sound.pitch]);
-
-  const change = (patch: Partial<Sound>) => {
-    const next = { ...sound, ...patch };
-    setSound(next);
-    saveSound(next);
-  };
+    audio.defaultPlaybackRate = pitch;
+    audio.playbackRate = pitch;
+  }, [audioRef, pitch]);
 
   return {
     sound,

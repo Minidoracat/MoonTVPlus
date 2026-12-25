@@ -1,24 +1,23 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
-import { onMusicWanted } from '@/lib/music/actions';
+import { dropWaiting, onMusicWanted } from '@/lib/music/actions';
 
 import { useSite } from '../SiteProvider';
 import { toast } from '../ui';
 
-const MusicPlayer = dynamic(
-  () =>
-    import('./player/MusicPlayer').catch(() => {
-      // 網站剛更新過，舊檔案沒了。根層不能丟錯，整個網站會一起不見
-      toast('播放器沒有載入，重新整理再試一次', { bad: true });
-      return { default: () => null };
-    }),
-  { ssr: false }
-);
+/** 上次有歌沒關掉，小播放列要自己出現 */
+const wasPlaying = () => {
+  try {
+    return localStorage.getItem('musicDock') === '1';
+  } catch {
+    // 瀏覽器不給存東西就當作沒有
+    return false;
+  }
+};
 
 /**
  * 音樂播放器掛在整個網站的最外層，換頁不會停。
@@ -28,9 +27,21 @@ export function MusicHost() {
   const { music } = useSite().features;
   const pathname = usePathname();
   const router = useRouter();
-  const [wanted, setWanted] = useState(false);
+  const [Player, setPlayer] = useState<ComponentType | null>(null);
 
-  useEffect(() => onMusicWanted(() => setWanted(true)), []);
+  // 自己載，不用 next/dynamic：它失敗過就不再試，之後整個網站按播放都沒反應
+  const load = useCallback(() => {
+    import('./player/MusicPlayer').then(
+      (file) => setPlayer(() => file.default),
+      () => {
+        // 網路斷了，或網站剛更新過、舊檔案沒了
+        dropWaiting();
+        toast('播放器沒有載入，重新整理再試一次', { bad: true });
+      }
+    );
+  }, []);
+
+  useEffect(() => onMusicWanted(load), [load]);
   useEffect(() => {
     const inMusic = /^\/music(\/|$)/.test(pathname);
     if (!music) {
@@ -40,10 +51,10 @@ export function MusicHost() {
     // 電視版沒有小播放列
     const waiting =
       !pathname.startsWith('/tv') &&
-      localStorage.getItem('musicDock') &&
+      wasPlaying() &&
       getAuthInfoFromBrowserCookie();
-    if (inMusic || waiting) setWanted(true);
-  }, [music, pathname, router]);
+    if (inMusic || waiting) load();
+  }, [load, music, pathname, router]);
 
-  return music && wanted ? <MusicPlayer /> : null;
+  return music && Player ? <Player /> : null;
 }

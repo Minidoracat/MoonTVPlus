@@ -67,6 +67,21 @@ const readSettings = (): Settings => {
   };
 };
 
+const readFlag = (key: string) => {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+};
+const saveFlag = (key: string, on: boolean) => {
+  try {
+    localStorage.setItem(key, on ? '1' : '0');
+  } catch {
+    // 存不進去就只在這次生效
+  }
+};
+
 const HISTORY = '/api/music/v2/history';
 
 /** 後端存的一筆播放紀錄；照播放清單的順序排好回來 */
@@ -208,7 +223,7 @@ export function useMusicEngine(
   audioRef: RefObject<HTMLAudioElement>
 ): [MusicControl, AudioHTMLAttributes<HTMLAudioElement>] {
   const [ready, setReady] = useState(false);
-  const [lost, setLost] = useState(false);
+  const [lost, setLost, liveLost] = useLive(false);
   const [queue, setQueue, liveQueue] = useLive<Song[]>([]);
   const [song, setSong, liveSong] = useLive<Song | null>(null);
   // 使用者要它播著；真的有沒有聲音看 buffering 和 failed
@@ -218,12 +233,8 @@ export function useMusicEngine(
   const [failed, setFailed] = useState(false);
   const [lyrics, setLyrics] = useState<LyricLine[] | null>(null);
 
-  const [spectrum, setSpectrum] = useState(
-    () => localStorage.getItem(SPECTRUM_KEY) === '1'
-  );
-  const [docked, setDocked] = useState(
-    () => localStorage.getItem(DOCK_KEY) === '1'
-  );
+  const [spectrum, setSpectrum] = useState(() => readFlag(SPECTRUM_KEY));
+  const [docked, setDocked] = useState(() => readFlag(DOCK_KEY));
   const [nowOpen, setNowOpen] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [collecting, setCollecting] = useState<Song | null>(null);
@@ -235,8 +246,9 @@ export function useMusicEngine(
   const turn = useRef(0);
   /** 載入後要跳到第幾秒 */
   const resumeAt = useRef(0);
-  const startedAt = useRef(0);
   const savedAt = useRef(0);
+  /** 上次存進度之後又往下播、或拖過進度了 */
+  const unsaved = useRef(false);
   /** 歌詞和封面已經去要過的那一首 */
   const askedFor = useRef<string | null>(null);
   /** 換音質前是哪一種；拿不到就換回來 */
@@ -249,24 +261,35 @@ export function useMusicEngine(
       ? seconds
       : liveSong.current?.duration || 0;
   };
+  /** 最後留一點，才不會一跳就播完。不知道有多長就照給的 */
+  const within = (time: number) =>
+    Math.max(0, Math.min(time, (duration() || Infinity) - 0.25));
 
   /* ── 播放清單和進度存到帳號 ── */
 
+  const send = async (
+    method: string,
+    body?: unknown,
+    query = '',
+    keepalive = false
+  ) => {
+    const response = await fetch(`${HISTORY}${query}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      keepalive,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  };
   // 一個做完才做下一個：換清單是先刪再存，中間插進別的就亂了
   const writing = useRef<Promise<unknown>>(Promise.resolve());
-  const write = (method: string, body?: unknown, query = '') => {
-    const payload = body && JSON.stringify(body);
-    const job = writing.current.then(async () => {
-      const response = await fetch(`${HISTORY}${query}`, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: payload as string | undefined,
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    });
-    writing.current = job.catch(() => undefined);
-    return job;
+  const inOrder = (job: () => Promise<void>) => {
+    const done = writing.current.then(job);
+    writing.current = done.catch(() => undefined);
+    return done;
   };
+  const write = (...request: Parameters<typeof send>) =>
+    inOrder(() => send(...request));
 
   /** playedAt 最大的那首就是下次打開時停著的那首，所以只有正在播的才給時間 */
   const toRecord = (item: Song, time = 0, playedAt = 0) => ({
@@ -276,28 +299,31 @@ export function useMusicEngine(
     lastQuality: liveSettings.current.quality,
   });
 
-  const saveProgress = () => {
+  /** leaving：正要離開網頁，要瀏覽器關掉之後也把它送完 */
+  const saveProgress = (leaving = false) => {
     const current = liveSong.current;
     savedAt.current = Date.now();
-    // 剛載入的五秒還在跳到上次的位置，這時存會把進度洗成 0
-    if (!current || Date.now() - startedAt.current < 5000) return;
+    unsaved.current = false;
+    if (!current) return;
     if (!liveQueue.current.some((item) => same(item, current))) return;
     write(
       'POST',
-      toRecord({ ...current, duration: duration() }, position(), Date.now())
+      toRecord({ ...current, duration: duration() }, position(), Date.now()),
+      '',
+      leaving
     ).catch((error) => console.warn('播放進度沒存成功', error));
   };
 
   const replaceQueue = (songs: Song[], current: Song | null, time = 0) => {
     setQueue(songs);
-    const jobs = [write('DELETE')];
-    if (songs.length) {
-      const records = songs.map((item) =>
-        same(item, current) ? toRecord(item, time, Date.now()) : toRecord(item)
-      );
-      jobs.push(write('POST', { records }));
-    }
-    Promise.all(jobs).catch(() =>
+    const records = songs.map((item) =>
+      same(item, current) ? toRecord(item, time, Date.now()) : toRecord(item)
+    );
+    inOrder(async () => {
+      // 沒清成功就不寫：新的會疊在舊的上面
+      await send('DELETE');
+      if (records.length) await send('POST', { records });
+    }).catch(() =>
       toast('播放清單沒有存成功，重新整理後可能不一樣', { bad: true })
     );
   };
@@ -377,6 +403,7 @@ export function useMusicEngine(
           quality: liveSettings.current.quality,
         }),
       });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const { data } = await response.json();
       if (mine !== turn.current) return undefined;
       setLyrics(parseLyric(data?.lyric?.lyric, data?.lyric?.tlyric));
@@ -413,7 +440,7 @@ export function useMusicEngine(
     const keep = same(next, liveSong.current);
     turn.current += 1;
     resumeAt.current = at;
-    startedAt.current = Date.now();
+    savedAt.current = Date.now();
     setSong(next);
     setPlaying(true);
     setBuffering(true);
@@ -482,17 +509,20 @@ export function useMusicEngine(
     saveProgress();
     tellRoom('pauseMusic');
   };
+  // 鎖定畫面、耳機按的時候，系統可能自己停過或播過，還沒通知我們：
+  // 除了 playing，也要看 audio 真正的樣子
   const pause = () => {
-    if (!livePlaying.current) return;
-    settle();
+    if (livePlaying.current) settle();
     audioRef.current?.pause();
   };
 
   const resume = () => {
     const audio = audioRef.current;
     const current = liveSong.current;
-    if (!audio || !current || livePlaying.current) return;
-    if (audio.error || !audio.getAttribute('src')) {
+    if (!audio || !current) return;
+    const linked = audio.getAttribute('src');
+    if (livePlaying.current && !(linked && audio.paused)) return;
+    if (audio.error || !linked) {
       load(current, position());
     } else {
       setPlaying(true);
@@ -505,9 +535,10 @@ export function useMusicEngine(
   const seek = (time: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    const next = Math.max(0, Math.min(time, duration() - 0.25));
+    const next = within(time);
     if (audio.readyState > 0) audio.currentTime = next;
     else resumeAt.current = next;
+    unsaved.current = true;
     publishMusicTime(next, duration());
     tellRoom('seekMusic');
   };
@@ -551,7 +582,7 @@ export function useMusicEngine(
 
   /* ── 播放清單 ── */
 
-  const playList = (picked: Song[], title?: string) => {
+  const playList = async (picked: Song[], title?: string) => {
     // 榜單偶爾會把同一首列兩次
     const songs = Array.from(
       new Map(
@@ -565,33 +596,44 @@ export function useMusicEngine(
       toast('這裡沒有歌可以播');
       return;
     }
-    const before = {
-      queue: liveQueue.current,
-      song: liveSong.current,
-      time: position(),
-      playing: livePlaying.current,
-    };
-    replaceQueue(songs, songs[0]);
+    const playing = livePlaying.current;
+    let spot = { song: liveSong.current, time: position() };
     oldQuality.current = null;
+    // 先出聲，等清單讀完才播的話，手機會擋
     load(songs[0]);
     tellRoom('changeMusic');
-    if (!before.queue.length) {
+
+    // 帳號裡的清單還沒讀到就換掉，原本那份就救不回來了。上次沒讀到就再讀一次
+    if (liveLost.current) restoring.current = restore();
+    const last = await restoring.current;
+    if (!same(songs[0], liveSong.current)) return;
+    if (liveLost.current) {
+      setQueue(songs);
+      toast('原本的播放清單讀不到，這次播的先不存進去', { bad: true });
+      return;
+    }
+    const before = liveQueue.current;
+    if (!spot.song && last) spot = last;
+    replaceQueue(songs, songs[0]);
+    if (!before.length) {
       toast(title ? `開始播「${title}」` : '從第一首開始播');
       return;
     }
     toast('原本的播放清單換掉了', {
       act: '復原',
       onAct: () => {
-        replaceQueue(before.queue, before.song, before.time);
-        if (before.playing && before.song) load(before.song, before.time);
-        else park(before.song, before.time);
+        replaceQueue(before, spot.song, spot.time);
+        if (playing && spot.song) load(spot.song, spot.time);
+        else park(spot.song, spot.time);
         tellRoom('changeMusic');
       },
     });
   };
 
-  const playLater = (picked: Song) => {
+  const playLater = async (picked: Song) => {
     const next = { ...picked, platform: normalizeSource(picked.platform) };
+    // 要先知道原本有沒有歌、這首在不在裡面
+    await restoring.current;
     if (!liveQueue.current.length && !liveSong.current) {
       playSong(next);
       return;
@@ -696,7 +738,7 @@ export function useMusicEngine(
     setNowOpen(false);
   };
 
-  /** 讀帳號裡的播放清單，停在上次那首；不出聲，也先不取音檔 */
+  /** 讀帳號裡的播放清單，停在上次那首；不出聲，也先不取音檔。回傳上次停在哪 */
   const restore = async () => {
     try {
       const response = await fetch(HISTORY);
@@ -723,17 +765,25 @@ export function useMusicEngine(
         ),
       ]);
       setLost(false);
-      if (saved.length && !liveSong.current) {
-        const played = records.map((record) => record.lastPlayedAt || 0);
-        const last = played.indexOf(Math.max(...played));
-        park(saved[last], records[last].playProgressSec);
-      }
+      setReady(true);
+      if (!saved.length) return undefined;
+      const played = records.map((record) => record.lastPlayedAt || 0);
+      const at = played.indexOf(Math.max(...played));
+      const last = {
+        song: saved[at],
+        time: records[at].playProgressSec || 0,
+      };
+      if (!liveSong.current) park(last.song, last.time);
+      return last;
     } catch (error) {
       console.warn('播放清單讀不到', error);
       setLost(true);
+      setReady(true);
+      return undefined;
     }
-    setReady(true);
   };
+  /** 這一次讀清單；要換掉或排進清單的先等它 */
+  const restoring = useRef<ReturnType<typeof restore>>();
 
   /* ── 設定 ── */
 
@@ -794,7 +844,7 @@ export function useMusicEngine(
   const putAway = () => {
     setInCharge(false);
     setDocked(false);
-    localStorage.removeItem(DOCK_KEY);
+    saveFlag(DOCK_KEY, false);
   };
 
   const openPlayer = () => {
@@ -818,15 +868,32 @@ export function useMusicEngine(
     openQueue: () => setPanel('queue'),
   };
   // 只掛一次的監聽要用到現在的播放清單和設定，從這裡拿
-  const live = { ...engine, pause, skip, restore, tellRoom };
+  const live = { ...engine, pause, skip, restore, saveProgress, tellRoom };
   const latest = useRef(live);
   latest.current = live;
 
-  useEffect(() => void latest.current.restore(), []);
-  useEffect(
-    () => (ready ? connectMusic(() => latest.current) : undefined),
-    [ready]
-  );
+  useEffect(() => {
+    restoring.current = latest.current.restore();
+    // 不等清單讀完就接上：按下去的當下沒出聲，手機會擋
+    return connectMusic(() => latest.current);
+  }, []);
+
+  // 重新整理、關分頁：不在這時存，最後這段就不見了。停著沒動就不寫，免得蓋掉別台裝置的進度
+  useEffect(() => {
+    const onLeave = () => {
+      if (unsaved.current) latest.current.saveProgress(true);
+    };
+    // 手機切走後常常直接被關掉，等不到 pagehide
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') onLeave();
+    };
+    window.addEventListener('pagehide', onLeave);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onLeave);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, []);
   useEffect(
     () =>
       publishMusic({
@@ -924,14 +991,12 @@ export function useMusicEngine(
       // 剛按播放又馬上按暫停，這個通知會晚到
       if (audio.paused) return;
       if (!livePlaying.current) setPlaying(true);
+      // 來電結束後系統會自己播回來，沒有經過 begin
+      sound.wake();
       claimMediaFocus('music');
       setInCharge(true);
       setDocked(true);
-      try {
-        localStorage.setItem(DOCK_KEY, '1');
-      } catch {
-        // 存不進去：下次打開網頁不會自己出現，其他照常
-      }
+      saveFlag(DOCK_KEY, true);
     },
     onPause: ({ currentTarget: audio }) => {
       // 換歌、播完、出錯也會有這個事件，那些另外處理
@@ -942,11 +1007,13 @@ export function useMusicEngine(
     onLoadedMetadata: ({ currentTarget: audio }) => {
       const at = resumeAt.current;
       resumeAt.current = 0;
-      if (at) audio.currentTime = Math.min(at, Math.max(0, duration() - 0.25));
+      if (at) audio.currentTime = within(at);
     },
     onTimeUpdate: ({ currentTarget: audio }) => {
       if (resumeAt.current || !audio.getAttribute('src')) return;
       publishMusicTime(audio.currentTime, duration());
+      if (!livePlaying.current) return;
+      unsaved.current = true;
       if (Date.now() - savedAt.current > 20000) saveProgress();
     },
     onDurationChange: () => publishMusicTime(position(), duration()),
@@ -986,7 +1053,9 @@ export function useMusicEngine(
     toggle: playing ? pause : resume,
     skip,
     seek,
-    retryQueue: () => void restore(),
+    retryQueue: () => {
+      restoring.current = restore();
+    },
     move,
     remove,
     playAt: engine.playAt,
@@ -995,11 +1064,7 @@ export function useMusicEngine(
     changeSettings,
     setSpectrum: (on) => {
       setSpectrum(on);
-      try {
-        localStorage.setItem(SPECTRUM_KEY, on ? '1' : '0');
-      } catch {
-        // 存不進去就只在這次生效
-      }
+      saveFlag(SPECTRUM_KEY, on);
     },
     startSleep: (minutes) => {
       sleep.start(minutes);

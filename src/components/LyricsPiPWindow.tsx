@@ -31,12 +31,16 @@ const dress = (win: Window) => {
   const { head, documentElement: root } = win.document;
   // 抄內容，不抄 <link>：不用再下載一次，也不會先閃一下沒樣式的字
   Array.from(document.styleSheets).forEach((sheet) => {
-    // 別的網站的樣式瀏覽器不給讀，也用不到
-    if (sheet.href && !sheet.href.startsWith(window.location.origin)) return;
     const style = win.document.createElement('style');
-    style.textContent = Array.from(sheet.cssRules, (rule) => rule.cssText).join(
-      '\n'
-    );
+    try {
+      style.textContent = Array.from(
+        sheet.cssRules,
+        (rule) => rule.cssText
+      ).join('\n');
+    } catch {
+      // 別的網站、擴充功能放的樣式，瀏覽器不給讀，也用不到
+      return;
+    }
     head.append(style);
   });
   const copy = () => {
@@ -61,7 +65,10 @@ export function useLyricsWindow() {
     try {
       const next = await api.requestWindow({ width: WIDTH, height: HEIGHT });
       dress(next);
-      next.addEventListener('pagehide', () => setWin(null));
+      // 再按一次會換一個新視窗，舊的關掉時不能把新的也收掉
+      next.addEventListener('pagehide', () =>
+        setWin((now) => (now === next ? null : now))
+      );
       setWin(next);
     } catch (error) {
       console.warn('浮動歌詞打不開', error);
@@ -71,6 +78,24 @@ export function useLyricsWindow() {
 
   return { win, open: api && (() => void open()) };
 }
+
+const readLook = () => {
+  try {
+    return {
+      small: localStorage.getItem('lyricsPiPMinimized') === 'true',
+      opacity: Number(localStorage.getItem('lyricsPiPOpacity')) || 0.9,
+    };
+  } catch {
+    return { small: false, opacity: 0.9 };
+  }
+};
+const saveLook = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // 存不進去就只在這次生效
+  }
+};
 
 /** 浮在其他程式上面的歌詞 */
 export function LyricsPiPWindow({
@@ -84,12 +109,8 @@ export function LyricsPiPWindow({
   lines: LyricLine[] | null;
   onSeek: (time: number) => void;
 }) {
-  const [small, setSmall] = useState(
-    () => localStorage.getItem('lyricsPiPMinimized') === 'true'
-  );
-  const [opacity, setOpacity] = useState(
-    () => Number(localStorage.getItem('lyricsPiPOpacity')) || 0.9
-  );
+  const [small, setSmall] = useState(() => readLook().small);
+  const [opacity, setOpacity] = useState(() => readLook().opacity);
   const at = useMusicTimeAs((time) => lineAt(lines ?? [], time));
   const line = lines?.[Math.max(0, at)];
 
@@ -97,7 +118,7 @@ export function LyricsPiPWindow({
   useEffect(() => () => win.close(), [win]);
 
   const resize = () => {
-    localStorage.setItem('lyricsPiPMinimized', String(!small));
+    saveLook('lyricsPiPMinimized', String(!small));
     setSmall(!small);
     win.resizeTo(win.outerWidth, small ? HEIGHT : SMALL_HEIGHT);
   };
@@ -148,7 +169,7 @@ export function LyricsPiPWindow({
             onChange={(event) => {
               const next = Number(event.target.value);
               setOpacity(next);
-              localStorage.setItem('lyricsPiPOpacity', String(next));
+              saveLook('lyricsPiPOpacity', String(next));
             }}
           />
         </label>

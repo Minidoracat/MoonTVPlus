@@ -130,7 +130,7 @@ export function Lyrics({
   onSeek,
 }: {
   lines: LyricLine[];
-  /** 手機按「歌詞」才看得到，看得到的當下要捲到現在這句 */
+  /** 手機按「歌詞」才看得到：從藏著變成看得到時，要再捲到現在這句 */
   shown?: boolean;
   onSeek: (time: number) => void;
 }) {
@@ -141,7 +141,7 @@ export function Lyrics({
     const list = box.current;
     const line = list?.children[Math.max(at, 0)] as HTMLElement | undefined;
     const view = list?.ownerDocument.defaultView;
-    if (!shown || !list || !line || !view) return;
+    if (!list || !line || !view) return;
     const calm = view.matchMedia('(prefers-reduced-motion: reduce)').matches;
     list.scrollTo({
       top: line.offsetTop - (list.clientHeight - line.offsetHeight) / 2,

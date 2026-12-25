@@ -66,6 +66,42 @@ export function isMangaVolumeChapter(name: string): boolean {
   return MANGA_VOLUME_NAME.test(name) && !MANGA_CHAPTER_MARK.test(name);
 }
 
+const CHAPTER_NO = /第\s*(\d+(?:\.\d+)?)\s*[話话回章]\s*(.*)$/;
+const VOLUME_NO = /第\s*(\d+(?:\.\d+)?)\s*[卷冊册]\s*(.*)$/;
+
+/** 「第072话：燈塔熄了」→ 72＋燈塔熄了。沒寫數字的（番外、請假條）no 是空的，title 照原名 */
+export function parseMangaChapterName(name: string): {
+  no: string;
+  title: string;
+} {
+  const match = name.match(isMangaVolumeChapter(name) ? VOLUME_NO : CHAPTER_NO);
+  if (!match) return { no: '', title: name };
+  return {
+    no: String(Number(match[1])),
+    title: match[2].replace(/^[\s:：\-–—_]+/, ''),
+  };
+}
+
+/** 按鈕、標題用的短稱呼：「第 72 話」「第 9 卷」，沒寫數字的照原名 */
+export function getMangaChapterLabel(name: string): string {
+  const { no } = parseMangaChapterName(name);
+  if (!no) return name;
+  return `第 ${no} ${isMangaVolumeChapter(name) ? '卷' : '話'}`;
+}
+
+/** 話和單行本分開列；輸入先過 orderMangaChapters */
+export function splitMangaChapters(ordered: MangaChapter[]): {
+  talks: MangaChapter[];
+  volumes: MangaChapter[];
+} {
+  const talks: MangaChapter[] = [];
+  const volumes: MangaChapter[] = [];
+  for (const chapter of ordered) {
+    (isMangaVolumeChapter(chapter.name) ? volumes : talks).push(chapter);
+  }
+  return { talks, volumes };
+}
+
 /**
  * 有些來源把單行本夾在話中間（包子漫畫：第76話 → 第11卷 → 第77話）。正在看「話」、
  * 下一個是單行本、後面也還有話可以跳時，回傳要跳去的那一話，「下一話」先問要看哪個；
@@ -177,6 +213,20 @@ export function getHorizontalPageIndex(
     Math.max(scrollLeft, 0) / getHorizontalPageStride(viewportWidth, pageGap)
   );
   return Math.min(page, pageCount - 1);
+}
+
+/** 按畫面左邊或右邊（鍵盤左右鍵也是）要往後一頁還是往前；日本漫畫從右翻到左，兩邊對調 */
+export function getMangaTurn(side: 'left' | 'right', rtl: boolean): 1 | -1 {
+  return (side === 'right') === rtl ? -1 : 1;
+}
+
+/** 左右各三成是翻頁，中間四成是開關控制列 */
+export function getMangaTapZone(
+  x: number,
+  width: number
+): 'left' | 'center' | 'right' {
+  if (x < width * 0.3) return 'left';
+  return x > width * 0.7 ? 'right' : 'center';
 }
 
 export function getReaderProgress(page: number, pageCount: number): number {

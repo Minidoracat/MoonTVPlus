@@ -1,15 +1,12 @@
 'use client';
 
-import { X } from 'lucide-react';
-import {
-  type MouseEvent,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { ZoomOut } from 'lucide-react';
+import { type MouseEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import '@/styles/ui/manga.css';
+
+import { useLayer } from '@/lib/layers';
 import {
   type MangaTapPoint,
   type MangaZoomLayout,
@@ -17,6 +14,8 @@ import {
   isMangaDoubleTap,
 } from '@/lib/manga-reader';
 import { useOverlayFocus } from '@/hooks/useOverlayFocus';
+
+import { Btn } from '@/components/ui';
 
 export interface MangaZoomTarget {
   src: string;
@@ -54,7 +53,7 @@ const prefersReducedMotion = () =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * 閱讀器雙擊放大：全螢幕蓋一層，用原生捲動拖曳；再雙擊（或關閉鈕、Esc）縮回原位。
+ * 閱讀器雙擊放大：全螢幕蓋一層，用原生捲動拖曳；再雙擊（或按鈕、返回鍵、Esc）縮回原位。
  *
  * 不在原頁面上 transform：直式模式的捲動容器是 body，對根捲動寫值在 iOS PWA 會出事
  * （見 CUSTOM_FEATURES 第 9 節）。放大放在獨立的捲動層，頁面捲動與頁碼追蹤都不受影響。
@@ -115,16 +114,7 @@ export default function MangaZoomViewer({
     window.setTimeout(onClose, ZOOM_ANIMATION_MS);
   };
 
-  // 每次 render 重綁，close 才讀得到最新的 onClose
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      close();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  useLayer(true, close);
 
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const tap = { time: event.timeStamp, x: event.clientX, y: event.clientY };
@@ -141,17 +131,12 @@ export default function MangaZoomViewer({
       ref={layerRef}
       role='dialog'
       aria-modal='true'
-      aria-label='放大检视，双击图片还原'
-      className='fixed inset-0 z-[60] select-none touch-manipulation'
+      aria-label='放大圖片'
+      className='ui ui-layer ui-mg-z'
     >
-      <div ref={backdropRef} className='absolute inset-0 bg-black' />
-      <div
-        ref={scrollerRef}
-        onClick={handleClick}
-        className='absolute inset-0 overflow-auto overscroll-contain touch-manipulation'
-      >
+      <div ref={backdropRef} className='ui-mg-zb' />
+      <div ref={scrollerRef} onClick={handleClick} className='ui-mg-zs'>
         <div
-          className='relative'
           style={{
             width: layout.width + layout.left * 2,
             height: layout.height + layout.top * 2,
@@ -163,7 +148,6 @@ export default function MangaZoomViewer({
             src={target.src}
             alt={target.alt}
             draggable={false}
-            className='absolute max-w-none touch-manipulation'
             style={{
               left: layout.left,
               top: layout.top,
@@ -173,15 +157,9 @@ export default function MangaZoomViewer({
           />
         </div>
       </div>
-      <button
-        type='button'
-        onClick={close}
-        aria-label='还原大小'
-        className='fixed right-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur transition-colors hover:bg-black/80'
-        style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
-      >
-        <X aria-hidden='true' className='h-5 w-5' />
-      </button>
+      <Btn icon={ZoomOut} className='ui-mg-zx' onClick={close}>
+        縮回原本大小
+      </Btn>
     </div>,
     document.body
   );

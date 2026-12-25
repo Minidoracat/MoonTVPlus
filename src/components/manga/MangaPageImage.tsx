@@ -1,5 +1,6 @@
 'use client';
 
+import { Loader } from 'lucide-react';
 import { type ComponentProps, useState } from 'react';
 
 import ProxyImage from '@/components/ProxyImage';
@@ -12,7 +13,7 @@ type MangaPageImageProps = ComponentProps<typeof ProxyImage> & {
 
 /**
  * 閱讀器的一頁。圖片載好前在原位顯示「第 N 頁載入中」：單頁／雙頁模式的圖在載好前高度是 0，
- * 直式只有一塊灰底，都看不出是在載入還是卡住。載入失敗也收起提示，交給呼叫端或瀏覽器的破圖顯示。
+ * 直式只有一塊灰底，都看不出是在載入還是卡住。載入失敗也收起提示，交給呼叫端顯示。
  */
 export default function MangaPageImage({
   pageNumber,
@@ -26,12 +27,11 @@ export default function MangaPageImage({
   return (
     <>
       {!settled && showLoading && (
-        <div className='flex min-h-[50dvh] w-full flex-col items-center justify-center gap-3 text-sm text-gray-500 dark:text-gray-400'>
-          <span
-            aria-hidden='true'
-            className='h-8 w-8 rounded-full border-2 border-gray-300 border-t-sky-500 motion-safe:animate-spin dark:border-gray-700 dark:border-t-sky-400'
-          />
-          第 {pageNumber} 页载入中…
+        <div className='ui-mg-ld'>
+          <Loader className='ui-ic motion-safe:animate-spin' aria-hidden />
+          <span>
+            第 <span className='ui-num'>{pageNumber}</span> 頁載入中
+          </span>
         </div>
       )}
       <ProxyImage

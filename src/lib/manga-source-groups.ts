@@ -14,6 +14,7 @@ export type MangaSourceCategoryId =
 export interface MangaSourceCategory {
   id: MangaSourceCategoryId;
   label: string;
+  count: number;
 }
 
 const RECENT_STORAGE_KEY = 'moontv_manga_recent_source_ids';
@@ -111,21 +112,13 @@ export function getMangaSourceCategories(
   ).length;
 
   const categories: MangaSourceCategory[] = [
-    { id: 'all', label: `全部 ${sources.length}` },
+    { id: 'all', label: '全部', count: sources.length },
+    { id: 'recent', label: '常用', count: recentCount },
+    { id: 'safe', label: '一般', count: safeCount },
+    { id: 'mixed', label: '部分成人', count: mixedCount },
+    { id: 'adult', label: '成人', count: adultCount },
   ];
-  if (recentCount > 0) {
-    categories.push({ id: 'recent', label: `常用 ${recentCount}` });
-  }
-  if (safeCount > 0) {
-    categories.push({ id: 'safe', label: `一般 ${safeCount}` });
-  }
-  if (mixedCount > 0) {
-    categories.push({ id: 'mixed', label: `混合 ${mixedCount}` });
-  }
-  if (adultCount > 0) {
-    categories.push({ id: 'adult', label: `成人 ${adultCount}` });
-  }
-  return categories;
+  return categories.filter(({ id, count }) => id === 'all' || count > 0);
 }
 
 export function sourcesInCategory(

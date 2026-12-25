@@ -1,67 +1,94 @@
 'use client';
 
-import { Ban, BookOpen, Search, Star } from 'lucide-react';
-import Link from 'next/link';
+import {
+  BookImage,
+  Bookmark,
+  BookmarkMinus,
+  CloudOff,
+  Heart,
+  RefreshCw,
+  Replace,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  deleteMangaShelf,
-  fetchMangaVersions,
   fetchStaleMangaShelf,
-  getAllMangaShelf,
-  saveMangaShelf,
+  getAllMangaReadRecords,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
-import { MangaSearchItem, MangaShelfItem } from '@/lib/manga.types';
+import type { MangaReadRecord, MangaShelfItem } from '@/lib/manga.types';
 import {
+  type MangaAlternativeResult,
   findMangaAlternative,
-  MangaAlternativeResult,
   searchMangaAlternative,
   shortSourceName,
 } from '@/lib/manga-alternative';
-import {
-  buildMangaAlternateSearchHref,
-  buildMangaDetailHref,
-} from '@/lib/manga-reader';
+import { mangaReadRatio } from '@/lib/manga-chapter-name';
+import { buildMangaDetailHref, buildMangaReadHref } from '@/lib/manga-reader';
 import { mangaVersionKey } from '@/lib/manga-search-view';
 import {
+  type ShelfTab,
   selectShelfEntries,
   SHELF_TABS,
-  shelfSubtitle,
-  ShelfTab,
+  shelfLines,
   staleSubtitle,
-  toMangaShelfItem,
 } from '@/lib/manga-shelf';
+import { useMangaShelf } from '@/hooks/useMangaShelf';
 
-import { MangaSafeModeNotice } from '@/components/manga/MangaSafeMode';
-import MangaVersionSheet, {
-  MangaVersionButton,
-} from '@/components/manga/MangaVersionSheet';
-import MangaCard from '@/components/MangaCard';
+import MangaFrame from '@/components/manga/MangaFrame';
+import MangaMore, { MangaPress } from '@/components/manga/MangaMore';
+import {
+  MangaSafeModeButton,
+  MangaSafeModeNotice,
+} from '@/components/manga/MangaSafeMode';
+import MangaSwapSheet from '@/components/manga/MangaSwapSheet';
+import {
+  Act,
+  Badge,
+  Bar,
+  Btn,
+  Chip,
+  Empty,
+  Li,
+  List,
+  Pic,
+  ScrollRow,
+  Sec,
+  Sheet,
+  Skel,
+  toast,
+} from '@/components/ui';
 
-/** 開著來源清單的那本書 */
-interface OpenShelfWork {
-  key: string;
-  title: string;
-  versions: MangaSearchItem[];
-  /** 列出的其他版本只是書名相近 */
-  similar?: boolean;
-  status: 'loading' | 'ready' | 'failed';
-  /** 打開當下的書架：在清單裡取消又收藏回來時，最愛與閱讀進度不能不見 */
-  shelfAtOpen: Record<string, MangaShelfItem>;
-}
+/** 分頁裡沒有書時的說明；「全部」沒有書就是空書架，另外寫 */
+const EMPTY_TAB: Record<string, [title: string, text: string]> = {
+  favorite: [
+    '還沒有最愛的漫畫',
+    '在書的「更多」裡按「加到最愛」，就會出現在這裡。',
+  ],
+  ongoing: ['沒有連載中的漫畫', '書架上的都完結了。'],
+  completed: ['沒有已完結的漫畫', '書架上的都還在連載。'],
+};
 
 /**
- * staleKey＝從哪一本失效的書過去，詳情頁據此提供「换掉失效的那本」。
- * 放在 returnTo 裡，先試讀再返回詳情頁也還在。
+ * staleKey＝從哪一本連不上的書過去，介紹頁據此提供「書架換成這一本」。
+ * 放在 returnTo 裡，先試讀再返回介紹頁也還在。
  */
-function shelfDetailHref(version: MangaSearchItem, staleKey?: string) {
+function shelfDetailHref(
+  item: {
+    id: string;
+    sourceId: string;
+    title: string;
+    cover: string;
+    sourceName: string;
+  },
+  staleKey?: string
+) {
   return buildMangaDetailHref({
-    mangaId: version.id,
-    sourceId: version.sourceId,
-    title: version.title,
-    cover: version.cover,
-    sourceName: version.sourceName,
+    mangaId: item.id,
+    sourceId: item.sourceId,
+    title: item.title,
+    cover: item.cover,
+    sourceName: item.sourceName,
     returnTo: staleKey
       ? `/manga/shelf?${new URLSearchParams({ replace: staleKey })}`
       : '/manga/shelf',
@@ -70,8 +97,8 @@ function shelfDetailHref(version: MangaSearchItem, staleKey?: string) {
 
 type ShelfAlternative = MangaAlternativeResult | 'searching';
 
-/** 蓋在失效書的封面上。卡片整張是連結，推薦的連結不能放進去，所以疊在外面 */
-function StaleCover({
+/** 連不上的那本可以怎麼辦 */
+function StaleHelp({
   staleKey,
   title,
   result,
@@ -80,71 +107,36 @@ function StaleCover({
   title: string;
   result?: ShelfAlternative;
 }) {
-  const alternative = typeof result === 'object' ? result : null;
+  if (!result) return null;
+  if (typeof result !== 'object') {
+    return (
+      <small role='status'>
+        {result === 'searching'
+          ? '正在其他來源找…'
+          : result === 'none'
+          ? '其他來源也沒有，書會先留著'
+          : '現在問不到其他來源，書會先留著'}
+      </small>
+    );
+  }
+  const source = shortSourceName(result.version.sourceName);
   return (
-    <div
-      // 有推薦時上下各讓開：未讀標籤與右下角的「看各来源」
-      className={`pointer-events-none absolute inset-x-0 top-0 flex aspect-[3/4] flex-col items-center justify-center gap-2 px-2 text-white ${
-        alternative ? 'pb-12 pt-8' : ''
-      }`}
-    >
-      <Ban
-        className={alternative ? 'h-8 w-8 [@media(max-width:359px)]:hidden' : 'h-10 w-10'}
-        strokeWidth={1.5}
-        aria-hidden='true'
-      />
-      <span className='text-sm font-medium'>已失效</span>
-      {(result === 'searching' || result === 'none') && (
-        <span className='text-center text-[11px] leading-4'>
-          {result === 'searching' ? '正在其他来源找…' : '其他来源也没有'}
-        </span>
-      )}
-      {alternative && (
-        <Link
-          href={shelfDetailHref(alternative.version, staleKey)}
-          aria-label={`${alternative.similar ? '可能是同一部，' : ''}改看 ${
-            alternative.version.sourceName
-          } · ${alternative.count} 话：《${title}》`}
-          className='group/alt pointer-events-auto flex max-w-full flex-col items-center gap-1 outline-none'
-        >
-          {alternative.similar && (
-            <span className='text-[11px] leading-4'>可能是同一部</span>
-          )}
-          <span className='flex min-h-9 max-w-full items-center rounded-full bg-sky-700 px-3 text-xs font-medium transition-colors group-focus-visible/alt:ring-2 group-focus-visible/alt:ring-white [@media(hover:hover)]:group-hover/alt:bg-sky-800'>
-            <span className='shrink-0'>改看&nbsp;</span>
-            <span className='truncate'>
-              {shortSourceName(alternative.version.sourceName)}
-            </span>
-            <span className='shrink-0'>&nbsp;· {alternative.count} 话</span>
-          </span>
-        </Link>
-      )}
-    </div>
-  );
-}
-
-function MangaShelfSkeleton() {
-  return (
-    <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-      {Array.from({ length: 12 }).map((_, index) => (
-        <div key={index} className='space-y-2'>
-          <div className='overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-950'>
-            <div className='aspect-[3/4] w-full animate-pulse bg-gray-200 dark:bg-gray-800' />
-            <div className='space-y-3 p-3'>
-              <div className='h-4 w-3/4 animate-pulse rounded bg-gray-200 dark:bg-gray-800' />
-              <div className='h-3 w-1/2 animate-pulse rounded bg-gray-200 dark:bg-gray-800' />
-            </div>
-          </div>
-          <div className='h-9 w-full animate-pulse rounded-2xl bg-gray-200 dark:bg-gray-800' />
-        </div>
-      ))}
-    </div>
+    <>
+      {result.similar && <small>可能是同一部</small>}
+      <Btn
+        icon={Replace}
+        href={shelfDetailHref(result.version, staleKey)}
+        aria-label={`改看${source}，共 ${result.count} 話：「${title}」`}
+      >
+        {[`改看${source}`, `${result.count} 話`].join('　')}
+      </Btn>
+    </>
   );
 }
 
 export default function MangaShelfPage() {
-  const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
-  const [loading, setLoading] = useState(true);
+  const { shelf, failed, reload, put, remove } = useMangaShelf();
+  const [history, setHistory] = useState<Record<string, MangaReadRecord>>({});
   const [stale, setStale] = useState<Record<string, number>>({});
   const [alternatives, setAlternatives] = useState<
     Record<string, ShelfAlternative>
@@ -153,23 +145,20 @@ export default function MangaShelfPage() {
   const lookedUpRef = useRef(new Set<string>());
   const lookupQueueRef = useRef(Promise.resolve());
   const searchQueueRef = useRef(Promise.resolve());
-  const shelfRef = useRef(shelf);
+  const shelfRef = useRef<Record<string, MangaShelfItem>>({});
   const leftRef = useRef(false);
   const [selectedTab, setTab] = useState<ShelfTab>('all');
-  const [openWork, setOpenWork] = useState<OpenShelfWork | null>(null);
-  const versionTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [panel, setPanel] = useState<{
+    kind: 'more' | 'swap';
+    key: string;
+    item: MangaShelfItem;
+  } | null>(null);
 
   useEffect(() => {
-    const unsubscribe = subscribeToDataUpdates<Record<string, MangaShelfItem>>(
-      'mangaShelfUpdated',
-      setShelf
-    );
-
-    getAllMangaShelf()
-      .then(setShelf)
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-
+    // 讀不到紀錄就用書架自己記的進度
+    getAllMangaReadRecords()
+      .then(setHistory)
+      .catch(() => undefined);
     // 查不到就不標，書架照常顯示
     fetchStaleMangaShelf()
       .then((result) => {
@@ -177,13 +166,16 @@ export default function MangaShelfPage() {
         setStale(result.stale);
       })
       .catch(() => undefined);
-
-    return unsubscribe;
+    return subscribeToDataUpdates<Record<string, MangaReadRecord>>(
+      'mangaHistoryUpdated',
+      setHistory
+    );
   }, []);
 
   // 失效的書一次只找一本：整個來源倒掉時可能有幾十本。
   // 書架可能先給舊快取、稍後才補齊，所以書架一變就把還沒找過的排進去；找過的不重找。
   useEffect(() => {
+    if (!shelf) return undefined;
     leftRef.current = false;
     shelfRef.current = shelf;
     for (const key of Object.keys(stale)) {
@@ -217,7 +209,7 @@ export default function MangaShelfPage() {
             })
             .catch(() => show('unconfirmed'));
         })
-        // 查不到就不推薦，換源照常可用
+        // 查不到就不推薦，換來源照常可用
         .catch(() => undefined);
     }
     return () => {
@@ -226,231 +218,268 @@ export default function MangaShelfPage() {
   }, [shelf, stale]);
 
   const staleCount = useMemo(
-    () => selectShelfEntries(shelf, 'stale', stale).length,
+    () => selectShelfEntries(shelf ?? {}, 'stale', stale).length,
     [shelf, stale]
   );
-  // 最後一本失效的書移走後，分頁跟著消失，回到全部
+  // 最後一本連不上的書處理完後，分頁跟著消失，回到全部
   const tab = selectedTab === 'stale' && !staleCount ? 'all' : selectedTab;
-  const tabs: { key: ShelfTab; label: string }[] = staleCount
-    ? [...SHELF_TABS, { key: 'stale', label: `已失效（${staleCount}）` }]
+  const tabs: typeof SHELF_TABS = staleCount
+    ? [...SHELF_TABS, { key: 'stale', label: '連不上' }]
     : SHELF_TABS;
-
-  const shelfList = useMemo(
-    () => selectShelfEntries(shelf, tab, stale),
+  const entries = useMemo(
+    () => selectShelfEntries(shelf ?? {}, tab, stale),
     [shelf, tab, stale]
   );
+  const total = Object.keys(shelf ?? {}).length;
 
-  const removeItem = async (sourceId: string, mangaId: string) => {
-    const key = `${sourceId}+${mangaId}`;
-    await deleteMangaShelf(sourceId, mangaId);
-    setShelf((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  };
+  const isNew = ([, item]: [string, MangaShelfItem]) =>
+    (item.unreadChapterCount ?? 0) > 0;
+  const sections = [
+    { title: '有更新', list: entries.filter(isNew) },
+    { title: '沒有新的更新', list: entries.filter((entry) => !isNew(entry)) },
+  ].filter((section) => section.list.length > 0);
 
-  /** 先列出書架這一版，其他來源查到再接在後面 */
-  const openVersions = (
-    key: string,
-    item: MangaShelfItem,
-    trigger: HTMLButtonElement
-  ) => {
-    versionTriggerRef.current = trigger;
-    const current: MangaSearchItem = {
-      id: item.mangaId,
-      sourceId: item.sourceId,
-      sourceName: item.sourceName,
-      title: item.title,
-      cover: item.cover,
-      author: item.author,
-      status: item.status,
-      // 不帶書架存的話數：那是上次檢查時的，和其他來源的最新話數擺在一起會比錯
-    };
-    const opened: OpenShelfWork = {
-      key,
-      title: item.title,
-      versions: [current],
-      status: 'loading',
-      shelfAtOpen: shelf,
-    };
-    setOpenWork(opened);
-    // 比對是不是同一次打開：關掉再開同一本時，前一次晚到的結果不能蓋掉這次的
-    fetchMangaVersions(item.title, key).then(
-      (found) =>
-        setOpenWork((prev) =>
-          prev === opened
-            ? {
-                ...prev,
-                versions: [current, ...found.versions],
-                similar: found.similar,
-                status: 'ready',
-              }
-            : prev
-        ),
-      () =>
-        setOpenWork((prev) =>
-          prev === opened ? { ...prev, status: 'failed' } : prev
-        )
-    );
-  };
+  const linesOf = (key: string, item: MangaShelfItem) =>
+    shelfLines(item, history[key]?.chapterName);
 
-  const toggleVersion = (version: MangaSearchItem) => {
-    const key = mangaVersionKey(version);
-    if (shelf[key]) {
-      void removeItem(version.sourceId, version.id);
-      return;
-    }
-    const item = openWork?.shelfAtOpen[key] ?? toMangaShelfItem(version);
-    setShelf((prev) => ({ ...prev, [key]: item }));
-    // db.client 已顯示錯誤並用伺服器狀態回復 optimistic cache。
-    saveMangaShelf(version.sourceId, version.id, item).catch(() => undefined);
-  };
-
-  // ponytail: 整包 upsert，與 cron 同時寫入時 last-write-wins；若實際出現丟標記再改 field-level PATCH
-  const toggleFavorite = (item: MangaShelfItem) => {
-    const key = `${item.sourceId}+${item.mangaId}`;
-    const nextItem: MangaShelfItem = { ...item, favorite: !item.favorite };
-    setShelf((prev) => ({ ...prev, [key]: nextItem }));
-    // db.client 已顯示錯誤並用伺服器狀態回復 optimistic cache。
-    saveMangaShelf(item.sourceId, item.mangaId, nextItem).catch(() => undefined);
-  };
-
-  return (
-    <section className='mx-auto max-w-6xl'>
-      <MangaSafeModeNotice />
-      <div className='mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-gray-500'>
-        <span className='inline-flex items-center gap-2'>
-          <BookOpen className='h-4 w-4 text-emerald-500' /> 共{' '}
-          {shelfList.length} 本漫画
-        </span>
-        {/* 手機自成一列、放不下就橫捲：「已失效」晚一步出現時，下面的書不會被推動 */}
-        <div className='scrollbar-hide -mx-3 flex w-[calc(100%+1.5rem)] gap-1.5 overflow-x-auto px-3 sm:mx-0 sm:w-auto sm:px-0'>
-          {tabs.map(({ key, label }) => (
-            <button
-              key={key}
-              onClick={() => setTab(key)}
-              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition ${
-                tab === key
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {loading ? (
-        <MangaShelfSkeleton />
-      ) : shelfList.length === 0 ? (
-        <div className='rounded-2xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-gray-900/50'>
-          {Object.keys(shelf).length === 0 ? '暂无书架内容' : '该分类暂无漫画'}
-        </div>
-      ) : (
-        <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-          {shelfList.map(([key, item]) => (
-            <div key={key} className='relative flex h-full flex-col gap-2'>
-              <button
-                onClick={() => toggleFavorite(item)}
-                aria-label={item.favorite ? '取消最爱' : '加入最爱'}
-                className='absolute left-2 top-2 z-30 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white'
-              >
-                <Star
-                  className={`h-4 w-4 ${
-                    item.favorite ? 'fill-current text-amber-400' : ''
-                  }`}
-                />
-              </button>
-              <MangaCard
-                className='flex-1'
-                item={item}
-                href={buildMangaDetailHref({
+  const book = ([key, item]: [string, MangaShelfItem]) => {
+    const record = history[key];
+    const chapterId = record?.chapterId ?? item.lastChapterId;
+    const chapterName = record?.chapterName ?? item.lastChapterName;
+    const lines = linesOf(key, item);
+    const ratio = mangaReadRatio(chapterName, item.latestChapterName);
+    const openMore = () => setPanel({ kind: 'more', key, item });
+    return (
+      <MangaPress key={key} className='ui-mg-bk' onMore={openMore}>
+        <Act
+          href={
+            // 讀過就直接接著讀；還沒讀過的先看介紹
+            chapterId
+              ? buildMangaReadHref({
                   mangaId: item.mangaId,
                   sourceId: item.sourceId,
+                  chapterId,
                   title: item.title,
                   cover: item.cover,
                   sourceName: item.sourceName,
+                  chapterName: chapterName ?? '',
                   returnTo: '/manga/shelf',
-                })}
-                subtitle={
-                  key in stale ? staleSubtitle(stale[key]) : shelfSubtitle(item)
-                }
-                invalid={key in stale}
-                updateCount={item.unreadChapterCount}
-              />
+                  startAt: 'resume',
+                })
+              : shelfDetailHref({ ...item, id: item.mangaId })
+          }
+        >
+          <Pic src={item.cover} />
+          <span className='ui-tx'>
+            <b>{item.title}</b>
+            <small>
+              {lines.map((line) => (
+                <span key={line} className='ui-mg-sm'>
+                  {line}
+                </span>
+              ))}
               {key in stale && (
-                <StaleCover
-                  staleKey={key}
-                  title={item.title}
-                  result={alternatives[key]}
-                />
+                <span className='ui-mg-sm ui-bad-t'>
+                  {staleSubtitle(stale[key])}
+                </span>
               )}
-              <MangaVersionButton
-                label='看各来源'
-                ariaLabel={`查看《${item.title}》各来源的话数`}
-                expanded={openWork?.key === key}
-                onOpen={(trigger) => openVersions(key, item, trigger)}
-              />
-              <div className='mt-auto grid grid-cols-2 gap-2'>
-                <Link
-                  href={buildMangaAlternateSearchHref(item.title)}
-                  className='inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-2xl border border-gray-200 px-2 text-xs font-medium text-sky-700 transition hover:border-sky-400 dark:border-gray-700 dark:text-sky-300'
-                >
-                  <Search className='h-3.5 w-3.5 shrink-0' />
-                  换源
-                </Link>
-                <button
-                  onClick={() => removeItem(item.sourceId, item.mangaId)}
-                  className='inline-flex h-9 items-center justify-center whitespace-nowrap rounded-2xl border border-gray-200 px-2 text-xs font-medium text-gray-700 transition hover:border-red-300 hover:text-red-600 dark:border-gray-700 dark:text-gray-200'
-                >
-                  移出书架
-                </button>
-              </div>
-            </div>
-          ))}
+            </small>
+            {ratio !== null && <Bar value={ratio} label='已讀進度' />}
+          </span>
+        </Act>
+        <div className='ui-ft'>
+          {item.unreadChapterCount ? (
+            <Badge kind='on'>新增 {item.unreadChapterCount} 話</Badge>
+          ) : (
+            item.favorite && <Badge icon={Heart}>最愛</Badge>
+          )}
+          <MangaMore name={item.title} onClick={openMore} />
         </div>
+      </MangaPress>
+    );
+  };
+
+  // 開著面板時書架可能被改過（加到最愛、別的裝置移出），用最新的那一筆
+  const opened = panel && (shelf?.[panel.key] ?? panel.item);
+
+  return (
+    <MangaFrame right={<MangaSafeModeButton />}>
+      <MangaSafeModeNotice />
+      {!shelf ? (
+        failed ? (
+          <Empty
+            icon={CloudOff}
+            title='書架讀不到'
+            acts={
+              <Btn kind='p' icon={RefreshCw} onClick={reload}>
+                再試一次
+              </Btn>
+            }
+          >
+            看看網路是不是斷了。書都還在，連上就會出現。
+          </Empty>
+        ) : (
+          <Skel count={12} />
+        )
+      ) : total === 0 ? (
+        <Empty
+          icon={Bookmark}
+          title='書架上還沒有漫畫'
+          acts={
+            <>
+              <Btn kind='p' href='/manga'>
+                去看推薦
+              </Btn>
+              <Btn href='/manga/history'>從紀錄裡找</Btn>
+            </>
+          }
+        >
+          看到喜歡的漫畫，按「加入書架」。有更新會通知你。
+        </Empty>
+      ) : (
+        <>
+          <ScrollRow className='ui-mg-tb'>
+            {tabs.map(({ key, label }) => (
+              <Chip
+                key={key}
+                on={tab === key}
+                count={
+                  key === 'all'
+                    ? total
+                    : key === 'stale'
+                    ? staleCount
+                    : undefined
+                }
+                onClick={() => setTab(key)}
+              >
+                {label}
+              </Chip>
+            ))}
+          </ScrollRow>
+          {tab === 'stale' ? (
+            <>
+              <p className='ui-dim ui-mg-gap'>
+                連續 3
+                天讀不到章節的書會列在這裡。我們會幫你找同一部的其他來源。
+              </p>
+              <div className='ui-mg-los'>
+                {entries.map(([key, item]) => (
+                  <div key={key} className='ui-mg-lo'>
+                    <Pic src={item.cover} />
+                    <div>
+                      <b>{item.title}</b>
+                      <small>
+                        {linesOf(key, item)[0]}
+                        <span className='ui-mg-sm ui-bad-t'>
+                          {staleSubtitle(stale[key])}
+                        </span>
+                      </small>
+                      <StaleHelp
+                        staleKey={key}
+                        title={item.title}
+                        result={alternatives[key]}
+                      />
+                    </div>
+                    <MangaMore
+                      name={item.title}
+                      onClick={() => setPanel({ kind: 'more', key, item })}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : entries.length === 0 ? (
+            <Empty
+              icon={Bookmark}
+              title={EMPTY_TAB[tab][0]}
+              acts={<Btn onClick={() => setTab('all')}>看全部的書</Btn>}
+            >
+              {EMPTY_TAB[tab][1]}
+            </Empty>
+          ) : (
+            sections.map(({ title, list }) => (
+              <Sec key={title} title={title}>
+                <div className='ui-mg-sh'>{list.map(book)}</div>
+              </Sec>
+            ))
+          )}
+        </>
       )}
 
-      {openWork && (
-        <MangaVersionSheet
-          title={openWork.title}
-          versions={openWork.versions}
-          loading={openWork.status === 'loading'}
-          currentKey={openWork.key}
-          detailHref={(version) =>
+      {panel?.kind === 'more' && opened && (
+        <Sheet
+          open
+          onClose={() => setPanel(null)}
+          title={opened.title}
+          sub={linesOf(panel.key, opened).join('　')}
+        >
+          <List>
+            <Li
+              icon={BookImage}
+              name='看介紹和章節'
+              href={shelfDetailHref({ ...opened, id: opened.mangaId })}
+            />
+            <Li
+              icon={Heart}
+              name={opened.favorite ? '從最愛拿掉' : '加到最愛'}
+              sub={
+                opened.favorite ? '書還會留在書架上' : '會出現在書架的「最愛」'
+              }
+              right={false}
+              onClick={async () => {
+                setPanel(null);
+                // shortcut: 整筆存回去，和更新排程同時寫時後寫的算數；真的掉過標記再改成只存最愛
+                if (await put({ ...opened, favorite: !opened.favorite })) {
+                  toast(opened.favorite ? '已從最愛拿掉' : '已加到最愛');
+                }
+              }}
+            />
+            <Li
+              icon={Replace}
+              name='換來源'
+              sub={`現在看${shortSourceName(opened.sourceName)}`}
+              onClick={() => setPanel({ ...panel, kind: 'swap' })}
+            />
+            <Li
+              icon={BookmarkMinus}
+              name='移出書架'
+              sub='讀到哪會留在紀錄裡'
+              right={false}
+              onClick={() => {
+                setPanel(null);
+                void remove(opened);
+              }}
+            />
+          </List>
+        </Sheet>
+      )}
+      {panel?.kind === 'swap' && opened && (
+        <MangaSwapSheet
+          // 不帶書架存的話數：那是上次檢查時的，和其他來源的最新話數擺在一起會比錯
+          current={{
+            id: opened.mangaId,
+            sourceId: opened.sourceId,
+            sourceName: opened.sourceName,
+            title: opened.title,
+            cover: opened.cover,
+            author: opened.author,
+            status: opened.status,
+          }}
+          hrefFor={(version) =>
             shelfDetailHref(
               version,
-              // 換成另一本也失效的沒有意義
-              openWork.key in stale && !(mangaVersionKey(version) in stale)
-                ? openWork.key
+              // 換成另一本也連不上的沒有意義
+              panel.key in stale && !(mangaVersionKey(version) in stale)
+                ? panel.key
                 : undefined
             )
           }
-          statusOf={(version) =>
-            openWork.similar && mangaVersionKey(version) !== openWork.key
-              ? { label: '可能是同一部', tone: 'slow' }
-              : null
-          }
           shelf={shelf}
-          onToggleShelf={toggleVersion}
-          onClose={() => setOpenWork(null)}
-          triggerRef={versionTriggerRef}
-          footer={
-            <p className='pt-3 text-xs text-gray-500 dark:text-gray-400'>
-              {openWork.status === 'failed'
-                ? '暂时查不到其他来源。'
-                : '这里只列出以前搜到过的来源。'}
-              <Link
-                href={buildMangaAlternateSearchHref(openWork.title)}
-                className='ml-1 inline-flex min-h-11 items-center font-medium text-sky-700 underline-offset-2 hover:underline dark:text-sky-300'
-              >
-                重新搜索全部来源
-              </Link>
-            </p>
-          }
+          put={put}
+          remove={remove}
+          onClose={() => setPanel(null)}
         />
       )}
-    </section>
+    </MangaFrame>
   );
 }

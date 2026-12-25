@@ -3,6 +3,7 @@ import {
   type MangaSourceFilterOption,
   buildFilterChangeInputs,
 } from './manga.types';
+import { NEUTRAL_OPTION } from './manga-filters';
 
 /**
  * 推薦頁的「本日／本周／本月」近期熱門。
@@ -17,7 +18,7 @@ export type MangaHotWindow = 'day' | 'week' | 'month';
 /** key 的順序就是 UI 顯示順序 */
 export const MANGA_HOT_WINDOW_LABELS: Record<MangaHotWindow, string> = {
   day: '本日',
-  week: '本周',
+  week: '本週',
   month: '本月',
 };
 
@@ -33,7 +34,6 @@ const WINDOW_PATTERNS: Record<MangaHotWindow, RegExp> = {
 
 const POPULARITY =
   /排行|榜|热门|熱門|人气|人氣|[点點][击擊]|[观觀]看|[浏瀏][览覽]|views?|popular|hot|trending/i;
-const NEUTRAL = /^(全部|不限|所有|无|無|all|none|不查看.*)$/i;
 
 type ChoiceControl = Extract<
   MangaSourceFilterOption,
@@ -75,7 +75,7 @@ function findPopularityPartner(
       : others;
   for (const other of ordered) {
     const index = other.values.findIndex(
-      (label) => !NEUTRAL.test(label.trim()) && POPULARITY.test(label)
+      (label) => !NEUTRAL_OPTION.test(label.trim()) && POPULARITY.test(label)
     );
     if (index >= 0) return toSelection(other, index);
   }
@@ -104,7 +104,7 @@ export function findMangaHotWindows(
        * （只決定時間、不決定排序）時，才需要配一個熱門排序。
        */
       const timeOnly = control.values
-        .filter((label) => !NEUTRAL.test(label.trim()))
+        .filter((label) => !NEUTRAL_OPTION.test(label.trim()))
         .every((label) =>
           Object.values(WINDOW_PATTERNS).some((pattern) => pattern.test(label))
         );

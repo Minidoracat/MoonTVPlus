@@ -1,7 +1,6 @@
 import {
   formatMangaPopularStatus,
   formatMangaSearchStatus,
-  formatMangaSourceHealth,
   readMangaSourceHealth,
   recordMangaSourceHealth,
 } from '@/lib/manga-source-health';
@@ -150,8 +149,8 @@ describe('formatMangaPopularStatus / formatMangaSearchStatus', () => {
   });
 
   it('熱門版與搜尋版取的是各自能力的數字', () => {
-    expect(formatMangaPopularStatus(probe)?.label).toBe('800ms');
-    expect(formatMangaSearchStatus(probe, undefined)?.label).toBe('2.5s');
+    expect(formatMangaPopularStatus(probe)?.label).toBe('快　0.8 秒');
+    expect(formatMangaSearchStatus(probe, undefined)?.label).toBe('慢　2.5 秒');
   });
 
   it('延遲決定顏色：<1.5s 綠、其餘琥珀', () => {
@@ -159,78 +158,45 @@ describe('formatMangaPopularStatus / formatMangaSearchStatus', () => {
     expect(formatMangaSearchStatus(probe, undefined)?.tone).toBe('slow');
   });
 
-  it('該能力失敗時顯示失效，另一能力不受連帶', () => {
+  it('該能力失敗時顯示連不上，另一能力不受連帶', () => {
     const failed = { ...probe, searchOk: false };
     expect(formatMangaSearchStatus(failed, undefined)).toMatchObject({
-      label: '失效',
+      label: '連不上',
       tone: 'bad',
     });
-    expect(formatMangaPopularStatus(failed)?.label).toBe('800ms');
+    expect(formatMangaPopularStatus(failed)?.label).toBe('快　0.8 秒');
   });
 
   it('搜尋版：probe 優先於被動量測', () => {
     const health = { failed: true, measuredAt: at };
     // 被動量測說失效，但管理員測試說可用 —— 以 probe 為準
-    expect(formatMangaSearchStatus(probe, health)).toMatchObject({
-      label: '2.5s',
-      source: 'probe',
-    });
+    expect(formatMangaSearchStatus(probe, health)?.label).toBe('慢　2.5 秒');
   });
 
   it('搜尋版：沒有 probe 時退回被動量測', () => {
     const health = { failed: false, elapsedMs: 900, measuredAt: at };
-    expect(formatMangaSearchStatus(undefined, health)).toMatchObject({
-      label: '0.9s',
+    expect(formatMangaSearchStatus(undefined, health)).toEqual({
+      label: '快　0.9 秒',
       tone: 'good',
-      source: 'passive',
     });
+    // 成功但沒有耗時：沒有東西可寫
+    expect(
+      formatMangaSearchStatus(undefined, { failed: false, measuredAt: at })
+    ).toBeNull();
   });
 
-  it('搜尋版：退回被動量測時，逾時標琥珀而非紅', () => {
+  it('搜尋版：太慢和連不上分開寫，太慢不標紅', () => {
+    // 3 秒切斷只代表這一次太慢；標成「連不上」會讓使用者去停用其實健康的來源
     const health = { failed: true, timedOut: true, measuredAt: at };
-    expect(formatMangaSearchStatus(undefined, health)).toMatchObject({
-      label: '逾時',
+    expect(formatMangaSearchStatus(undefined, health)).toEqual({
+      label: '上次等太久',
       tone: 'slow',
-      source: 'passive',
     });
+    expect(
+      formatMangaSearchStatus(undefined, { failed: true, measuredAt: at })
+    ).toEqual({ label: '連不上', tone: 'bad' });
   });
 
   // 熱門版刻意沒有 health 參數（被動量測只代表搜尋能力），
   // 錯配已由簽名擋住，不需要對應的行為測試
-});
-
-describe('formatMangaSourceHealth', () => {
-  const at = Date.now();
-
-  it('沒有紀錄時不顯示', () => {
-    expect(formatMangaSourceHealth(undefined)).toBeNull();
-  });
-
-  it('來源自己回報錯誤顯示失效', () => {
-    expect(formatMangaSourceHealth({ failed: true, measuredAt: at })).toBe(
-      '失效'
-    );
-  });
-
-  it('逾時顯示逾時，不可顯示失效', () => {
-    // 3 秒切斷只代表這一次太慢；標成「失效」會讓使用者去停用其實健康的來源
-    expect(
-      formatMangaSourceHealth({ failed: true, timedOut: true, measuredAt: at })
-    ).toBe('逾時');
-  });
-
-  it('成功但沒有耗時不顯示', () => {
-    expect(formatMangaSourceHealth({ failed: false, measuredAt: at })).toBeNull();
-  });
-
-  it.each([
-    [800, '0.8s'],
-    [1499, '1.5s'],
-    [1500, '1.5s 慢'],
-    [2999, '3.0s 慢'],
-  ])('%dms 顯示為 %s', (elapsedMs, expected) => {
-    expect(
-      formatMangaSourceHealth({ failed: false, elapsedMs, measuredAt: at })
-    ).toBe(expected);
-  });
 });

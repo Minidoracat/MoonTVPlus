@@ -1,3 +1,8 @@
+import type {
+  MangaChapter,
+  MangaDetail,
+  MangaReadRecord,
+} from '@/lib/manga.types';
 import {
   buildMangaAlternateSearchHref,
   buildMangaDetailHref,
@@ -6,6 +11,9 @@ import {
   getHorizontalPageIndex,
   getHorizontalPageOffset,
   getHorizontalPageStride,
+  getMangaChapterLabel,
+  getMangaTapZone,
+  getMangaTurn,
   getMangaVolumeSkipTarget,
   getMangaZoomLayout,
   getNextMangaChapter,
@@ -16,13 +24,10 @@ import {
   isMangaVolumeChapter,
   isVerticalRestoreWindowSettled,
   orderMangaChapters,
+  parseMangaChapterName,
   shouldEagerLoadVerticalRestorePage,
+  splitMangaChapters,
 } from '@/lib/manga-reader';
-import type {
-  MangaChapter,
-  MangaDetail,
-  MangaReadRecord,
-} from '@/lib/manga.types';
 
 function chapter(
   id: string,
@@ -46,6 +51,57 @@ function record(chapterId: string, pageIndex: number): MangaReadRecord {
     saveTime: 1,
   };
 }
+
+describe('chapter names', () => {
+  it('splits the number from the title and drops leading zeros', () => {
+    expect(parseMangaChapterName('第072话：燈塔熄了')).toEqual({
+      no: '72',
+      title: '燈塔熄了',
+    });
+    expect(parseMangaChapterName('第11卷 第77.5話')).toEqual({
+      no: '77.5',
+      title: '',
+    });
+    expect(parseMangaChapterName('第9卷 限定版')).toEqual({
+      no: '9',
+      title: '限定版',
+    });
+    expect(parseMangaChapterName('番外 夏日')).toEqual({
+      no: '',
+      title: '番外 夏日',
+    });
+  });
+
+  it('labels talks, volumes and unnumbered extras', () => {
+    expect(getMangaChapterLabel('第01话')).toBe('第 1 話');
+    expect(getMangaChapterLabel('第9卷')).toBe('第 9 卷');
+    expect(getMangaChapterLabel('第十一卷')).toBe('第十一卷');
+  });
+
+  it('separates volumes without changing the order', () => {
+    const chapters = ['第1話', '第1卷', '第2話', '番外'].map((name) =>
+      chapter(name, 0)
+    );
+    const { talks, volumes } = splitMangaChapters(chapters);
+    expect(talks.map((item) => item.id)).toEqual(['第1話', '第2話', '番外']);
+    expect(volumes.map((item) => item.id)).toEqual(['第1卷']);
+  });
+});
+
+describe('page turning direction', () => {
+  it('swaps both sides when reading right to left', () => {
+    expect(getMangaTurn('right', false)).toBe(1);
+    expect(getMangaTurn('left', false)).toBe(-1);
+    expect(getMangaTurn('right', true)).toBe(-1);
+    expect(getMangaTurn('left', true)).toBe(1);
+  });
+
+  it('keeps the middle of the screen for the controls', () => {
+    expect(getMangaTapZone(20, 390)).toBe('left');
+    expect(getMangaTapZone(195, 390)).toBe('center');
+    expect(getMangaTapZone(370, 390)).toBe('right');
+  });
+});
 
 describe('reader chapter navigation', () => {
   it('清單亂序時退回 chapterNumber → uploadDate → id 排序', () => {

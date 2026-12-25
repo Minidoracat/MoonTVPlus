@@ -1,8 +1,17 @@
 'use client';
 
-import { Search } from 'lucide-react';
+import clsx from 'clsx';
+import {
+  CircleStop,
+  CloudOff,
+  RefreshCw,
+  Search,
+  SearchX,
+  Square,
+} from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  type ReactNode,
   startTransition,
   useCallback,
   useEffect,
@@ -13,12 +22,6 @@ import {
 
 import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import {
-  deleteMangaShelf,
-  getAllMangaShelf,
-  saveMangaShelf,
-  subscribeToDataUpdates,
-} from '@/lib/db.client';
-import {
   type MangaChapterSummary,
   type MangaSearchFailure,
   type MangaSourceProbeSummary,
@@ -27,6 +30,7 @@ import {
   MangaShelfItem,
   MangaSource,
 } from '@/lib/manga.types';
+import { shortSourceName } from '@/lib/manga-alternative';
 import { MANGA_SEARCH_STATE_KEY } from '@/lib/manga-browse-state';
 import { buildMangaDetailHref } from '@/lib/manga-reader';
 import {
@@ -38,7 +42,6 @@ import {
   type MangaWork,
   buildSourceBuckets,
   formatMangaChapterLine,
-  getMangaCreatorGroups,
   groupResultsBySource,
   groupResultsByTitle,
   MANGA_RESULT_RENDER_PAGE_SIZE,
@@ -56,27 +59,52 @@ import {
   recordMangaSourceHealth,
 } from '@/lib/manga-source-health';
 import { useMangaChapterSummaryQueue } from '@/hooks/useMangaChapterSummaryQueue';
+import { useMangaShelf } from '@/hooks/useMangaShelf';
 
+import MangaFrame from '@/components/manga/MangaFrame';
+import MangaParts from '@/components/manga/MangaParts';
+import MangaResultTools, {
+  MANGA_RESULT_VIEWS,
+} from '@/components/manga/MangaResultTools';
+import MangaSearchStart from '@/components/manga/MangaSearchStart';
+import {
+  mangaSourceName,
+  MangaSourceSelect,
+} from '@/components/manga/MangaSourceFinder';
 import MangaSourceMultiPicker from '@/components/manga/MangaSourceMultiPicker';
-import MangaVersionSheet, {
-  MangaVersionButton,
-} from '@/components/manga/MangaVersionSheet';
-import MangaCard from '@/components/MangaCard';
+import MangaVersionSheet from '@/components/manga/MangaVersionSheet';
+import {
+  Bar,
+  Btn,
+  Empty,
+  Note,
+  Poster,
+  SearchBox,
+  Sec,
+  Skel,
+} from '@/components/ui';
 
 const MANGA_SOURCE_PLAN_TIMEOUT_MS = 3000;
 
 const RESULT_VIEW_KEY = 'mangaSearchView';
-const RESULT_VIEWS: Array<{ key: MangaResultView; label: string }> = [
-  { key: 'all', label: '全部列出' },
-  { key: 'merge', label: '同名合并' },
-  { key: 'source', label: '依来源' },
-];
+/** 上次勾了哪些來源；空的就是全部 */
+const SCOPE_KEY = 'mangaSearchSources';
+const NO_SHELF: Record<string, MangaShelfItem> = {};
+const FAILED_PREVIEW = 3;
+
+const splitIds = (value: string) =>
+  value
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
 
 /** 這台裝置上次選的排法；沒選過就同名合併 */
 function readResultView(): MangaResultView {
   try {
     const saved = localStorage.getItem(RESULT_VIEW_KEY);
-    return RESULT_VIEWS.find((view) => view.key === saved)?.key ?? 'merge';
+    return (
+      MANGA_RESULT_VIEWS.find(({ value }) => value === saved)?.value ?? 'merge'
+    );
   } catch {
     return 'merge';
   }
@@ -119,8 +147,8 @@ function normalizeFailure(raw: {
 }): MangaSearchFailure {
   return {
     sourceId: String(raw.sourceId || ''),
-    sourceName: String(raw.sourceName || raw.sourceId || '未知来源'),
-    error: String(raw.error || '搜索失败')
+    sourceName: String(raw.sourceName || raw.sourceId || '不知名的來源'),
+    error: String(raw.error || '沒有說明原因')
       .split('\n')[0]
       .slice(0, 160),
     timedOut: raw.timedOut === true,
@@ -145,21 +173,13 @@ function buildBatchParams(
   return params;
 }
 
-function MangaCardSkeleton({ withButton = false }: { withButton?: boolean }) {
-  return (
-    <div className='space-y-2'>
-      <div className='overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-950'>
-        <div className='aspect-[3/4] w-full animate-pulse bg-gray-200 dark:bg-gray-800' />
-        <div className='space-y-3 p-3'>
-          <div className='h-4 w-3/4 animate-pulse rounded bg-gray-200 dark:bg-gray-800' />
-          <div className='h-3 w-1/2 animate-pulse rounded bg-gray-200 dark:bg-gray-800' />
-        </div>
-      </div>
-      {withButton && (
-        <div className='h-9 w-full animate-pulse rounded-2xl bg-gray-200 dark:bg-gray-800' />
-      )}
-    </div>
-  );
+/** 連不上的原因換成看得懂的話；認不得的照來源說的寫 */
+function failureReason({ error, timedOut }: MangaSearchFailure): string {
+  if (timedOut) return '等太久沒有回應';
+  const status = /HTTP\D{0,12}(\d{3})/i.exec(error)?.[1];
+  if (status === '401' || status === '403') return '被來源的網站擋下';
+  if (status?.startsWith('5')) return '來源的網站出問題了';
+  return error;
 }
 
 export default function MangaSearchPage() {
@@ -181,13 +201,19 @@ export default function MangaSearchPage() {
   const [sources, setSources] = useState<MangaSource[]>([]);
   const [sourceId, setSourceId] = useState('');
   const [results, setResults] = useState<MangaSearchItem[]>([]);
-  const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
+  const { shelf, put, remove } = useMangaShelf();
   /** 這一頁移出過的收藏：誤按後再收藏回來時，最愛與閱讀進度不能不見 */
   const removedShelfRef = useRef<Record<string, MangaShelfItem>>({});
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ title: string; text: string } | null>(
+    null
+  );
   const [hasSearched, setHasSearched] = useState(false);
-  const restoredRef = useRef(false);
+  /** 上次找的關鍵字和範圍，放在起始頁讓人一按再找 */
+  const [last, setLast] = useState<{ query: string; sourceId: string } | null>(
+    null
+  );
+  const [picking, setPicking] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
   /**
    * 讓「停止」能立刻解掉正在 await 的那一批（SSE 與非流式共用）。
@@ -251,7 +277,6 @@ export default function MangaSearchPage() {
   const leadKeysRef = useRef(new Map<string, string>());
   /** 來源清單開著的那部作品 */
   const [openWorkKey, setOpenWorkKey] = useState<string | null>(null);
-  const versionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [showFailedDetail, setShowFailedDetail] = useState(false);
   /** 實際 render 的卡片數上限；資料 state 仍保留全部結果 */
   const [renderLimit, setRenderLimit] = useState(MANGA_RESULT_RENDER_PAGE_SIZE);
@@ -278,21 +303,19 @@ export default function MangaSearchPage() {
       })
     );
   };
-  const {
-    observe: observeChapterSummary,
-    reset: resetChapterSummaryQueue,
-  } = useMangaChapterSummaryQueue({
-    onSummaries: applySummaries,
-    onPageCount: (key, pageCount) => {
-      setResults((prev) =>
-        prev.map((item) =>
-          `${item.sourceId}+${item.id}` === key && item.singleChapter
-            ? { ...item, singleChapter: { ...item.singleChapter, pageCount } }
-            : item
-        )
-      );
-    },
-  });
+  const { observe: observeChapterSummary, reset: resetChapterSummaryQueue } =
+    useMangaChapterSummaryQueue({
+      onSummaries: applySummaries,
+      onPageCount: (key, pageCount) => {
+        setResults((prev) =>
+          prev.map((item) =>
+            `${item.sourceId}+${item.id}` === key && item.singleChapter
+              ? { ...item, singleChapter: { ...item.singleChapter, pageCount } }
+              : item
+          )
+        );
+      },
+    });
 
   useEffect(() => {
     setSourceHealth(readMangaSourceHealth());
@@ -361,7 +384,9 @@ export default function MangaSearchPage() {
         query?: string;
         sourceId?: string;
       };
-      return { query: parsed.query || '', sourceId: parsed.sourceId || '' };
+      return parsed.query
+        ? { query: parsed.query, sourceId: parsed.sourceId || '' }
+        : null;
     } catch {
       return null;
     }
@@ -486,7 +511,7 @@ export default function MangaSearchPage() {
 
     fetch('/api/manga/sources', { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) throw new Error('无法载入来源清单');
+        if (!res.ok) throw new Error('來源清單讀不到');
         return res.json();
       })
       .then((data) => {
@@ -514,17 +539,8 @@ export default function MangaSearchPage() {
         if (!disposed) setSourcesReady(true);
       });
 
-    // 先回來的可能是舊快取；伺服器的新內容到了要跟上，否則會把已收藏的當成沒收藏
-    const unsubscribeShelf = subscribeToDataUpdates<
-      Record<string, MangaShelfItem>
-    >('mangaShelfUpdated', setShelf);
-    getAllMangaShelf()
-      .then(setShelf)
-      .catch(() => undefined);
-
     return () => {
       disposed = true;
-      unsubscribeShelf();
       window.clearTimeout(timeout);
       controller.abort();
       persistPendingHealth();
@@ -537,7 +553,7 @@ export default function MangaSearchPage() {
    * 跑一批 SSE 搜尋。
    *
    * payload 裡的 completedSources／totalSources 都是**批內**計數，絕不能
-   * 直接寫進全域 state —— 那會讓「搜索中 7/12」在每批開頭歸零成 0/5。
+   * 直接寫進全域 state —— 那會讓「找過 7/12 個來源」在每批開頭歸零成 0/5。
    * 全域進度一律用累加。
    */
   const runFluidBatch = useCallback(
@@ -545,7 +561,7 @@ export default function MangaSearchPage() {
       new Promise<MangaSearchBatchOutcome>((resolve) => {
         const params = buildBatchParams(keyword, batch);
         if (!params) {
-          resolve({ kind: 'error', message: '没有可用的搜索来源' });
+          resolve({ kind: 'error', message: '沒有可以找的來源。' });
           return;
         }
         const trackTotalFromResponse = batch.total === 'server';
@@ -613,7 +629,10 @@ export default function MangaSearchPage() {
                 break;
               }
               case 'error':
-                finish({ kind: 'error', message: payload.error || '搜索失败' });
+                finish({
+                  kind: 'error',
+                  message: payload.error || '伺服器沒有說明原因。',
+                });
                 break;
               case 'complete': {
                 const failedCount = Array.isArray(payload.failedSources)
@@ -647,7 +666,7 @@ export default function MangaSearchPage() {
           // 連線層失敗（401、代理中斷、串流提前結束）不可偽裝成「沒有結果」
           finish({
             kind: 'error',
-            message: '搜索连接中断，结果可能不完整，请重试',
+            message: '找到一半連線斷了，結果可能少了幾部。',
           });
         };
       }),
@@ -663,7 +682,7 @@ export default function MangaSearchPage() {
     ): Promise<MangaSearchBatchOutcome> => {
       const params = buildBatchParams(keyword, batch);
       if (!params) {
-        return { kind: 'error', message: '没有可用的搜索来源' };
+        return { kind: 'error', message: '沒有可以找的來源。' };
       }
       const trackTotalFromResponse = batch.total === 'server';
       const controller = new AbortController();
@@ -677,7 +696,7 @@ export default function MangaSearchPage() {
         const data = await res.json();
         if (searchGenerationRef.current !== generation)
           return { kind: 'aborted' };
-        if (!res.ok) throw new Error(data.error || '搜索失败');
+        if (!res.ok) throw new Error(data.error || '伺服器沒有說明原因。');
 
         // 失敗來源要留給畫面，兩條路徑的可見度要一致
         const failures: MangaSearchFailure[] = Array.isArray(data.failedSources)
@@ -715,7 +734,10 @@ export default function MangaSearchPage() {
         ) {
           return { kind: 'aborted' };
         }
-        return { kind: 'error', message: (err as Error).message || '搜索失败' };
+        return {
+          kind: 'error',
+          message: (err as Error).message || '伺服器沒有說明原因。',
+        };
       } finally {
         // 只清掉自己掛上的 hook（見 runFluidBatch 的同一條理由）
         if (abortBatchRef.current === abortHook) abortBatchRef.current = null;
@@ -739,7 +761,7 @@ export default function MangaSearchPage() {
 
       setLoading(true);
       setStopped(false);
-      setError('');
+      setError(null);
       setHasSearched(true);
       setTotalSources(0);
       setCompletedSources(0);
@@ -794,7 +816,6 @@ export default function MangaSearchPage() {
 
       let attempted = 0;
       let failedCount = 0;
-      let firstFailure: MangaSearchFailure | undefined;
 
       for (const batch of batches) {
         // 序列批次的重點就在這個 await：上一批收尾前不發下一批
@@ -811,13 +832,12 @@ export default function MangaSearchPage() {
           // transport 或伺服器層錯誤會中止後續批次，但保留已回來的部分結果
           flushPendingResults(true);
           flushPendingHealth();
-          setError(outcome.message);
+          setError({ title: '這次沒有找完', text: outcome.message });
           setLoading(false);
           return;
         }
         attempted += outcome.attempted;
         failedCount += outcome.failedCount;
-        if (!firstFailure) firstFailure = outcome.firstFailure;
       }
 
       if (searchGenerationRef.current !== generation) return;
@@ -829,13 +849,10 @@ export default function MangaSearchPage() {
        * 被講成「沒有找到」，而真正的全滅也可能因為最後一批是 0 顆而漏報。
        */
       if (isAllMangaSourcesFailed(attempted, failedCount)) {
-        setError(
-          firstFailure
-            ? `所有来源都失败了，例如「${
-                firstFailure.sourceName
-              }」：${firstFailure.error.slice(0, 120)}`
-            : '所有来源都搜索失败'
-        );
+        setError({
+          title: '來源都連不上',
+          text: '不是沒有這一部，是現在問不到。',
+        });
       } else {
         /*
          * 只記關鍵字與來源選擇（非授權內容），供返回時還原輸入。
@@ -864,22 +881,11 @@ export default function MangaSearchPage() {
   );
 
   useEffect(() => {
-    if (!restoredRef.current) {
-      restoredRef.current = true;
-      if (!urlQuery) {
-        // 只還原輸入狀態；結果一律重新搜尋，不從本地重播
-        const cachedState = restoreSearchState();
-        if (cachedState?.query?.trim()) {
-          setQuery(cachedState.query);
-          setSourceId(cachedState.sourceId || '');
-        }
-        return;
-      }
-    }
-
     if (!urlQuery) {
       setQuery('');
-      setSourceId('');
+      // 只還原上次找了什麼；結果一律重新搜尋，不從本地重播
+      setLast(restoreSearchState());
+      setSourceId(localStorage.getItem(SCOPE_KEY) ?? '');
       cancelActiveSearch();
       clearPendingResults();
       resetChapterSummaryQueue();
@@ -889,7 +895,7 @@ export default function MangaSearchPage() {
       setHasSearched(false);
       setTotalSources(0);
       setCompletedSources(0);
-      setError('');
+      setError(null);
       setFailedSources([]);
       setShowFailedDetail(false);
       setSourceFilter([]);
@@ -912,23 +918,50 @@ export default function MangaSearchPage() {
     void performSearch(urlQuery, urlSourceId);
   }, [performSearch, sourcesReady, urlQuery, urlSourceId]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedQuery = query.trim();
-    if (!trimmedQuery) return;
+  // 記住的來源可能已經被關掉；留著會變成「只找一個不存在的來源」
+  useEffect(() => {
+    if (urlQuery || sources.length === 0) return;
+    setSourceId((prev) =>
+      splitIds(prev)
+        .filter((id) => sources.some((source) => source.id === id))
+        .join(',')
+    );
+  }, [sources, urlQuery]);
 
-    const params = new URLSearchParams({ q: trimmedQuery });
-    if (sourceId) params.set('sourceId', sourceId);
-    const nextUrl = `/manga/search?${params.toString()}`;
-    if (urlQuery === trimmedQuery && urlSourceId === sourceId && !urlCreator) {
-      // metadata 尚未 ready 時 URL effect 會在收尾後啟動；這裡先發會造成重複搜尋，
-      // 也會讓使用者剛按下的「停止搜索」被 readiness effect 撤銷。
-      if (!sourcesReady) return;
-      await performSearch(trimmedQuery, sourceId);
-    } else {
-      // 一般搜尋刻意不帶 creator：使用者手動改關鍵字／來源就代表離開作者篩選
-      router.replace(nextUrl);
+  const startSearch = (keyword: string, nextSourceId: string) => {
+    const params = new URLSearchParams({ q: keyword });
+    if (nextSourceId) params.set('sourceId', nextSourceId);
+    // 看某個作者時換一個來源，還是看同一個人；其他情況就離開作者頁
+    const keepCreator =
+      creatorFilter !== null && splitIds(nextSourceId).length === 1;
+    if (keepCreator) {
+      params.set('creator', urlCreator);
+      if (urlCreatorRole) params.set('creatorRole', urlCreatorRole);
     }
+    if (
+      urlQuery === keyword &&
+      urlSourceId === nextSourceId &&
+      (keepCreator || !urlCreator)
+    ) {
+      // metadata 尚未 ready 時 URL effect 會在收尾後啟動；這裡先發會造成重複搜尋，
+      // 也會讓使用者剛按下的「停止搜尋」被 readiness effect 撤銷。
+      if (sourcesReady) void performSearch(keyword, nextSourceId);
+    } else {
+      router.replace(`/manga/search?${params.toString()}`);
+    }
+  };
+
+  const changeScope = (ids: string[]) => {
+    const next = ids.join(',');
+    setSourceId(next);
+    // 作者頁換來源只算這一次，不改平常要找的範圍
+    if (creatorFilter) return next;
+    try {
+      localStorage.setItem(SCOPE_KEY, next);
+    } catch {
+      // 記不住就下次再選
+    }
+    return next;
   };
 
   /* returnTo 完全由目前 URL 組成，不混入上一代 lastSearched state。 */
@@ -957,10 +990,7 @@ export default function MangaSearchPage() {
    * exact filter，避免一個來源的作者名誤套到另一顆來源。
    */
   const creatorFilter = useMemo<MangaCreatorFilter | null>(() => {
-    const ids = urlSourceId
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean);
+    const ids = splitIds(urlSourceId);
     if (!urlCreator || ids.length !== 1) return null;
     return {
       sourceId: ids[0],
@@ -969,18 +999,8 @@ export default function MangaSearchPage() {
     };
   }, [urlCreator, urlCreatorRole, urlSourceId]);
 
-  const creatorRoleLabel = creatorFilter
-    ? creatorFilter.role === 'artist'
-      ? '绘师'
-      : creatorFilter.role === 'author'
-      ? '作者'
-      : '作者／绘师'
-    : '';
-
-  /** 篩選橫幅上的來源名稱：管理員設定的 displayName 優先，其次原始名稱 */
-  const creatorSource = creatorFilter
-    ? sources.find((source) => source.id === creatorFilter.sourceId)
-    : undefined;
+  /** 作者頁只有一個來源的幾部書，不分組也不合併 */
+  const view = creatorFilter ? 'all' : resultView;
 
   const sourceBuckets = useMemo(
     () => buildSourceBuckets(results, { streaming: loading }),
@@ -992,39 +1012,32 @@ export default function MangaSearchPage() {
       selectVisibleResults(results, {
         sourceFilter,
         // 合併要吃到達順序，排序在合併之後才做
-        sortMode: resultView === 'merge' ? 'arrival' : sortMode,
+        sortMode: view === 'merge' ? 'arrival' : sortMode,
         creatorFilter,
         query: searchedQuery,
       }),
-    [results, sourceFilter, resultView, sortMode, creatorFilter, searchedQuery]
+    [results, sourceFilter, view, sortMode, creatorFilter, searchedQuery]
   );
 
   /** 同名合併後的作品；其他排法是 null，轉換器還沒好時是空陣列 */
   const works = useMemo(() => {
-    if (resultView !== 'merge') return null;
+    if (view !== 'merge') return null;
     if (!toSimplified) return [];
     return sortMangaWorks(
       groupResultsByTitle(visibleResults, {
         toSimplified,
-        shelf,
+        shelf: shelf ?? NO_SHELF,
         leadKeys: leadKeysRef.current,
       }),
       { sortMode, query: searchedQuery }
     );
-  }, [
-    resultView,
-    toSimplified,
-    visibleResults,
-    shelf,
-    sortMode,
-    searchedQuery,
-  ]);
+  }, [view, toSimplified, visibleResults, shelf, sortMode, searchedQuery]);
 
   const openWork = openWorkKey
     ? works?.find((work) => work.key === openWorkKey)
     : undefined;
 
-  // 畫到畫面上的卡片才鎖定版本；「显示更多」後面的還沒人看過，可以再換成書架版
+  // 畫到畫面上的卡片才鎖定版本；「再看幾部」後面的還沒人看過，可以再換成書架版
   useEffect(() => {
     for (const work of works?.slice(0, renderLimit) ?? []) {
       if (!leadKeysRef.current.has(work.key)) {
@@ -1054,37 +1067,19 @@ export default function MangaSearchPage() {
    */
   useEffect(() => {
     setRenderLimit(MANGA_RESULT_RENDER_PAGE_SIZE);
-  }, [sourceFilter, creatorFilter, resultView]);
+  }, [sourceFilter, creatorFilter, view]);
 
   const groupedResults = useMemo(
     () =>
-      resultView === 'source'
+      view === 'source'
         ? groupResultsBySource(
             renderedResults,
             buildSourceBuckets(visibleResults, { streaming: loading }),
             { sortMode }
           )
         : [],
-    [resultView, visibleResults, loading, renderedResults, sortMode]
+    [view, visibleResults, loading, renderedResults, sortMode]
   );
-
-  /** 點作者／绘师：限定同一來源重新搜尋，再由 creatorFilter exact 收斂 */
-  const searchCreator = (
-    item: MangaSearchItem,
-    creator: string,
-    role: MangaCreatorRole
-  ) => {
-    const params = new URLSearchParams({
-      q: creator,
-      sourceId: item.sourceId,
-      creator,
-      creatorRole: role,
-    });
-    // 這是從目前結果集鑽進作者／绘师作品，不是「改寫目前搜尋」；push 才讓
-    // 瀏覽器上一頁能回到原關鍵字。用 replace 會讓誤觸一顆密集排列的 chip
-    // 後，原本數百筆結果的 URL 從 history 消失。
-    router.push(`/manga/search?${params.toString()}`);
-  };
 
   /** 只解除 exact filter；保留作者名搜尋結果，讓使用者看來源的模糊匹配內容 */
   const clearCreatorFilter = () => {
@@ -1094,22 +1089,15 @@ export default function MangaSearchPage() {
     router.replace(`/manga/search?${params.toString()}`);
   };
 
-  const toggleShelf = async (item: MangaSearchItem) => {
+  const toggleShelf = (item: MangaSearchItem) => {
     const key = mangaVersionKey(item);
-    if (shelf[key]) {
-      removedShelfRef.current[key] = shelf[key];
-      await deleteMangaShelf(item.sourceId, item.id);
-      setShelf((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
+    const shelved = shelf?.[key];
+    if (shelved) {
+      removedShelfRef.current[key] = shelved;
+      void remove(shelved);
+    } else {
+      void put(removedShelfRef.current[key] ?? toMangaShelfItem(item));
     }
-
-    const shelfItem = removedShelfRef.current[key] ?? toMangaShelfItem(item);
-    await saveMangaShelf(item.sourceId, item.id, shelfItem);
-    setShelf((prev) => ({ ...prev, [key]: shelfItem }));
   };
 
   const detailHref = (item: MangaSearchItem) =>
@@ -1133,378 +1121,396 @@ export default function MangaSearchPage() {
 
   /** 三種排法共用同一份卡片渲染，避免各改一次而長歪；合併時才有 `work` */
   const renderResultCard = (item: MangaSearchItem, work?: MangaWork) => {
-    const key = mangaVersionKey(item);
-    const creatorGroups = getMangaCreatorGroups(item);
-    const openVersions = (trigger: HTMLButtonElement) => {
-      versionTriggerRef.current = trigger;
-      setOpenWorkKey(work?.key ?? null);
-    };
+    const versions = work?.versions ?? [item];
     const versionLabel =
-      work && work.versions.length > 1
-        ? work.sourceCount > 1
-          ? `${work.sourceCount} 个来源`
-          : `${work.versions.length} 个版本`
-        : '';
-    /** 收藏的是同一部的別的版本：不直接再收一份，開清單讓使用者自己挑 */
-    const shelvedElsewhere = shelf[key]
-      ? undefined
-      : work?.versions.find((version) => shelf[mangaVersionKey(version)]);
+      work && work.sourceCount > 1
+        ? `${work.sourceCount} 個來源`
+        : `${versions.length} 個版本`;
     return (
       <div
-        key={work?.key ?? key}
+        key={work?.key ?? mangaVersionKey(item)}
         ref={(element) => observeChapterSummary(element, item)}
-        className='relative flex h-full flex-col gap-2'
+        className='ui-mg-hit'
       >
-        <MangaCard
-          item={item}
+        <Poster
+          name={item.title}
+          src={item.cover}
           href={detailHref(item)}
-          subtitle={[
-            formatMangaChapterLine(item),
-            sourceStatusOf(item)?.label,
-            item.author || item.status || item.description,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        />
-        {versionLabel && (
-          <MangaVersionButton
-            label={versionLabel}
-            ariaLabel={`查看《${item.title}》的 ${versionLabel}`}
-            expanded={openWorkKey === work?.key}
-            onOpen={openVersions}
-          />
-        )}
-        {creatorGroups.map((group) => (
-          <div key={group.role} className='flex flex-wrap items-center gap-1.5'>
-            <span className='text-[11px] text-gray-500 dark:text-gray-400'>
-              {group.label}
-            </span>
-            {group.creators.map((creator) => (
-              <button
-                key={creator.toLowerCase()}
-                type='button'
-                onClick={() => searchCreator(item, creator, group.role)}
-                title={`搜索 ${creator} 在 ${item.sourceName} 的全部${group.label}作品`}
-                className='min-h-8 max-w-full truncate rounded-full border border-gray-200 px-2.5 text-[11px] text-sky-700 transition-colors hover:border-sky-500 hover:bg-sky-50 dark:border-gray-700 dark:text-sky-300 dark:hover:border-sky-500 dark:hover:bg-sky-950/40'
-              >
-                {creator}
-              </button>
-            ))}
-          </div>
-        ))}
-        <button
-          type='button'
-          onClick={(event) =>
-            shelvedElsewhere
-              ? openVersions(event.currentTarget)
-              : toggleShelf(item)
+          // 收藏的可能是同一部的別的版本，打開清單就看得到是哪一個
+          flag={
+            versions.some((version) => shelf?.[mangaVersionKey(version)]) &&
+            '已在書架'
           }
-          className='mt-auto w-full truncate rounded-2xl border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-sky-500 hover:text-sky-600 dark:border-gray-700 dark:text-gray-200'
-        >
-          {shelf[key]
-            ? '移出书架'
-            : shelvedElsewhere
-            ? `已收藏${shelvedElsewhere.sourceName}版`
-            : '加入书架'}
-        </button>
+          meta={
+            <MangaParts
+              text={[
+                // 每個來源各列一張時，不寫來源就分不出誰是誰
+                view === 'all' &&
+                  !creatorFilter &&
+                  shortSourceName(item.sourceName),
+                formatMangaChapterLine(item),
+              ]
+                .filter(Boolean)
+                .join('　')}
+            />
+          }
+        />
+        {work && versions.length > 1 && (
+          <Btn
+            kind='q'
+            aria-haspopup='dialog'
+            aria-label={`${item.title}有 ${versionLabel}，看各來源`}
+            onClick={() => setOpenWorkKey(work.key)}
+          >
+            {versionLabel}
+          </Btn>
+        )}
       </div>
     );
   };
 
-  return (
-    <div className='mx-auto max-w-6xl'>
-      <form className='mx-auto mb-8 max-w-4xl' onSubmit={handleSearch}>
-        <div className='flex flex-col gap-3 lg:flex-row'>
-          <div className='flex-1'>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder='搜索漫画标题、作者或绘师'
-              className='w-full rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none transition focus:border-sky-500 dark:border-gray-700 dark:bg-gray-900'
-            />
-          </div>
-          <MangaSourceMultiPicker
-            sources={sources}
-            value={sourceId ? sourceId.split(',').filter(Boolean) : []}
-            onChange={(ids) => setSourceId(ids.join(','))}
-            health={sourceHealth}
-            probe={sourceProbe}
-            maxActive={maxSources}
-            className='lg:w-64'
-          />
-          <button className='inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-600 px-6 py-3 text-sm font-medium text-white transition hover:bg-sky-700 lg:w-32'>
-            <Search className='h-4 w-4' /> 搜索
-          </button>
-        </div>
-      </form>
+  const scopeLabel = (value: string) => {
+    const ids = splitIds(value);
+    if (ids.length > 1) return `自己選的 ${ids.length} 個來源`;
+    if (ids.length === 1) {
+      const only = sources.find((source) => source.id === ids[0]);
+      return only ? mangaSourceName(only) : '1 個來源';
+    }
+    return sources.length > 0 ? `全部 ${sources.length} 個來源` : '全部來源';
+  };
+  const scopeSelect = (
+    <MangaSourceSelect
+      label='在哪裡找'
+      value={scopeLabel(sourceId)}
+      onClick={() => setPicking(true)}
+    />
+  );
+  const picker = {
+    sources,
+    value: splitIds(sourceId),
+    probe: sourceProbe,
+    health: sourceHealth,
+    maxActive: maxSources,
+  };
 
-      <section>
-        <div className='mb-3 flex flex-wrap items-center justify-between gap-3'>
-          <h2 className='text-lg font-semibold'>
-            搜索结果
-            {results.length === 0
-              ? ''
-              : works
-              ? `（${works.length} 部）`
-              : visibleResults.length === results.length
-              ? `（${results.length}）`
-              : `（${visibleResults.length} / ${results.length}）`}
-            {works && works.length > 0 && (
-              <span className='ml-1 text-xs font-normal text-gray-500 dark:text-gray-400'>
-                由{' '}
-                {visibleResults.length === results.length
-                  ? results.length
-                  : `${visibleResults.length} / ${results.length}`}{' '}
-                笔合并
-              </span>
-            )}
-          </h2>
-          <div className='flex flex-wrap items-center gap-2 text-xs'>
-            {loading && totalSources > 0 && (
-              <span className='text-gray-500 dark:text-gray-400'>
-                搜索中 {completedSources}/{totalSources}
-              </span>
-            )}
-            {loading && (
-              <button
-                type='button'
-                onClick={stopSearch}
-                className='min-h-9 rounded-xl border border-gray-200 px-3 text-gray-600 transition-colors hover:border-red-400 hover:text-red-500 dark:border-gray-700 dark:text-gray-300'
-              >
-                停止搜索
-              </button>
-            )}
-            {/* 停止不是錯誤，所以用中性色講清楚「停在哪」，不走紅色錯誤區 */}
-            {!loading && stopped && (
-              <span className='text-amber-600 dark:text-amber-400'>
-                已停止搜索
-                {totalSources > 0
-                  ? `（${completedSources}/${totalSources}）`
-                  : ''}
-              </span>
-            )}
-            {results.length > 0 && (
-              <>
-                <label className='flex items-center gap-1 text-gray-500 dark:text-gray-400'>
-                  排序
-                  <select
-                    value={sortMode}
-                    onChange={(event) =>
-                      setSortMode(event.target.value as MangaResultSort)
-                    }
-                    className='min-h-9 cursor-pointer rounded-xl border border-gray-200 bg-gray-50 px-2 text-xs text-gray-900 outline-none transition focus:border-sky-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100'
-                  >
-                    <option value='relevance'>相關度</option>
-                    <option value='chapters'>话数</option>
-                    <option value='arrival'>來源回應順序</option>
-                    <option value='source'>來源名稱</option>
-                    <option value='title'>標題</option>
-                  </select>
-                </label>
-                <div
-                  role='group'
-                  aria-label='结果排法'
-                  className='inline-flex min-h-9 items-center rounded-xl border border-gray-200 p-0.5 dark:border-gray-700'
-                >
-                  {RESULT_VIEWS.map(({ key, label }) => (
-                    <button
-                      key={key}
-                      type='button'
-                      aria-pressed={resultView === key}
-                      onClick={() => changeResultView(key)}
-                      className={`min-h-8 rounded-[10px] px-2.5 transition-colors ${
-                        resultView === key
-                          ? 'bg-sky-50 font-medium text-sky-700 ring-1 ring-sky-500 dark:bg-sky-950/40 dark:text-sky-300'
-                          : 'text-gray-600 hover:text-sky-600 dark:text-gray-300'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        {creatorFilter && (
-          <div className='mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-sky-50 px-4 py-3 text-xs text-sky-800 dark:bg-sky-950/30 dark:text-sky-200'>
-            <span>
-              {creatorRoleLabel}：<strong>{creatorFilter.name}</strong>
-            </span>
-            <span className='text-sky-600/70 dark:text-sky-300/70'>
-              {creatorSource?.displayName ||
-                creatorSource?.name ||
-                creatorFilter.sourceId}
-            </span>
-            <button
-              type='button'
-              onClick={clearCreatorFilter}
-              className='min-h-8 rounded-full border border-sky-300 px-3 font-medium transition-colors hover:border-sky-500 hover:bg-white/70 dark:border-sky-700 dark:hover:border-sky-500 dark:hover:bg-sky-950/50'
-            >
-              清除{creatorRoleLabel}筛选
-            </button>
-          </div>
-        )}
-
-        {/* 來源篩選：放寬上限後結果會來自數十顆來源，而 grid 是按到達順序排的，
-            最快的兩三顆會霸佔前排。沒有這排 chip 使用者滾不到其他來源。
-            手機上 30 顆 chip 換行會疊出十幾列、把結果整個推出首屏，改成單列橫捲。 */}
-        {sourceBuckets.length > 1 && (
-          <div className='scrollbar-hide -mx-3 mb-3 flex items-center gap-2 overflow-x-auto px-3 sm:mx-0 sm:flex-wrap sm:px-0'>
-            <button
-              type='button'
-              onClick={() => setSourceFilter([])}
-              className={`min-h-9 shrink-0 rounded-full border px-3 text-xs transition-colors ${
-                sourceFilter.length === 0
-                  ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
-                  : 'border-gray-200 text-gray-600 hover:border-sky-500 dark:border-gray-700 dark:text-gray-300'
-              }`}
-            >
-              全部（{results.length}）
-            </button>
-            {sourceBuckets.map((bucket) => {
-              const active = sourceFilter.includes(bucket.sourceId);
-              return (
-                <button
-                  key={bucket.sourceId}
-                  type='button'
-                  onClick={() =>
-                    setSourceFilter((prev) =>
-                      prev.includes(bucket.sourceId)
-                        ? prev.filter((id) => id !== bucket.sourceId)
-                        : [...prev, bucket.sourceId]
-                    )
-                  }
-                  className={`min-h-9 shrink-0 rounded-full border px-3 text-xs transition-colors ${
-                    active
-                      ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
-                      : 'border-gray-200 text-gray-600 hover:border-sky-500 dark:border-gray-700 dark:text-gray-300'
-                  }`}
-                >
-                  {bucket.sourceName}（{bucket.count}）
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {error && <div className='mb-4 text-sm text-red-500'>{error}</div>}
-
-        {/* 失敗來源要可見：放寬上限後實測 51 顆裡有 8 顆搜尋失敗、2 顆超過
-            per-source deadline。不顯示的話使用者會把「這幾顆沒回來」誤讀成
-            「這些來源沒有這部作品」。 */}
-        {failedSources.length > 0 && (
-          <div className='mb-4 rounded-2xl bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200'>
-            <button
-              type='button'
+  const searching = loading || !hasSearched;
+  const total = (works ?? visibleResults).length;
+  const searchAgain = (
+    <Btn
+      icon={RefreshCw}
+      onClick={() => void performSearch(urlQuery, urlSourceId)}
+    >
+      再找一次
+    </Btn>
+  );
+  // 不寫出來的話，會把「這幾個沒回來」看成「這些來源沒有這一部」
+  const failedNote = !searching && failedSources.length > 0 && (
+    <Note
+      kind='warn'
+      title={`${failedSources.length} 個來源這次連不上`}
+      acts={
+        <>
+          {!error && searchAgain}
+          {failedSources.length > FAILED_PREVIEW && (
+            <Btn
+              aria-expanded={showFailedDetail}
               onClick={() => setShowFailedDetail((prev) => !prev)}
-              className='font-medium underline-offset-2 hover:underline'
             >
-              {failedSources.length} 个来源没有回应
-              {failedSources.some((f) => f.timedOut)
-                ? `（含 ${
-                    failedSources.filter((f) => f.timedOut).length
-                  } 个超时）`
-                : ''}
-              ，{showFailedDetail ? '收起' : '展开'}
-            </button>
-            {showFailedDetail && (
-              <ul className='mt-2 space-y-1'>
-                {failedSources.map((failed) => (
-                  <li key={failed.sourceId}>
-                    <span className='font-medium'>{failed.sourceName}</span>
-                    {failed.timedOut ? '（超时）' : ''}：{failed.error}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+              {showFailedDetail
+                ? '只列前幾個'
+                : `看全部 ${failedSources.length} 個`}
+            </Btn>
+          )}
+        </>
+      }
+    >
+      {results.length > 0
+        ? '結果可能少了幾部。'
+        : !error && '可能有這一部，只是現在找不到。'}
+      {failedSources
+        .slice(0, showFailedDetail ? undefined : FAILED_PREVIEW)
+        .map((failure) => (
+          <span key={failure.sourceId} className='ui-mg-why'>
+            {shortSourceName(failure.sourceName)}：{failureReason(failure)}
+          </span>
+        ))}
+    </Note>
+  );
 
-        {(loading && results.length === 0) ||
-        // 轉換器就緒前不先畫未合併的卡，免得畫面先散開再收攏
-        (works && !toSimplified && results.length > 0) ? (
-          <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-            {Array.from({ length: 12 }).map((_, index) => (
-              <MangaCardSkeleton key={index} withButton />
-            ))}
-          </div>
-        ) : results.length === 0 ? (
-          <div className='rounded-2xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-gray-900/50'>
-            {/* 停在還沒有任何結果的時候：不能講成「没有找到」，那是不同的事 */}
-            {stopped
-              ? '已停止搜索，还没有取得结果'
-              : hasSearched
-              ? '没有找到相关漫画'
-              : '请输入关键词开始搜索漫画'}
-          </div>
-        ) : visibleResults.length === 0 ? (
-          <div className='rounded-2xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-gray-900/50'>
-            {creatorFilter
-              ? `没有找到「${creatorFilter.name}」的作品，可清除${creatorRoleLabel}筛选查看来源的模糊匹配结果`
-              : '目前的来源筛选没有结果，换一个来源或点「全部」'}
-          </div>
-        ) : works ? (
-          <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-            {works
-              .slice(0, renderLimit)
-              .map((work) => renderResultCard(work.lead, work))}
-          </div>
-        ) : resultView === 'source' ? (
-          <div className='space-y-6'>
-            {groupedResults.map((group) => (
-              <div key={group.sourceId} className='space-y-3'>
-                <div className='flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200'>
-                  {group.sourceName}
-                  <span className='text-xs text-gray-500 dark:text-gray-400'>
-                    {group.items.length === group.count
-                      ? `${group.count} 部`
-                      : `${group.items.length} / ${group.count} 部`}
-                  </span>
-                </div>
-                <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-                  {group.items.map((item) => renderResultCard(item))}
-                </div>
-              </div>
-            ))}
-          </div>
+  const progress = (
+    <div
+      className={clsx('ui-mg-p', !searching && !stopped && 'ui-done')}
+      role='status'
+    >
+      <div>
+        <b>
+          {!searching && !stopped
+            ? `找到 ${total} 部`
+            : totalSources > 0
+            ? `找過 ${completedSources}/${totalSources} 個來源`
+            : '正在問各個來源'}
+        </b>
+        <small>
+          {searching
+            ? total > 0
+              ? `先找到 ${total} 部，還在找`
+              : '還在找'
+            : stopped
+            ? `停下來了，先看找到的 ${total} 部`
+            : sourceFilter.length > 0
+            ? `只看選到的來源，全部有 ${results.length} 筆`
+            : view === 'merge'
+            ? '同一部在不同來源會合成一張'
+            : '同一部在不同來源會分開列'}
+        </small>
+      </div>
+      {searching || stopped ? (
+        <Btn
+          icon={searching ? Square : RefreshCw}
+          disabled={!hasSearched}
+          onClick={
+            searching
+              ? stopSearch
+              : () => void performSearch(urlQuery, urlSourceId)
+          }
+        >
+          {searching ? '停止搜尋' : '再找一次'}
+        </Btn>
+      ) : (
+        <Btn className='ui-only-m' onClick={() => setPicking(true)}>
+          換找的來源
+        </Btn>
+      )}
+      {searching && (
+        <Bar
+          label='搜尋進度'
+          value={totalSources > 0 ? completedSources / totalSources : 0}
+        />
+      )}
+    </div>
+  );
+
+  const grid = (children: ReactNode) => (
+    <div className='ui-grid'>{children}</div>
+  );
+  // 轉換器就緒前不先畫未合併的卡，免得畫面先散開再收攏
+  const waiting = results.length === 0 || (works !== null && !toSimplified);
+  const list = waiting ? (
+    <Skel count={12} />
+  ) : total === 0 ? (
+    <Empty
+      icon={SearchX}
+      title={
+        creatorFilter
+          ? `這個來源沒有${creatorFilter.name}的其他漫畫`
+          : '選到的來源沒有找到'
+      }
+      acts={
+        creatorFilter ? (
+          <Btn onClick={clearCreatorFilter}>也看名字相近的</Btn>
         ) : (
-          <div className='grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6'>
-            {renderedResults.map((item) => renderResultCard(item))}
-          </div>
-        )}
+          <Btn onClick={() => setSourceFilter([])}>看全部來源</Btn>
+        )
+      }
+    />
+  ) : works ? (
+    grid(
+      works
+        .slice(0, renderLimit)
+        .map((work) => renderResultCard(work.lead, work))
+    )
+  ) : view === 'source' ? (
+    groupedResults.map((group) => (
+      <Sec
+        key={group.sourceId}
+        title={shortSourceName(group.sourceName)}
+        extra={
+          <span className='ui-dim'>
+            {group.items.length === group.count
+              ? `${group.count} 部`
+              : `先列 ${group.items.length}/${group.count} 部`}
+          </span>
+        }
+      >
+        {grid(group.items.map((item) => renderResultCard(item)))}
+      </Sec>
+    ))
+  ) : (
+    grid(renderedResults.map((item) => renderResultCard(item)))
+  );
 
-        {/* 分組與平鋪都吃同一個 render 窗口，所以展開按鈕放在兩者外面 */}
-        {hiddenResultCount > 0 && (
-          <div className='mt-6 flex justify-center'>
-            <button
-              type='button'
-              onClick={() =>
-                setRenderLimit((prev) => prev + MANGA_RESULT_RENDER_PAGE_SIZE)
-              }
-              className='min-h-10 rounded-2xl border border-gray-200 px-6 text-sm text-gray-600 transition-colors hover:border-sky-500 hover:text-sky-600 dark:border-gray-700 dark:text-gray-300'
-            >
-              显示更多（剩余 {hiddenResultCount}）
-            </button>
-          </div>
-        )}
-      </section>
+  const found = (
+    <div>
+      {error && (
+        <Note kind='bad' title='只找到一部分' acts={searchAgain}>
+          {error.text}
+        </Note>
+      )}
+      {failedNote}
+      {list}
+      {/* 分組與平鋪都吃同一個 render 窗口，所以展開按鈕放在兩者外面 */}
+      {hiddenResultCount > 0 && (
+        <div className='ui-mg-more'>
+          <Btn
+            wide
+            onClick={() =>
+              setRenderLimit((prev) => prev + MANGA_RESULT_RENDER_PAGE_SIZE)
+            }
+          >
+            再看 {Math.min(hiddenResultCount, MANGA_RESULT_RENDER_PAGE_SIZE)} 部
+          </Btn>
+        </div>
+      )}
+    </div>
+  );
 
+  /** 找完了一部都沒有；分清楚是沒有這一部、停在半路，還是連不上 */
+  const nothing = (
+    <>
+      <div role='status'>
+        {error ? (
+          <Empty icon={CloudOff} title={error.title} acts={searchAgain}>
+            {error.text}
+          </Empty>
+        ) : stopped ? (
+          <Empty
+            icon={CircleStop}
+            title='停下來了，還沒有找到'
+            acts={searchAgain}
+          >
+            {totalSources > 0 &&
+              `找過 ${completedSources}/${totalSources} 個來源。`}
+          </Empty>
+        ) : (
+          <Empty
+            icon={SearchX}
+            title={`沒有找到「${urlQuery}」`}
+            acts={
+              urlSourceId && (
+                <Btn icon={Search} onClick={() => startSearch(urlQuery, '')}>
+                  改找全部來源
+                </Btn>
+              )
+            }
+          >
+            {urlSourceId
+              ? '試試只打書名的前兩個字，也可以多找幾個來源。'
+              : '試試只打書名的前兩個字。'}
+          </Empty>
+        )}
+      </div>
+      <div className='ui-mg-mid'>{failedNote}</div>
+    </>
+  );
+
+  const creatorTools = creatorFilter && (
+    <div className='ui-row ui-mg-gap'>
+      {scopeSelect}
+      <Btn onClick={clearCreatorFilter}>也看名字相近的</Btn>
+    </div>
+  );
+
+  let content: ReactNode;
+  if (!urlQuery) {
+    content = (
+      <MangaSearchStart
+        {...picker}
+        onChange={changeScope}
+        ready={sourcesReady}
+        last={last && [last.query, scopeLabel(last.sourceId)].join('　')}
+        onLast={() => last && startSearch(last.query, last.sourceId)}
+      />
+    );
+  } else if (!searching && results.length === 0) {
+    content = (
+      <>
+        {creatorTools}
+        {nothing}
+      </>
+    );
+  } else if (creatorFilter) {
+    content = (
+      <>
+        {searching || stopped ? (
+          progress
+        ) : (
+          <p role='status'>
+            {creatorFilter.role === 'artist' ? '繪師' : '作者'}是
+            {creatorFilter.name}，找到 {total} 部。
+          </p>
+        )}
+        {creatorTools}
+        <div className='ui-mg-more'>{found}</div>
+      </>
+    );
+  } else {
+    content = (
+      <>
+        {progress}
+        <div className='ui-mg-2'>
+          <MangaResultTools
+            view={resultView}
+            onView={changeResultView}
+            sort={sortMode}
+            onSort={setSortMode}
+            buckets={sourceBuckets}
+            filter={sourceFilter}
+            onFilter={setSourceFilter}
+          />
+          {found}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <MangaFrame
+      title={creatorFilter ? `${creatorFilter.name}的漫畫` : undefined}
+    >
+      {!creatorFilter && (
+        <div className='ui-mg-sb'>
+          <SearchBox
+            value={query}
+            onChange={setQuery}
+            onSubmit={(keyword) => startSearch(keyword, sourceId)}
+            placeholder='書名、作者或繪師'
+            autoFocus={!urlQuery}
+          />
+          <div
+            className={clsx(
+              !urlQuery && 'ui-only-m',
+              // 手機有結果時，換來源的按鈕在「找到幾部」旁邊
+              urlQuery && (searching || results.length > 0) && 'ui-only-d'
+            )}
+          >
+            {scopeSelect}
+          </div>
+        </div>
+      )}
+      {content}
+      {picking && (
+        <MangaSourceMultiPicker
+          {...picker}
+          action={query.trim() ? '開始找' : '選好了'}
+          onChange={(ids) => {
+            const next = changeScope(ids);
+            if (query.trim()) startSearch(query.trim(), next);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
       {openWork && (
         <MangaVersionSheet
           title={openWork.lead.title}
           versions={openWork.versions}
-          currentKey={mangaVersionKey(openWork.lead)}
-          detailHref={detailHref}
+          hrefFor={detailHref}
           shelf={shelf}
           onToggleShelf={toggleShelf}
           onSummary={(key, summary) => applySummaries({ [key]: summary })}
           statusOf={sourceStatusOf}
           onClose={() => setOpenWorkKey(null)}
-          triggerRef={versionTriggerRef}
         />
       )}
-    </div>
+    </MangaFrame>
   );
 }

@@ -2,6 +2,7 @@ import type {
   MangaSearchItem,
   MangaSourceProbeSummary,
 } from '@/lib/manga.types';
+import { getMangaChapterLabel } from '@/lib/manga-reader';
 import { MAX_KEYWORD_LENGTH } from '@/lib/manga-search-params';
 import type { MangaSourceHealth } from '@/lib/manga-source-health';
 import { mangaTitleKey } from '@/lib/manga-title-key';
@@ -73,8 +74,7 @@ export interface MangaCreatorFilter {
 
 export interface MangaCreatorGroup {
   role: MangaCreatorRole;
-  /** 原始碼 user-facing copy 沿用既有簡體慣例；繁體由 UI 轉換層處理 */
-  label: '作者' | '绘师';
+  label: '作者' | '繪師';
   creators: string[];
 }
 
@@ -171,7 +171,7 @@ function getCreatorsFromField(raw: string | undefined): string[] {
 }
 
 /**
- * 依 Suwayomi 欄位語意分開回傳：author 是「作者」，artist 是「绘师」。
+ * 依 Suwayomi 欄位語意分開回傳：author 是「作者」，artist 是「繪師」。
  * 上游沒有 uploader 欄位，所以 UI 不再把 author 模糊標成「作者／上传者」。
  */
 export function getMangaCreatorGroups(
@@ -184,7 +184,7 @@ export function getMangaCreatorGroups(
     groups.push({ role: 'author', label: '作者', creators: authors });
   }
   if (artists.length > 0) {
-    groups.push({ role: 'artist', label: '绘师', creators: artists });
+    groups.push({ role: 'artist', label: '繪師', creators: artists });
   }
   return groups;
 }
@@ -206,21 +206,24 @@ export function getMangaCreators(item: MangaSearchItem): string[] {
 
 /**
  * 卡片的章節資訊行。單本（只有一話）顯示頁數，讓人判斷值不值得點；連載顯示最新話與總話數。
- * 單本頁數還沒抓到時先只寫「单本」，抓到後列表會補上。
+ * 單本頁數還沒抓到時先只寫「單本」，抓到後列表會補上。
+ * `total`：後面再加共幾話（海報下面只有一行，放不下）。
  */
 export function formatMangaChapterLine(
-  item: Pick<MangaSearchItem, 'latestChapterName' | 'latestChapterCount' | 'singleChapter'>
+  item: Pick<
+    MangaSearchItem,
+    'latestChapterName' | 'latestChapterCount' | 'singleChapter'
+  >,
+  { total = false } = {}
 ): string | undefined {
   if (item.singleChapter || item.latestChapterCount === 1) {
     const pageCount = item.singleChapter?.pageCount;
-    return pageCount ? `单本 · ${pageCount} 页` : '单本';
+    return pageCount ? ['單本', `${pageCount} 頁`].join('　') : '單本';
   }
-  if (item.latestChapterName) {
-    return `最新：${item.latestChapterName}${
-      item.latestChapterCount ? ` · 共 ${item.latestChapterCount} 话` : ''
-    }`;
-  }
-  return item.latestChapterCount ? `共 ${item.latestChapterCount} 话` : undefined;
+  const count = item.latestChapterCount && `共 ${item.latestChapterCount} 話`;
+  if (!item.latestChapterName) return count || undefined;
+  const latest = `最新${getMangaChapterLabel(item.latestChapterName)}`;
+  return total && count ? [latest, count].join('　') : latest;
 }
 
 /** creator filter 用 exact、case-insensitive 比對；來源與角色都必須一致 */

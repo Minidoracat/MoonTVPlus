@@ -266,7 +266,12 @@ async function saveOfflinePage(build) {
     // 不帶登入資料：存的是誰都看得到的那一份
     const response = await fetch(OFFLINE_PATH, { credentials: 'omit', cache: 'no-store' });
     if (!response.ok || response.redirected) return;
-    const html = await response.clone().text();
+    // Next 把頁面資料切成好幾段寫進網頁，檔名可能剛好被切成兩半，先接回去；
+    // 少接一個，addAll 就會因為 404 整份都不存
+    const html = (await response.clone().text()).replaceAll(
+      '"])</script><script>self.__next_f.push([1,"',
+      ''
+    );
     const files = html.match(/static\/(?:chunks|css|media)\/[^"'\\\s<>]+/g) || [];
     await cache.addAll([...new Set(files)].map((file) => `/_next/${file}`));
     await cache.put(OFFLINE_PATH, response);

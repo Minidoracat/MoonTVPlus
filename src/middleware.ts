@@ -172,6 +172,8 @@ function shouldSkipAuth(pathname: string): boolean {
     '/favicon.ico',
     '/robots.txt',
     '/manifest.json',
+    // 沒登入也要能存離線頁；被轉去登入頁的話瀏覽器會拒絕安裝
+    '/push-sw.js',
     '/icons/',
     '/logo.png',
     '/screenshot.png',

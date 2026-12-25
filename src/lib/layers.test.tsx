@@ -3,8 +3,10 @@ import { useState } from 'react';
 import { setTimeout as sleep } from 'timers/promises';
 
 import {
+  afterLayers,
   finishNavigation,
   goBack,
+  startNavigation,
   startPush,
   useLayer,
 } from './layers';
@@ -174,6 +176,56 @@ it('退到同一頁的前一個條件時，開著的面板一起關掉', async (
   expect(window.location.search).toBe('?type=hot');
   expect(view.queryByText('篩選')).toBeNull();
   expect(document.body.style.overflow).toBe('');
+});
+
+it('在面板裡取代到別頁：原本那頁不留在紀錄裡', async () => {
+  await start();
+  window.history.pushState({}, '', '/read');
+  finishNavigation(true);
+  await open('更多');
+  act(() => set['更多'](false));
+  afterLayers(() => {
+    startNavigation('/detail');
+    window.history.replaceState({}, '', '/detail');
+    finishNavigation(true);
+  }, true);
+  await wait();
+  expect(window.location.pathname).toBe('/detail');
+
+  window.history.back();
+  await wait();
+  expect(window.location.pathname).toBe('/movie');
+});
+
+it('從面板換網址後馬上又改一次，留在最後那個網址', async () => {
+  await start();
+  await open('篩選');
+  startNavigation('/movie?type=new&start=1');
+  act(() => set['篩選'](false));
+  window.history.replaceState({}, '', '/movie?type=new&start=1');
+  // 第二次已經開始，第一次做完的通知才到
+  startNavigation('/movie?type=new');
+  finishNavigation(false);
+  await wait();
+  window.history.replaceState({}, '', '/movie?type=new');
+  finishNavigation(false);
+  await wait();
+  expect(window.location.search).toBe('?type=new');
+  expect(window.history.state.uiLayer).toBeFalsy();
+});
+
+it('連按兩下「返回」只退一頁', async () => {
+  await start();
+  window.history.pushState({}, '', '/a');
+  finishNavigation(true);
+  window.history.pushState({}, '', '/b');
+  finishNavigation(true);
+  await wait();
+  const router = { back: () => window.history.back(), push: jest.fn() };
+  goBack(router, '/');
+  goBack(router, '/');
+  await wait();
+  expect(window.location.pathname).toBe('/a');
 });
 
 it('Esc 關最上面那層', async () => {

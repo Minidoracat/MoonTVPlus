@@ -89,6 +89,8 @@ export function analyzeIntent(
   else if (message.includes('综艺')) mediaType = 'variety';
   else if (message.includes('动漫') || message.includes('动画'))
     mediaType = 'anime';
+  // 台灣說的電視劇。放在動畫後面，「動畫影集」才還是動畫
+  else if (message.includes('影集')) mediaType = 'tv';
   else if (context?.type) mediaType = context.type;
 
   // 类型判断

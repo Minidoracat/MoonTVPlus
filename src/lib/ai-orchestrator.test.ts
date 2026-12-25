@@ -34,6 +34,16 @@ it('用繁體問推薦，跟簡體一樣會去查對的豆瓣分類', async () =
   expect(fetchDoubanData).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  ['推薦幾部影集', 'tv'],
+  ['推薦幾部動畫影集', 'anime'],
+])('「%s」查的是 %s 分類', async (question, kind) => {
+  await ask(question);
+  expect(fetchDoubanData).toHaveBeenCalledWith(
+    expect.stringContaining(`/recent_hot/${kind}?`)
+  );
+});
+
 it('用繁體問演員會上網查，搜尋字是原本那句', async () => {
   await ask('夜航燈塔的導演是誰');
   expect(web).toHaveBeenCalledTimes(1);

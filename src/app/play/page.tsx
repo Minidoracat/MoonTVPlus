@@ -2429,11 +2429,13 @@ function PlayPageClient() {
   const failedSourcesRef = useRef(new Set<string>());
   /** 正在換清晰度時，影片讀不出來就叫它 */
   const qualityFailedRef = useRef<(() => void) | null>(null);
-  // 開始換清晰度之前放的網址和秒數。連著換幾個都播不出來時，要回到最早能播的那個
+  // 開始換清晰度之前放的網址和秒數。連著換幾個都播不出來時，要回到最早能播的那個。
+  // goBack 是最後一次失敗的那一個
   const qualityBaseRef = useRef<{
     url: string;
     at: number;
     playing: boolean;
+    goBack?: () => void;
   } | null>(null);
   // 保存优选时的测速结果，避免EpisodeSelector重复测速
   const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
@@ -6673,38 +6675,10 @@ function PlayPageClient() {
       // URL 带上网选线路，分享/刷新都从这条线路进
       rewriteUrl((params) => params.set('line', lineInfo.name));
 
-      // 立即把线路写进播放记录：选集沿用原记录，只换线路
-      try {
-        const allRecords = await getAllPlayRecords();
-        // 先播別集的時候沒有存過紀錄，紀錄還在換過來之前的那個來源
-        const [fromSource, fromId] = kept?.from ?? [source, id];
-        const existing = allRecords[generateStorageKey(fromSource, fromId)];
-        if (!land.kept) await migratePlayRecord(fromSource, fromId, source, id, {
-          ...(existing || {
-            title: target.title || videoTitleRef.current,
-            year: target.year || '',
-            cover: target.poster || '',
-            index: targetIndex + 1,
-            total_episodes: lineInfo.episodes.length,
-            play_time: 0,
-            total_time: kept
-              ? 0
-              : Math.floor(artPlayerRef.current?.duration || 0),
-            search_title: searchTitle,
-          }),
-          ...(land.startTime ? { play_time: Math.floor(land.startTime) } : {}),
-          source_name: target.source_name || existing?.source_name || '',
-          index: targetIndex + 1,
-          total_episodes: lineInfo.episodes.length,
-          save_time: Date.now(),
-          line: lineInfo.name,
-          // 已有记录里可能是竖屏页打的动漫/短剧标记，换线路时保留
-          is_anime: existing?.is_anime,
-          is_duanju: existing?.is_duanju,
-        });
-      } catch (err) {
-        console.warn('[Play] 保存线路到播放记录失败:', err);
-      }
+      // 先播別集的時候，播放器裡是另一集的片長
+      const watchedTotal = kept
+        ? 0
+        : Math.floor(artPlayerRef.current?.duration || 0);
 
       // 同一集号换线路不必切集：清掉「切集中」标记，让进度走续播而不是切集恢复
       suppressPlayRecordJumpOnNextEpisodeChangeRef.current = false;
@@ -6732,6 +6706,39 @@ function PlayPageClient() {
             : item
         )
       );
+
+      if (land.kept) return;
+      // 立即把线路写进播放记录：选集沿用原记录，只换线路。
+      // 放在換好之後：讀紀錄可能要等，這時又按別條線路，看到哪裡才不會算錯
+      try {
+        const allRecords = await getAllPlayRecords();
+        // 先播別集的時候沒有存過紀錄，紀錄還在換過來之前的那個來源
+        const [fromSource, fromId] = kept?.from ?? [source, id];
+        const existing = allRecords[generateStorageKey(fromSource, fromId)];
+        // 看完自動接下一集但還沒播的時候，紀錄還是上一集的，秒數不能沿用
+        const watched =
+          existing?.index === targetIndex + 1 ? existing : undefined;
+        await migratePlayRecord(fromSource, fromId, source, id, {
+          ...(existing || {
+            title: target.title || videoTitleRef.current,
+            year: target.year || '',
+            cover: target.poster || '',
+            search_title: searchTitle,
+          }),
+          play_time: Math.floor(land.startTime) || (watched?.play_time ?? 0),
+          total_time: watched?.total_time ?? watchedTotal,
+          source_name: target.source_name || existing?.source_name || '',
+          index: targetIndex + 1,
+          total_episodes: lineInfo.episodes.length,
+          save_time: Date.now(),
+          line: lineInfo.name,
+          // 已有记录里可能是竖屏页打的动漫/短剧标记，换线路时保留
+          is_anime: existing?.is_anime,
+          is_duanju: existing?.is_duanju,
+        });
+      } catch (err) {
+        console.warn('[Play] 保存线路到播放记录失败:', err);
+      }
     } catch (err) {
       console.error('切换线路失败:', err);
       videoErrorRetryRef.current = () => handleLineChange(source, id, line);
@@ -9912,11 +9919,12 @@ function PlayPageClient() {
   const changeQuality = async (url: string) => {
     const art = artPlayerRef.current;
     if (!art) return false;
-    const base = (qualityBaseRef.current ??= {
-      url: art.option.url,
-      at: art.currentTime,
-      playing: art.playing,
-    });
+    const base: NonNullable<typeof qualityBaseRef.current> =
+      (qualityBaseRef.current ??= {
+        url: art.option.url,
+        at: art.currentTime,
+        playing: art.playing,
+      });
     const stopped = new Promise<'hls'>((resolve) => {
       qualityFailedRef.current = () => resolve('hls');
     });
@@ -9948,12 +9956,17 @@ function PlayPageClient() {
       art.currentTime = base.at;
       if (base.playing) art.play().catch(() => undefined);
     };
+    base.goBack = goBack;
     // 換回來之後，播放器一秒後可能又自己連一次，那次也要回到同一秒
     art.on('video:loadedmetadata', goBack);
     window.setTimeout(() => {
       art.off('video:loadedmetadata', goBack);
       // 這幾秒又換了別的清晰度，就等那一次結束
-      if (qualityBaseRef.current === base && !qualityFailedRef.current) {
+      if (
+        qualityBaseRef.current === base &&
+        base.goBack === goBack &&
+        !qualityFailedRef.current
+      ) {
         qualityBaseRef.current = null;
       }
     }, 3000);

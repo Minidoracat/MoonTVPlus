@@ -158,8 +158,9 @@ const DataMigration = ({
       if (!response.ok) {
         const why = data.error || `伺服器回應 ${response.status}`;
         // 這幾種都是還沒清空就停下來，現在的資料還在
-        const broken = /unexpected end of file|incorrect|invalid/i.test(why);
-        safe = [400, 401, 403, 503].includes(response.status) || broken;
+        safe = [400, 401, 403, 503].includes(response.status);
+        const broken =
+          safe && /unexpected end of file|incorrect|invalid/i.test(why);
         throw new Error(
           broken ? '檔案打不開，密碼不對，或不是這個網站匯出的檔案' : why
         );

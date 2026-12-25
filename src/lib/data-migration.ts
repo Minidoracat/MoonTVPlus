@@ -10,11 +10,14 @@ export interface Personal {
 
 export const readPersonal = async (username: string): Promise<Personal> => {
   const storage = getStorage();
-  const [email, emailNotifications, localSettings] = await Promise.all([
+  const [exists, email, notify, localSettings] = await Promise.all([
+    db.checkUserExistV2(username),
     storage.getUserEmail?.(username),
     storage.getEmailNotificationPreference?.(username),
     db.getUserLocalSettings(username),
   ]);
+  // 沒有這個人時也會讀到「不要寄」，那只是查不到
+  const emailNotifications = exists ? notify : undefined;
   return { email, emailNotifications, localSettings };
 };
 
@@ -22,9 +25,8 @@ export const writePersonal = async (username: string, personal: Personal) => {
   const { email, emailNotifications, localSettings } = personal;
   const storage = getStorage();
   if (email) await storage.setUserEmail?.(username, email);
-  // 「不要寄」也要寫回去：SQL 那幾種資料庫沒寫就是要寄。
-  // 沒有信箱的不寫：資料庫裡本來沒有這個人時，讀到的也是「不要寄」
-  if (emailNotifications || (email && emailNotifications === false)) {
+  // 「不要寄」也要寫回去：SQL 那幾種資料庫沒寫就是要寄
+  if (emailNotifications !== undefined) {
     await storage.setEmailNotificationPreference?.(
       username,
       emailNotifications

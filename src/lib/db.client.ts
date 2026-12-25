@@ -1255,6 +1255,9 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
   }
 }
 
+/** 搬移要一筆寫完再寫下一筆：馬上又換回來時，前一筆最後的刪除會刪掉剛搬回來的紀錄 */
+let moving: Promise<void> = Promise.resolve();
+
 /**
  * 迁移播放记录到新的 source/id。
  * 用于换源时保留单一记忆点语义：当前进度迁移到新源后，再清理旧源记录。
@@ -1307,14 +1310,12 @@ export async function migratePlayRecord(
       );
     };
 
-    persistMove().catch((err) => {
+    moving = moving.then(persistMove).catch(async (err) => {
       console.warn('迁移播放记录到数据库失败，稍后重试:', err);
-
-      window.setTimeout(() => {
-        persistMove().catch((retryErr) => {
-          console.warn('迁移播放记录后台重试失败:', retryErr);
-        });
-      }, 3000);
+      await new Promise((resolve) => window.setTimeout(resolve, 3000));
+      await persistMove().catch((retryErr) => {
+        console.warn('迁移播放记录后台重试失败:', retryErr);
+      });
     });
     return;
   }

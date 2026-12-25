@@ -24,11 +24,13 @@ interface Recommendation {
 }
 
 interface SmartRecommendationsProps {
+  title?: string;
   doubanId?: number;
   videoTitle: string;
 }
 
 export default function SmartRecommendations({
+  title = '相似的片',
   doubanId,
   videoTitle,
 }: SmartRecommendationsProps) {
@@ -210,7 +212,7 @@ export default function SmartRecommendations({
   // 刷新/回退时保留已有内容，避免"一闪隐藏"
   if (loading && recommendations.length === 0) {
     return (
-      <Sec title='相似的片'>
+      <Sec title={title}>
         <Skel rail count={8} />
       </Sec>
     );
@@ -218,7 +220,7 @@ export default function SmartRecommendations({
 
   if (failed && recommendations.length === 0) {
     return (
-      <Sec title='相似的片'>
+      <Sec title={title}>
         <Note
           kind='bad'
           title='拿不到相似的片'
@@ -248,7 +250,7 @@ export default function SmartRecommendations({
   }
 
   return (
-    <Sec title='相似的片'>
+    <Sec title={title}>
       <Rail>
         {recommendations.map((rec, index) => (
           <VideoCard

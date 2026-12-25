@@ -287,6 +287,8 @@ export const DEFAULT_DANMAKU_SETTINGS: DanmakuSettings = {
   filterRules: [],
   unlimited: false,
   synchronousPlayback: false,
+  modes: [0, 1, 2],
+  antiOverlap: true,
 };
 
 // 从 localStorage 读取弹幕设置

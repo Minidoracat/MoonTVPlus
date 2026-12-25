@@ -115,7 +115,7 @@ const aboutAnime = (anime: DanmakuAnime) => {
 
 /** 大小、透明度、範圍、要看哪幾種 */
 function Look({ look, onLook, heat, onHeat }: DanmakuControls) {
-  const modes = look.modes ?? [0, 1, 2];
+  const { modes } = look;
   const area = AREAS.findIndex(({ bottom }) => bottom === look.marginBottom);
   const areaIndex = area < 0 ? AREAS.length - 1 : area;
   return (
@@ -199,7 +199,7 @@ function Look({ look, onLook, heat, onHeat }: DanmakuControls) {
       <List>
         <Sw
           name='不要疊在一起'
-          checked={look.antiOverlap !== false}
+          checked={look.antiOverlap}
           onChange={(antiOverlap) => onLook({ antiOverlap })}
         />
         <Sw

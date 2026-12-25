@@ -166,14 +166,7 @@ export default function PlayerBar({
 }: PlayerBarProps) {
   usePlayer(art);
   const { $player } = art.template;
-  const bar = $player.querySelector(`.art-control-${BAR}`);
-  const over = $player.querySelector(`.art-layer-${OVER}`);
-  if (!bar || !over) return null;
-
-  const { playing, isLock } = art;
   const full = Boolean(art.fullscreen || art.fullscreenWeb);
-  const muted = art.muted || art.volume === 0;
-  const volume = muted ? 0 : Math.round(art.volume * 100);
 
   const setLock = (locked: boolean) => {
     // 型別標成唯讀，但播放器自己的手勢和自動隱藏都看這個值
@@ -181,10 +174,19 @@ export default function PlayerBar({
     $player.classList.toggle('art-lock', locked);
     art.emit('lock', locked);
   };
-  const setFullscreen = () => {
-    if (isLock) setLock(false);
-    onFullscreen();
-  };
+  // 解鎖鈕只有全螢幕才有；用返回鍵、Esc、F 離開時也要解開
+  useEffect(() => {
+    if (!full && art.isLock) setLock(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在離開全螢幕那一刻做
+  }, [full]);
+
+  const bar = $player.querySelector(`.art-control-${BAR}`);
+  const over = $player.querySelector(`.art-layer-${OVER}`);
+  if (!bar || !over) return null;
+
+  const { playing, isLock } = art;
+  const muted = art.muted || art.volume === 0;
+  const volume = muted ? 0 : Math.round(art.volume * 100);
 
   const playButton = (
     <button
@@ -281,7 +283,7 @@ export default function PlayerBar({
                     選集
                   </Word>
                 )}
-                <Word icon={Minimize} onClick={setFullscreen}>
+                <Word icon={Minimize} onClick={onFullscreen}>
                   縮小
                 </Word>
               </>
@@ -298,7 +300,7 @@ export default function PlayerBar({
                 <Word icon={Settings} onClick={onSettings}>
                   設定
                 </Word>
-                <Word icon={Maximize} onClick={setFullscreen}>
+                <Word icon={Maximize} onClick={onFullscreen}>
                   全螢幕
                 </Word>
               </>
@@ -331,9 +333,10 @@ export default function PlayerBar({
           )}
           {full && (
             <>
-              {!isLock && (
+              {/* 說明畫面會蓋住解鎖鈕，要留一條路出去 */}
+              {(!isLock || notice) && (
                 <div className='ui-pl-c ui-pa-ft'>
-                  <Word icon={ArrowLeft} onClick={setFullscreen}>
+                  <Word icon={ArrowLeft} onClick={onFullscreen}>
                     返回
                   </Word>
                   <div className='ui-pa-fn'>

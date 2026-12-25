@@ -107,6 +107,8 @@ export interface SettingsSheetProps {
   jumpSeconds: number;
   onJumpSeconds: (seconds: number) => void;
   qualities: { name: string; url: string }[];
+  /** 換清晰度，回傳有沒有換成功 */
+  onQuality: (url: string) => Promise<boolean>;
   sharpen: {
     /** 這台裝置跑不跑得動 */
     supported: boolean;
@@ -132,6 +134,7 @@ function Body({
   jumpSeconds,
   onJumpSeconds,
   qualities,
+  onQuality,
   sharpen,
 }: Omit<SettingsSheetProps, 'open' | 'onClose'>) {
   usePlayer(art);
@@ -304,9 +307,9 @@ function Body({
                     label: name,
                   }))}
                   value={quality}
-                  onChange={(url) => {
+                  onChange={async (url) => {
                     setQuality(url);
-                    art.switchQuality(url);
+                    if (!(await onQuality(url))) setQuality(quality);
                   }}
                 />
               )}

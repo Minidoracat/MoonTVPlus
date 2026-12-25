@@ -4,6 +4,10 @@ export type QrLoginStatus = 'pending' | 'scanned' | 'confirmed' | 'expired' | 'c
 
 export interface QrLoginSession {
   token: string;
+  /** 掃不到 QR 碼時在手機上輸入的六位數字 */
+  code?: string;
+  /** 哪個帳號輸入過號碼；別的帳號就不能再用這組 */
+  claimedBy?: string;
   status: QrLoginStatus;
   createdAt: number;
   expiresAt: number;
@@ -128,12 +132,29 @@ async function deletePersistedQrLoginSession(token: string) {
   }
 }
 
+const isLive = ({ status, expiresAt }: QrLoginSession) =>
+  expiresAt > Date.now() && (status === 'pending' || status === 'scanned');
+
+/** 同時有效的號碼越多越容易矇到，超過就只給 QR 碼 */
+const MAX_LIVE_CODES = 200;
+
+const newCode = (live: QrLoginSession[]) => {
+  if (live.length >= MAX_LIVE_CODES) return undefined;
+  const taken = new Set(live.map((session) => session.code));
+  let code: string;
+  do {
+    code = String(crypto.randomInt(1_000_000)).padStart(6, '0');
+  } while (taken.has(code));
+  return code;
+};
+
 export async function createQrLoginSession(ttlMs = 120_000) {
-  await cleanupQrLoginSessions();
+  const live = (await cleanupQrLoginSessions()).filter(isLive);
   const token = crypto.randomBytes(24).toString('base64url');
   const now = Date.now();
   const session: QrLoginSession = {
     token,
+    code: newCode(live),
     status: 'pending',
     createdAt: now,
     expiresAt: now + ttlMs,
@@ -169,24 +190,84 @@ export async function saveQrLoginSession(session: QrLoginSession) {
   await persistQrLoginSession(session);
 }
 
-export async function cleanupQrLoginSessions() {
-  const mode = resolveQrLoginStoreMode();
+/** 手機來了：電視會寫「手機掃到了」。至少再留一分鐘，才來得及看清楚再按 */
+const arrive = (session: QrLoginSession) => {
+  if (session.status !== 'pending') return;
+  session.status = 'scanned';
+  session.expiresAt = Math.max(session.expiresAt, Date.now() + 60_000);
+};
+
+export async function markQrLoginScanned(token: string) {
+  const session = await getQrLoginSession(token);
+  if (session?.status !== 'pending') return;
+  arrive(session);
+  await persistQrLoginSession(session);
+}
+
+/** 同一個帳號十分鐘內錯五次就擋，擋到十分鐘滿 */
+const MAX_MISSES = 5;
+const MISS_WINDOW_MS = 10 * 60_000;
+// shortcut: 每台伺服器各自算次數，要多台一起跑時改存到共用的資料庫
+const misses = new Map<string, { count: number; until: number }>();
+
+/**
+ * 用六位數字找到電視那張票。呼叫前要先確認登入過，username 是輸入的人。
+ * 猜中也不會把錯的次數歸零：不然可以用自己的電視拿新號碼來一直重算。
+ */
+export async function claimQrLoginCode(
+  code: string,
+  username: string
+): Promise<{ token: string } | { left: number } | { waitSeconds: number }> {
   const now = Date.now();
+  let mine = misses.get(username);
+  if (!mine || mine.until <= now) {
+    mine = { count: 0, until: now + MISS_WINDOW_MS };
+    misses.set(username, mine);
+  }
+  if (mine.count >= MAX_MISSES) {
+    return { waitSeconds: Math.ceil((mine.until - now) / 1000) };
+  }
+  // 先記一次再去查，同時送很多個也擋得住；對了才扣回來
+  mine.count += 1;
+  const session = (await cleanupQrLoginSessions()).find(
+    (item) =>
+      item.code === code &&
+      isLive(item) &&
+      (!item.claimedBy || item.claimedBy === username)
+  );
+  if (!session) {
+    return mine.count < MAX_MISSES
+      ? { left: MAX_MISSES - mine.count }
+      : { waitSeconds: Math.ceil((mine.until - now) / 1000) };
+  }
+  mine.count -= 1;
+  session.claimedBy = username;
+  arrive(session);
+  await persistQrLoginSession(session);
+  return { token: session.token };
+}
+
+const isDead = ({ status, expiresAt }: QrLoginSession) =>
+  expiresAt + 300_000 < Date.now() || status === 'used';
+
+/** 清掉早就過期和用過的票，把剩下的交回去 */
+export async function cleanupQrLoginSessions(): Promise<QrLoginSession[]> {
+  const mode = resolveQrLoginStoreMode();
+  const left = new Map<string, QrLoginSession>();
 
   if (mode !== 'shared') {
     for (const [token, session] of Array.from(qrLoginStore.entries())) {
-      if (session.expiresAt + 300_000 < now || session.status === 'used') {
-        await deletePersistedQrLoginSession(token);
-      }
+      if (isDead(session)) await deletePersistedQrLoginSession(token);
+      else left.set(token, session);
     }
   }
 
-  if (mode === 'memory') return;
+  if (mode === 'memory') return Array.from(left.values());
 
   const storage = await loadStorage(mode === 'shared');
   if (!storage || typeof storage.adapter?.hGetAll !== 'function') {
     if (mode === 'shared') throw new Error('QR login shared storage does not support hGetAll');
-    return;
+    return Array.from(left.values());
   }
 
   let sessions: Record<string, string>;
@@ -194,17 +275,21 @@ export async function cleanupQrLoginSessions() {
     sessions = await storage.adapter.hGetAll(QR_LOGIN_HASH_KEY);
   } catch (error) {
     if (mode === 'shared') throw error;
-    return;
+    return Array.from(left.values());
   }
 
   for (const [token, raw] of Object.entries(sessions)) {
     try {
       const session = JSON.parse(raw as string) as QrLoginSession;
-      if (session.expiresAt + 300_000 < now || session.status === 'used') {
+      if (isDead(session)) {
         await deletePersistedQrLoginSession(token);
+        left.delete(token);
+      } else {
+        left.set(token, session);
       }
     } catch {
       await deletePersistedQrLoginSession(token);
     }
   }
+  return Array.from(left.values());
 }

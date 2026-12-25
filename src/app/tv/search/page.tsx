@@ -1,9 +1,10 @@
 'use client';
 
-import { Film, Loader2, Search } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import clsx from 'clsx';
+import { RefreshCw, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import { addSearchHistory, getSearchHistory } from '@/lib/db.client';
 import {
   getTVSearchGroupKey,
@@ -11,312 +12,359 @@ import {
   getTVSearchYear,
   uniqueTVSearchSources,
 } from '@/lib/tv-search';
-import { SearchResult } from '@/lib/types';
-import { processImageUrl } from '@/lib/utils';
+import { parseTVBoxBridgeEpisodeCount } from '@/lib/tvbox-bridge.shared';
+import type { SearchResult } from '@/lib/types';
 
-import { cacheTVSearchResults } from '@/components/tv/player/utils';
+import { focusTV } from '@/components/tv/keys';
+import { searchTV } from '@/components/tv/searchStream';
+import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
+import { tvBlanks } from '@/components/tv/TVRow';
+import { TVBtn, TVHead, TVKeyHint, TVQr } from '@/components/tv/ui';
+import { usePhoneRemote } from '@/components/tv/usePhoneRemote';
+import { Act } from '@/components/ui';
 
-const hot = [
-  '庆余年',
+const HOT = [
+  '慶餘年',
   '流浪地球',
   '繁花',
-  '甄嬛传',
-  '鬼灭之刃',
+  '甄嬛傳',
+  '鬼滅之刃',
   '歌手',
-  '三体',
-  '权力的游戏',
+  '三體',
+  '權力的遊戲',
 ];
+const WAIT_MS = 600;
 
-type TVSearchDisplayItem = {
-  key: string;
-  title: string;
-  poster?: string;
-  year?: string;
-  vodRemarks?: string;
-  sourceName?: string;
-  sourceNames: string[];
-  source?: string;
-  id?: string;
-  stype: 'movie' | 'tv';
-  isAggregate: boolean;
+interface Found {
+  text: string;
+  /** 真的拿去問來源的字，詳情頁用同一個字才拿得到快取 */
+  query: string;
+  /** null 是一部都還沒找到 */
+  results: SearchResult[] | null;
+  state: 'busy' | 'done' | 'failed';
+}
+
+/** 同一部片的不同來源併成一張卡 */
+const toCards = ({ results, query }: Found) => {
+  const groups = new Map<string, SearchResult[]>();
+  results?.forEach((item) => {
+    const key = getTVSearchGroupKey(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  });
+  return Array.from(groups, ([key, items]) => {
+    const group = uniqueTVSearchSources(items);
+    const [first] = group;
+    const type = getTVSearchType(first);
+    const year = group.map(getTVSearchYear).find((y) => y !== 'unknown');
+    const episodes = Math.max(
+      ...group.map((item) =>
+        Math.max(
+          item.episodes?.length ?? 0,
+          item.vod_total ?? 0,
+          parseTVBoxBridgeEpisodeCount(item.vod_remarks)
+        )
+      )
+    );
+    const running = group.some((item) => /更新/.test(item.vod_remarks ?? ''));
+    return {
+      item: {
+        id: key,
+        title: first.title,
+        poster: group.find((item) => item.poster)?.poster,
+      },
+      href: `/tv/detail?${new URLSearchParams({
+        title: first.title,
+        year: year ?? 'unknown',
+        stype: type,
+        q: query,
+        source: first.source,
+        id: first.id,
+      })}`,
+      meta:
+        type === 'movie'
+          ? '電影'
+          : episodes < 2
+          ? '劇集'
+          : running
+          ? `更新到第 ${episodes} 集`
+          : `劇集\u3000全 ${episodes} 集`,
+      more: [year, `${group.length} 個來源`].filter(Boolean).join('　'),
+    };
+  });
 };
 
-function getTVDetailUrl(item: TVSearchDisplayItem, query: string) {
-  const params = new URLSearchParams({
-    title: item.title,
-    year: getTVSearchYear(item),
-    stype: item.stype,
-    q: query,
-  });
-  if (item.source) params.set('source', item.source);
-  if (item.id) params.set('id', item.id);
-  return `/tv/detail?${params.toString()}`;
+const setUrl = (text: string) =>
+  window.history.replaceState(
+    window.history.state,
+    '',
+    text ? `/tv/search?q=${encodeURIComponent(text)}` : '/tv/search'
+  );
+
+function Words({
+  words,
+  onPick,
+}: {
+  words: string[];
+  onPick: (word: string) => void;
+}) {
+  return (
+    <div className='ui-tv-words'>
+      {words.map((word) => (
+        <Act key={word} className='ui-tv-w' onClick={() => onPick(word)}>
+          <span>{word}</span>
+        </Act>
+      ))}
+    </div>
+  );
 }
 
 export default function TVSearchPage() {
-  const [keyword, setKeyword] = useState('');
+  const [text, setText] = useState('');
+  /** 正在打字：片子排成一列，留下半個畫面給鍵盤 */
+  const [typing, setTyping] = useState(false);
+  const [found, setFound] = useState<Found | null>(null);
   const [history, setHistory] = useState<string[]>([]);
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState('');
-  const [error, setError] = useState('');
-  const firstResultRef = useRef<HTMLButtonElement | null>(null);
-  const router = useRouter();
+  const remote = usePhoneRemote();
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const timer = useRef(0);
+  const stop = useRef<AbortController>();
+  /** 按了完成或點了詞：找到之後直接停在第一部 */
+  const toFirst = useRef(false);
+
+  const cards = useMemo(() => (found ? toCards(found) : []), [found]);
+
+  const run = async (value: string, first = false) => {
+    window.clearTimeout(timer.current);
+    stop.current?.abort();
+    stop.current = new AbortController();
+    const { signal } = stop.current;
+    toFirst.current = first;
+    const wanted = value.trim();
+    setUrl(wanted);
+    if (!wanted) {
+      setFound(null);
+      return;
+    }
+    if (first) addSearchHistory(wanted).catch(() => undefined);
+    const show = (
+      query: string,
+      results: SearchResult[] | null,
+      state: Found['state'] = 'busy'
+    ) => {
+      if (!signal.aborted) setFound({ text: wanted, query, results, state });
+    };
+    const find = (query: string) =>
+      searchTV(query, (results) => show(query, results), signal);
+    show(wanted, null);
+    try {
+      const simplify = await loadTraditionalToSimplifiedConverter();
+      let query = simplify?.(wanted) ?? wanted;
+      let results = await find(query);
+      // 少數來源的片名本來就是繁體
+      if (!results.length && query !== wanted) {
+        query = wanted;
+        results = await find(query);
+      }
+      show(query, results, 'done');
+    } catch {
+      show(wanted, null, 'failed');
+    }
+  };
+
+  /** 停手一下再找。只打一個字太多片，要按完成才找 */
+  const runSoon = (value: string) => {
+    window.clearTimeout(timer.current);
+    const wanted = value.trim();
+    if (!wanted) run('');
+    else if (Array.from(wanted).length > 1 && wanted !== found?.text) {
+      timer.current = window.setTimeout(() => run(wanted), WAIT_MS);
+    }
+  };
+
+  const pick = (word: string) => {
+    setText(word);
+    setTyping(false);
+    run(word, true);
+    input.current?.focus();
+  };
 
   useEffect(() => {
     getSearchHistory()
-      .then(setHistory)
-      .catch(() => setHistory([]));
+      .then((words) => setHistory(words.slice(0, 20)))
+      .catch(() => undefined);
+    const word = new URLSearchParams(window.location.search).get('q');
+    if (word) {
+      setText(word);
+      run(word);
+    }
+    return () => {
+      stop.current?.abort();
+      window.clearTimeout(timer.current);
+    };
+    // 只在進頁時看一次網址
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const runSearch = (value: string) => {
-    const q = value.trim();
-    if (!q) return;
-    setKeyword(q);
-    setSearched(q);
-    setLoading(true);
-    setError('');
-    setResults([]);
-    addSearchHistory(q).catch(() => undefined);
-    fetch(`/api/search?q=${encodeURIComponent(q)}`)
-      .then((response) => {
-        if (!response.ok) throw new Error('搜索失败');
-        return response.json();
-      })
-      .then((data) => {
-        const nextResults = Array.isArray(data.results) ? data.results : [];
-        setResults(nextResults);
-        cacheTVSearchResults(q, nextResults);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : '搜索失败');
-      })
-      .finally(() => setLoading(false));
-  };
-
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
-    runSearch(keyword);
-  };
-
-  const displayResults = useMemo<TVSearchDisplayItem[]>(() => {
-    const groups = new Map<string, SearchResult[]>();
-    const order: string[] = [];
-
-    results.forEach((item) => {
-      const key = getTVSearchGroupKey(item);
-      if (!groups.has(key)) {
-        groups.set(key, []);
-        order.push(key);
-      }
-      groups.get(key)?.push(item);
-    });
-
-    return order.map((key) => {
-      const group = uniqueTVSearchSources(groups.get(key) || []);
-      const first = group[0];
-      const sourceNames = group
-        .map((item) => item.source_name || item.source)
-        .filter(Boolean);
-      const bestPoster =
-        group.find((item) => item.poster)?.poster || first?.poster || '';
-      const bestYear =
-        group.find((item) => getTVSearchYear(item) !== 'unknown')?.year ||
-        first?.year ||
-        '';
-      const bestRemarks =
-        group.find((item) => item.vod_remarks)?.vod_remarks ||
-        first?.vod_remarks ||
-        '';
-
-      return {
-        key,
-        title: first?.title || '',
-        poster: bestPoster,
-        year: bestYear,
-        vodRemarks: bestRemarks,
-        sourceName: first?.source_name || first?.source || '',
-        sourceNames,
-        source: first?.source,
-        id: first?.id,
-        stype: getTVSearchType(first),
-        isAggregate: group.length > 1,
-      };
-    });
-  }, [results]);
-
   useEffect(() => {
-    if (loading || error || displayResults.length === 0) return;
-    window.requestAnimationFrame(() => {
-      firstResultRef.current?.focus({ preventScroll: true });
-      firstResultRef.current?.scrollIntoView({
-        block: 'center',
-        inline: 'nearest',
-      });
-    });
-  }, [displayResults.length, error, loading]);
+    if (!toFirst.current || !cards.length) return;
+    toFirst.current = false;
+    // 等的時候已經自己移開了，就不要搶
+    if (document.activeElement !== input.current) return;
+    const card = list.current?.querySelector<HTMLElement>('a');
+    if (card) focusTV(card);
+  }, [cards]);
+
+  const phase = !found ? 'idle' : typing ? 'typing' : 'results';
+  const failed = found?.state === 'failed';
+  const none = found && found.state !== 'busy' && !found.results?.length;
+  const status = failed
+    ? '沒有找成功'
+    : !found?.results
+    ? '正在找'
+    : `找到 ${cards.length} 部${found.state === 'busy' ? '，還在找' : ''}`;
 
   return (
-    <TVLayout>
-      <div data-tv-focus-scope='active'>
-        <section className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
-          <h1 className='text-4xl font-medium leading-tight lg:text-5xl'>
-            搜索
-          </h1>
-          <p className='mt-3 text-xl leading-8 text-[#a1a1a6]'>
-            搜索片名，选择影片查看详情
-          </p>
-          <form
-            onSubmit={submit}
-            className='mt-6 flex flex-col gap-3 sm:flex-row'
-          >
-            <label className='sr-only' htmlFor='tv-search'>
-              搜索片名
-            </label>
-            <input
-              id='tv-search'
-              autoFocus
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder='输入片名'
-              className='tv-focusable h-16 w-full min-w-0 rounded-lg border border-white/[0.08] bg-[#232325] px-5 text-xl text-[#ededed] outline-none placeholder:text-[#8d8d93] focus:border-white/20 sm:w-auto sm:flex-1 lg:text-2xl'
-            />
-            <button
-              type='submit'
-              className='tv-focusable tv-focusable-light flex h-16 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#ededed] px-6 text-xl font-medium text-[#171717] outline-none hover:bg-white lg:text-2xl'
-            >
-              <Search
-                className='h-[18px] w-[18px]'
-                strokeWidth={1.5}
-                aria-hidden='true'
-              />{' '}
-              搜索
-            </button>
-          </form>
-        </section>
-        {(loading || searched || error) && (
-          <section className='mt-8'>
-            <div className='mb-4 flex items-center justify-between gap-4'>
-              <h2 className='break-words text-2xl font-medium lg:text-3xl'>
-                {searched ? `“${searched}” 的搜索结果` : '搜索结果'}
-              </h2>
-            </div>
-            {error ? (
-              <div
-                role='alert'
-                className='rounded-2xl border border-red-500/20 bg-[#19191b] p-6 text-xl text-red-300'
-              >
-                {error}
-              </div>
-            ) : loading ? (
-              <div
-                role='status'
-                className='flex min-h-48 flex-col items-center justify-center gap-5 text-xl text-[#a1a1a6]'
-              >
-                <Search
-                  aria-hidden='true'
-                  strokeWidth={1.5}
-                  className='h-16 w-16 text-[#8d8d93]'
-                />
-                <div className='flex items-center gap-3'>
-                  <Loader2
-                    aria-hidden='true'
-                    strokeWidth={1.5}
-                    className='h-[18px] w-[18px] animate-spin motion-reduce:animate-none'
-                  />
-                  正在搜索
-                </div>
-              </div>
-            ) : displayResults.length === 0 ? (
-              <div
-                role='status'
-                className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 text-xl text-[#a1a1a6]'
-              >
-                未找到相关结果
-              </div>
-            ) : (
-              <div className='grid grid-cols-2 items-start gap-4 md:grid-cols-4 2xl:grid-cols-6'>
-                {displayResults.map((item, index) => (
-                  <button
-                    key={item.key}
-                    type='button'
-                    aria-label={item.title}
-                    ref={index === 0 ? firstResultRef : undefined}
-                    onClick={() => router.push(getTVDetailUrl(item, searched))}
-                    className='tv-focusable cursor-pointer rounded-2xl p-2 text-left outline-none hover:bg-[#232325] focus:bg-[#232325]'
-                  >
-                    <div className='aspect-[2/3] overflow-hidden rounded-lg bg-[#232325]'>
-                      {item.poster ? (
-                        <img
-                          src={processImageUrl(item.poster)}
-                          alt=''
-                          className='h-full w-full object-cover'
-                        />
-                      ) : (
-                        <div className='flex h-full items-center justify-center'>
-                          <Film
-                            className='h-12 w-12 text-[#8d8d93]'
-                            strokeWidth={1.5}
-                            aria-hidden='true'
-                          />
-                        </div>
-                      )}
-                    </div>
-                    <div className='pt-3'>
-                      <div className='line-clamp-1 text-xl font-medium leading-7 text-[#ededed]'>
-                        {item.title}
-                      </div>
-                      <div className='mt-1 line-clamp-1 text-lg text-[#a1a1a6]'>
-                        {item.isAggregate
-                          ? `${item.sourceNames.length} 个播放源`
-                          : item.sourceName}
-                      </div>
-                      <div className='mt-2 flex flex-wrap gap-2 text-base tabular-nums text-[#8d8d93]'>
-                        <span>{item.stype === 'movie' ? '电影' : '剧集'}</span>
-                        {item.year && <span>{item.year}</span>}
-                        {item.vodRemarks && <span>{item.vodRemarks}</span>}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+    <TVLayout
+      className={clsx(phase === 'typing' && 'ui-tv-typing')}
+      ready={!found || found.results !== null || failed}
+    >
+      <div
+        className={clsx(
+          phase === 'idle' && 'ui-tv-find',
+          phase === 'typing' && 'ui-tv-ty'
         )}
-        {!searched && (
-          <>
-            {history.length > 0 && (
-              <section className='mt-8'>
-                <h2 className='text-2xl font-medium lg:text-3xl'>搜索历史</h2>
-                <div className='mt-4 grid grid-cols-2 gap-3 md:grid-cols-4'>
-                  {history.slice(0, 20).map((item) => (
-                    <button
-                      key={item}
-                      onClick={() => runSearch(item)}
-                      className='tv-focusable min-h-16 cursor-pointer break-words rounded-lg border border-white/[0.08] bg-[#19191b] px-4 py-3 text-xl text-[#ededed] outline-none hover:bg-[#232325]'
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-            <section className='mt-8'>
-              <h2 className='text-2xl font-medium lg:text-3xl'>热门搜索</h2>
-              <div className='mt-4 grid grid-cols-2 gap-3 md:grid-cols-4'>
-                {hot.map((item) => (
-                  <button
-                    key={item}
-                    onClick={() => runSearch(item)}
-                    className='tv-focusable min-h-16 cursor-pointer break-words rounded-lg border border-white/[0.08] bg-[#19191b] px-4 py-3 text-xl text-[#ededed] outline-none hover:bg-[#232325]'
-                  >
-                    {item}
-                  </button>
-                ))}
+      >
+        <div className={clsx(phase === 'results' && 'ui-tv-top')}>
+          {phase === 'idle' && <h1>想看什麼？</h1>}
+          <form
+            role='search'
+            onSubmit={(event) => {
+              event.preventDefault();
+              setTyping(false);
+              const card = list.current?.querySelector<HTMLElement>('a');
+              if (text.trim() === found?.text && card) focusTV(card);
+              else run(text, true);
+            }}
+          >
+            <label className='ui-tv-in'>
+              <Search className='ui-ic' aria-hidden />
+              <input
+                ref={input}
+                data-tv-first={found ? undefined : true}
+                data-tv-key='input'
+                value={text}
+                aria-label='片名'
+                placeholder='輸入片名'
+                enterKeyHint='search'
+                autoComplete='off'
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setTyping(true);
+                  // 注音、拼音還沒選好字
+                  if (!(event.nativeEvent as InputEvent).isComposing) {
+                    runSoon(event.target.value);
+                  }
+                }}
+                onCompositionEnd={(event) => runSoon(event.currentTarget.value)}
+                onBlur={() => setTyping(false)}
+              />
+            </label>
+          </form>
+          {phase === 'idle' && (
+            <p className='ui-tv-note'>
+              按確定打開鍵盤，邊打邊出現結果。繁體、簡體都找得到。
+            </p>
+          )}
+          {phase === 'idle' && (
+            <div className='ui-tv-hand'>
+              <TVQr data={remote.url} size={264} label='用手機打字的 QR 碼' />
+              <div>
+                <h2>用手機打字</h2>
+                <p>
+                  {remote.lan
+                    ? '手機和電視連同一個 Wi-Fi，掃這個碼，在手機上打片名。'
+                    : '手機登入同一個帳號，掃這個碼，在手機上打片名。'}
+                </p>
               </div>
-            </section>
-          </>
+            </div>
+          )}
+          {found && !(none && phase === 'results') && (
+            <p className='ui-tv-count' role='status'>
+              {status}
+            </p>
+          )}
+          {phase === 'typing' && (
+            <TVKeyHint name='完成'>收起鍵盤，去選片</TVKeyHint>
+          )}
+        </div>
+
+        {phase === 'idle' && (
+          <div>
+            {history.length > 0 && (
+              <>
+                <TVHead>最近找過</TVHead>
+                <Words words={history} onPick={pick} />
+              </>
+            )}
+            <TVHead>大家在找</TVHead>
+            <Words words={HOT} onPick={pick} />
+          </div>
+        )}
+        {found && !none && (
+          <div
+            ref={list}
+            className={phase === 'typing' ? 'ui-tv-row' : 'ui-tv-grid'}
+            data-tv-row
+            data-tv-first
+            aria-busy={found.state === 'busy'}
+            onClick={() => {
+              addSearchHistory(found.text).catch(() => undefined);
+            }}
+          >
+            {found.results
+              ? cards.map((card) => <TVCard key={card.item.id} {...card} />)
+              : tvBlanks(12)}
+          </div>
+        )}
+        {found && none && (
+          <div className='ui-tv-none'>
+            <h1>{failed ? '沒有找成功' : `找不到「${found.text}」`}</h1>
+            <p role='alert'>
+              {failed
+                ? '看看電視有沒有連上網路，再找一次。'
+                : '看看有沒有打錯字，或只打片名的前兩個字。'}
+            </p>
+            {phase === 'results' && (
+              <>
+                <div className='ui-tv-btns' data-tv-row data-tv-first>
+                  {failed && (
+                    <TVBtn
+                      icon={RefreshCw}
+                      onClick={() => {
+                        input.current?.focus();
+                        run(found.text, true);
+                      }}
+                    >
+                      再找一次
+                    </TVBtn>
+                  )}
+                  <TVBtn
+                    icon={Search}
+                    onClick={() => {
+                      input.current?.focus();
+                      input.current?.select();
+                    }}
+                  >
+                    改一下再找
+                  </TVBtn>
+                </div>
+                <TVHead>大家在找</TVHead>
+                <Words words={HOT} onPick={pick} />
+              </>
+            )}
+          </div>
         )}
       </div>
     </TVLayout>

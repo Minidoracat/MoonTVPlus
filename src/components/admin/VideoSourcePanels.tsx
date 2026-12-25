@@ -291,7 +291,7 @@ export function WeightSheet({
       open
       wide
       onClose={onClose}
-      title='調整來源順序'
+      title='調整先後順序'
       sub='分數越高越先用，0 到 100 分'
       foot={
         <Btn

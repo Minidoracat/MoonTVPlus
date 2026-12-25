@@ -20,6 +20,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import type { AdminConfig } from '@/lib/admin.types';
 import { getAdminVideoSources } from '@/lib/admin-video-sources';
+import type { SourceCheck } from '@/lib/source-check';
 import { CURRENT_VERSION } from '@/lib/version';
 import { UpdateStatus } from '@/lib/version_check';
 import { useVersionCheck } from '@/hooks/useVersionCheck';
@@ -71,10 +72,7 @@ export function AdminHome({
 }) {
   const router = useRouter();
   const { updateStatus } = useVersionCheck();
-  const [check, loadCheck] = useGet<{
-    checkedAt: number | null;
-    bad: { key: string; name: string }[];
-  }>('/api/admin/source-check');
+  const [check, loadCheck] = useGet<SourceCheck>('/api/admin/source-check');
   const [asked, loadAsked] = useGet<{ requests: { createdAt: number }[] }>(
     '/api/movie-requests?status=pending&detail=false'
   );

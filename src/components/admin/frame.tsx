@@ -166,33 +166,53 @@ const useScrollToSetting = () => {
     if (!at) return undefined;
     let timer = 0;
     let tries = 0;
-    const look = (wanted: string) => {
+    // 表格的欄名在手機上寫在每一格（data-l），只有圖示的按鈕看 aria-label
+    const nameOf = (element: HTMLElement) =>
+      element.dataset.l ||
+      element.textContent?.trim() ||
+      element.getAttribute('aria-label') ||
+      '';
+    const find = (wanted: string) => {
       const names = Array.from(
         document.querySelectorAll<HTMLElement>(
-          '.ui-page :is(.ui-fd-l, .ui-li-t > b, .ui-lt, h2, th, .ui-btn, .ui-seg a)'
+          ".ui-page :is(.ui-fd-l, .ui-li-t > b, .ui-lt, h2, h3, th, td[data-l]:not([data-l='']), button, a.ui-btn, .ui-seg a)"
         )
-      ).filter((element) => element.textContent?.trim().startsWith(wanted));
-      const same = names.filter(
-        (element) => element.textContent?.trim() === wanted
-      );
+      ).filter((element) => nameOf(element).startsWith(wanted));
+      const same = names.filter((element) => nameOf(element) === wanted);
       // 收在摺疊裡的還沒畫出來，看得到的優先
-      const found =
+      return (
         [...same, ...names].find(
           (element) => element.getClientRects().length
         ) ??
         same[0] ??
-        names[0];
+        names[0]
+      );
+    };
+    const look = ([wanted, ...others]: string[]) => {
+      // 有些項目要先讀資料才畫得出來，等兩秒還沒有才標別的
+      const found =
+        find(wanted) ??
+        (tries > 13 ? others.map(find).find(Boolean) : undefined);
       if (!found) {
-        // 有些項目要先讀資料才畫得出來
-        if (++tries < 40) timer = window.setTimeout(look, 150, wanted);
+        if (++tries < 60)
+          timer = window.setTimeout(look, 150, [wanted, ...others]);
         return;
       }
       const fold = found.closest('details');
       if (fold) fold.open = true;
       const box =
-        found.closest<HTMLElement>('.ui-fd, .ui-li, .ui-fold, .ui-btn') ??
+        found.closest<HTMLElement>('.ui-fd, .ui-li, summary, button, a') ??
         found;
-      box.scrollIntoView({ block: 'center' });
+      // 上面的資料晚到會把這一欄推走，兩秒內跟著捲；自己捲了就不再動
+      let follow = 14;
+      const center = () => {
+        box.scrollIntoView({ block: 'center' });
+        const top = document.body.scrollTop;
+        timer = window.setTimeout(() => {
+          if (--follow && document.body.scrollTop === top) center();
+        }, 150);
+      };
+      center();
       box.animate(
         [
           { boxShadow: 'inset 0 0 0 3px var(--accentText)' },
@@ -201,14 +221,14 @@ const useScrollToSetting = () => {
         { duration: 2000, easing: 'ease-in' }
       );
     };
-    if (isTraditionalChineseEnabled()) look(at);
+    if (isTraditionalChineseEnabled()) look(at.split('|'));
     else {
       void getInterfaceConverter('simplified').then((convert) =>
-        look(convert?.(at) ?? at)
+        look((convert?.(at) ?? at).split('|'))
       );
     }
     return () => {
-      tries = 40;
+      tries = 60;
       window.clearTimeout(timer);
     };
   }, [at, place]);
@@ -381,7 +401,7 @@ export function AdminFrame({
       zone={null}
       nav='off'
       find={active === 'find' ? null : '/admin?s=find'}
-      placeholder='找設定'
+      findLabel='找設定'
       side={
         <AdminMenu active={active} owner={owner} text={text} onText={setText} />
       }

@@ -193,7 +193,7 @@ export function DiskFold({
       <div className='ui-ab-b'>
         <List>
           <Sw
-            name={`開放${disk.name}`}
+            name={`開放${/^\w/.test(disk.name) ? ' ' : ''}${disk.name}`}
             sub={`搜尋網盤時，結果會多出「${disk.plays}」`}
             checked={!!draft.Enabled}
             onChange={(Enabled) => onChange({ Enabled })}

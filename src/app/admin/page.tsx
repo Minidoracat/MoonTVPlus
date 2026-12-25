@@ -6311,7 +6311,7 @@ const LiveSourceConfig = ({
             </Btn>
           </div>
           <small>
-            要先開
+            要先開{' '}
             <Link className='ui-ab-l' href='/admin?s=tvbox'>
               TVBox 橋接
             </Link>
@@ -6513,7 +6513,8 @@ const WebLiveConfig = ({
 function AdminPageClient() {
   const active = useAdminSection();
   /** 有些項目底下還有一頁：漫畫的來源、OpenList 的影片清單 */
-  const page = useSearchParams().get('p');
+  const params = useSearchParams();
+  const page = params.get('p');
   const [config, setConfig] = useState<AdminConfig | null>(null);
   const [role, setRole] = useState<'owner' | 'admin' | null>(null);
   const [failed, setFailed] = useState<'denied' | 'error' | null>(null);
@@ -6597,9 +6598,9 @@ function AdminPageClient() {
     void fetchConfig();
   }, [fetchConfig]);
 
-  // 進到「使用者」才讀名單；每次切換項目回到最上面
+  // 進到「使用者」才讀名單；每次切換項目回到最上面，從「找設定」來的由外框捲到那一欄
   useEffect(() => {
-    document.body.scrollTop = 0;
+    if (!params.get('at')) document.body.scrollTop = 0;
     if (active === 'user') void fetchUsersV2();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, page]);

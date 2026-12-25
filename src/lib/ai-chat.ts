@@ -151,7 +151,7 @@ export const chatProblem = (reason = ''): ChatProblem => {
   if (modelGone(reason)) {
     return {
       title: 'AI 的模型不能用了',
-      text: '後台填的模型找不到，多半是服務把它下架了。請站長到後台的「AI 問片」換一個，你的問題還在。',
+      text: '後台填的模型找不到，多半是服務把它下架了。請站長到後台的「AI」那一頁換一個，你的問題還在。',
       retry: true,
     };
   }

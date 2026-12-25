@@ -5426,14 +5426,16 @@ const AIModelFields = ({
   hint,
   url,
   model,
+  secret = '還沒填',
   value,
   onChange,
 }: {
   name?: string;
   hint: string;
-  /** 還沒填時，框裡的示範 */
+  /** 還沒填時，框裡的灰色字 */
   url: string;
   model: string;
+  secret?: string;
   value: AICreds;
   onChange: (value: AICreds) => void;
 }) => (
@@ -5455,6 +5457,7 @@ const AIModelFields = ({
     />
     <Secret
       label={`${name}API 金鑰`}
+      placeholder={secret}
       value={value.key}
       onChange={(key) => onChange({ ...value, key })}
     />
@@ -5609,13 +5612,14 @@ const AIConfigComponent = ({
         hint='官方的填 https://api.openai.com/v1'
         url={draft.custom.url || 'https://api.example.com/v1'}
         model={draft.custom.model || 'gpt-4o-mini'}
+        secret={draft.custom.key ? '和另一組共用' : undefined}
         value={draft.openai}
         onChange={(openai) => set({ openai })}
       />
       {draft.custom.key &&
         !(draft.openai.key && draft.openai.url && draft.openai.model) && (
           <p className='ui-dim'>
-            沒填的格子，會用「先查好再回答」填的那一組，也就是現在灰色字寫的。
+            沒填的格子，會用「先查好再回答」填的那一組。灰色字就是現在用的。
           </p>
         )}
     </>

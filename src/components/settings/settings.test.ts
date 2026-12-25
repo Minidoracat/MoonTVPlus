@@ -19,6 +19,7 @@ const REMOVED = [
   'tmdbImageBaseUrl',
   'quickForwardSeconds',
   'seekStepSeconds',
+  'mangaReadDirection',
 ];
 
 beforeEach(() => localStorage.clear());

@@ -2,7 +2,12 @@ import { act, render } from '@testing-library/react';
 import { useState } from 'react';
 import { setTimeout as sleep } from 'timers/promises';
 
-import { finishNavigation, startNavigation, useLayer } from './layers';
+import {
+  finishNavigation,
+  goBack,
+  startNavigation,
+  useLayer,
+} from './layers';
 
 const wait = () => act(() => sleep(60));
 const set: Record<string, (open: boolean) => void> = {};
@@ -110,6 +115,20 @@ it('在面板裡換頁：用取代的，返回直接回到原本那頁', async (
   await wait();
   expect(window.location.pathname).toBe('/movie');
   expect(window.history.state.uiLayer).toBeUndefined();
+});
+
+it('面板開著時按頁面上的「返回」，直接回到前一頁', async () => {
+  await start();
+  window.history.pushState({}, '', '/detail');
+  finishNavigation(true);
+  await wait();
+  await open('篩選');
+  const router = { back: () => window.history.back(), push: jest.fn() };
+  goBack(router, '/');
+  await wait();
+  expect(window.location.pathname).toBe('/movie');
+  await act(() => sleep(700));
+  expect(router.push).not.toHaveBeenCalled();
 });
 
 it('Esc 關最上面那層', async () => {

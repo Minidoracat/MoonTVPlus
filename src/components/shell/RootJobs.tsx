@@ -7,8 +7,8 @@ import { useEffect } from 'react';
 import { applyAppearance, useAppearance } from '@/lib/appearance';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
-  pullSettings,
   settingsBackupMode,
+  syncSettings,
 } from '@/lib/local-settings-cloud.client';
 import { refreshUnread } from '@/lib/notifications.client';
 
@@ -41,7 +41,7 @@ export function RootJobs() {
   useEffect(() => {
     if (!getAuthInfoFromBrowserCookie()) return undefined;
     void refreshUnread();
-    if (settingsBackupMode() === 'auto') void pullSettings(true);
+    if (settingsBackupMode() === 'auto') void syncSettings();
     window.addEventListener('notificationsUpdated', refreshUnread);
     return () =>
       window.removeEventListener('notificationsUpdated', refreshUnread);

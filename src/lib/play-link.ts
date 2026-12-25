@@ -81,9 +81,13 @@ export const recordTarget = (key: string, record: PlayRecord): PlayTarget => {
 export const recordProgress = (record: PlayRecord) => {
   const { play_time: at, total_time: total } = record;
   const progress = total > 0 ? Math.min(1, at / total) : 0;
-  const minutes = Math.ceil((total - at) / 60);
+  const rest = total - at;
   let left = `看到 ${Math.max(1, Math.floor(at / 60))} 分鐘`;
-  if (total > 0) left = minutes > 1 ? `還有 ${minutes} 分鐘` : '看完了';
+  if (total > 0) {
+    // 剩一分鐘內算看完；短劇一集才一兩分鐘，改看剩不到一成
+    const done = rest <= Math.min(60, total / 10);
+    left = done ? '看完了' : `還有 ${Math.ceil(rest / 60)} 分鐘`;
+  }
   return {
     episode: record.total_episodes > 1 ? `第 ${record.index} 集` : '',
     left: record.origin === 'live' ? '直播' : left,

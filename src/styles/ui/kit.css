@@ -1826,6 +1826,11 @@ html.dark .ui-when-l {
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--edge), 0 8px 30px rgb(0 0 0/0.5);
 }
+/* 面板開著時移到最上面，才不會擋住面板裡的按鈕 */
+body:has(.ui-sheet) .ui-toast {
+  top: calc(12px + env(safe-area-inset-top));
+  bottom: auto;
+}
 .ui-sk .ui-im {
   background: var(--surface2);
 }

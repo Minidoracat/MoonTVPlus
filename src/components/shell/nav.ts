@@ -202,7 +202,7 @@ export const useNav = () => {
 
 /** 目前網址屬於哪一項 */
 export const activeKey = (pathname: string, type: string | null) => {
-  if (pathname === '/') return 'home';
+  if (pathname === '/' || pathname === '/search') return 'home';
   if (pathname === '/douban') return type || 'movie';
   return (
     Object.values(ITEMS).find(

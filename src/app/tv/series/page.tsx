@@ -1,16 +1,17 @@
+import type { TVList } from '@/components/tv/data';
 import TVBrowsePage from '@/components/tv/TVBrowsePage';
 
+const LISTS: TVList[] = [
+  { title: '熱播劇集', kind: 'tv', find: { category: 'tv', type: 'tv' } },
+  {
+    title: '大陸劇',
+    kind: 'tv',
+    find: { category: 'tv', type: 'tv_domestic' },
+  },
+  { title: '美劇', kind: 'tv', find: { category: 'tv', type: 'tv_american' } },
+  { title: '韓劇', kind: 'tv', find: { category: 'tv', type: 'tv_korean' } },
+];
+
 export default function TVSeriesPage() {
-  return (
-    <TVBrowsePage
-      title='剧集'
-      subtitle='浏览热播剧集、国产剧、美剧与韩剧'
-      sections={[
-        { title: '热播剧集', kind: 'tv', tag: '热门', type: 'tv' },
-        { title: '国产剧', kind: 'tv', tag: '国产剧', type: 'tv' },
-        { title: '美剧', kind: 'tv', tag: '美剧', type: 'tv' },
-        { title: '韩剧', kind: 'tv', tag: '韩剧', type: 'tv' },
-      ]}
-    />
-  );
+  return <TVBrowsePage lists={LISTS} />;
 }

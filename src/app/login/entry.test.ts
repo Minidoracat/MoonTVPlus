@@ -12,12 +12,24 @@ describe('登入後要去的地方', () => {
       '/play?id=1&title=a%26b#x'
     );
     expect(safePath(`${window.location.origin}/live`)).toBe('/live');
+    // 編碼過的斜線只是路徑裡的字，不會變成別的網站
+    expect(safePath('/%2Fevil.example/a')).toBe('/%2Fevil.example/a');
+    expect(safePath('/%5Cevil.example/a')).toBe('/%5Cevil.example/a');
   });
 
   it.each([
     ['別的網站', 'https://evil.example/a'],
     ['沒有協定的別站', '//evil.example/a'],
     ['反斜線寫成的別站', '/\\evil.example/a'],
+    ['夾了定位字元的別站', '/\t/evil.example/a'],
+    ['自己網站後面接別站', `${window.location.origin}//evil.example/a`],
+    [
+      '自己網站後面用反斜線接別站',
+      `${window.location.origin}/\\evil.example/a`,
+    ],
+    ['用點藏住的別站', '/.//evil.example/a'],
+    ['用上一層藏住的別站', '/a/..//evil.example/a'],
+    ['點也編碼過的別站', '/%2e//evil.example/a'],
     ['程式碼', 'javascript:alert(1)'],
     ['壞掉的網址', 'http://['],
     ['沒有給', null],

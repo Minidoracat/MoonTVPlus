@@ -4,6 +4,7 @@
  * 本地设置云同步 —— 白名单与校验
  * 仅同步"本地设置面板"的键，不上传播放记录、收藏、搜索历史、主题等隐私/非设置数据。
  * 新增本地设置项时，记得同步更新 LOCAL_SETTINGS_KEYS。
+ * 介面語言（interfaceTraditionalChinese）和各地片名（crossRegionTitleSearch）每台裝置各選各的，不放進來。
  */
 
 export const LOCAL_SETTINGS_SYNC_MODE_KEY = 'moontv_local_settings_sync_mode';
@@ -55,8 +56,6 @@ export const LOCAL_SETTINGS_KEYS: string[] = [
   'danmakuTraditionalToSimplified',
   'searchTraditionalToSimplified',
   'exactSearch',
-  'interfaceTraditionalChinese',
-  'crossRegionTitleSearch',
   // 播放器跳转时间：快捷快进与方向键步长分开存，两个键都要跟着云同步走
   'quickForwardSeconds',
   'seekStepSeconds',

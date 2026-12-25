@@ -1,16 +1,15 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps */
 'use client';
 
-import { ArrowLeft, ChevronUp, Loader2 } from 'lucide-react';
-import Link from 'next/link';
+import { FolderSearch, Library, RefreshCw } from 'lucide-react';
 import {
-  Suspense,
+  type ReactNode,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+
+import '@/styles/ui/film.css';
 
 import {
   CategoryNode,
@@ -19,21 +18,48 @@ import {
   isHierarchicalCategories,
   pickDefaultSelection,
 } from '@/lib/category-tree';
+import { playHref, recordTarget } from '@/lib/play-link';
 import { SearchResult } from '@/lib/types';
+import { type SavedRecord, usePlayRecords } from '@/hooks/useMine';
 
-import CapsuleSwitch from '@/components/CapsuleSwitch';
-import PageLayout from '@/components/PageLayout';
+import PageLayout, { Zone } from '@/components/PageLayout';
+import {
+  Act,
+  Bar,
+  Btn,
+  Chip,
+  Empty,
+  Note,
+  Pic,
+  Rail,
+  ScrollRow,
+  Sec,
+  Sheet,
+  Skel,
+  Tabs,
+} from '@/components/ui';
 import VideoCard from '@/components/VideoCard';
+import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
-interface DuanjuSource {
-  key: string;
-  name: string;
+import {
+  getPageScrollTop,
+  ListEnd,
+  scrollPageTo,
+  SourceButton,
+  SourceDown,
+  SourceList,
+  SpeedButton,
+  useIsomorphicLayoutEffect,
+} from '../source-search/browse';
+import { type Site, useSourceSpeeds } from '../source-search/source-speed';
+
+interface DuanjuSource extends Site {
   api: string;
   typeId?: string;
   typeName?: string;
 }
 
-// 观影前保存的浏览快照，返回后恢复到上一步操作位置
+// 看片前存的瀏覽位置，回來時還原
 const DUANJU_STATE_KEY = 'duanju_state';
 
 interface DuanjuSnapshot {
@@ -48,22 +74,8 @@ interface DuanjuSnapshot {
   scrollTop: number;
 }
 
-// 实际滚动容器是 document.body，这里同时兼容 documentElement
-const getPageScrollTop = () =>
-  document.body.scrollTop || document.documentElement.scrollTop || 0;
-
-const scrollPageTo = (top: number) => {
-  document.body.scrollTop = top;
-  document.documentElement.scrollTop = top;
-};
-
-// 恢复动作需要在绘制前完成，避免闪现顶部；SSR 下退化为 useEffect
-const useIsomorphicLayoutEffect =
-  typeof window === 'undefined' ? useEffect : useLayoutEffect;
-
-// 读取并消费快照：只在观影返回后恢复一次
+// 讀出來就刪掉：只在看完片回來時還原一次
 const consumeSnapshot = (): DuanjuSnapshot | null => {
-  if (typeof window === 'undefined') return null;
   try {
     const raw = sessionStorage.getItem(DUANJU_STATE_KEY);
     sessionStorage.removeItem(DUANJU_STATE_KEY);
@@ -84,7 +96,57 @@ const consumeSnapshot = (): DuanjuSnapshot | null => {
   }
 };
 
-function DuanjuPageClient() {
+const load = async (path: string, signal: AbortSignal) => {
+  const response = await fetch(`/api/duanju/${path}`, { signal });
+  const data = await response.json();
+  if (data.code !== 200 || !Array.isArray(data.data)) {
+    throw new Error(data.message || '短劇沒有讀到');
+  }
+  return data;
+};
+
+function Watching({
+  records,
+  onBeforeNavigate,
+}: {
+  records: SavedRecord[];
+  onBeforeNavigate: () => void;
+}) {
+  const inRoom = Boolean(useWatchRoomContextSafe()?.currentRoom);
+  return (
+    <Sec title='接著看'>
+      <Rail>
+        {records.map((record) => {
+          const { key, title, cover, index, total_episodes: total } = record;
+          return (
+            <Act
+              key={key}
+              className='ui-pc ui-rd'
+              href={playHref(recordTarget(key, record), inRoom)}
+              onClick={onBeforeNavigate}
+            >
+              <Pic src={cover} kind='q'>
+                {Boolean(record.new_episodes) && (
+                  <em className='ui-flag'>多 {record.new_episodes} 集</em>
+                )}
+              </Pic>
+              <Bar value={total ? index / total : 0} label='看到哪' />
+              <span className='ui-tx'>
+                <b>{title}</b>
+                <small className='ui-num'>
+                  <span>看到第 {index} 集</span>
+                  <span>共 {total} 集</span>
+                </small>
+              </span>
+            </Act>
+          );
+        })}
+      </Rail>
+    </Sec>
+  );
+}
+
+export default function DuanjuPage() {
   const [sources, setSources] = useState<DuanjuSource[]>([]);
   const [selectedSource, setSelectedSource] = useState('');
   const [categories, setCategories] = useState<CategoryNode[]>([]);
@@ -93,23 +155,28 @@ function DuanjuPageClient() {
   const [videos, setVideos] = useState<SearchResult[]>([]);
   const [isLoadingSources, setIsLoadingSources] = useState(true);
   const [isLoadingVideos, setIsLoadingVideos] = useState(false);
+  // 清單是替哪個來源、哪個分類載的：和目前選的不同就是還在等，不能說「沒有」
+  const [listFor, setListFor] = useState('');
+  const [failed, setFailed] = useState<'sources' | 'videos' | null>(null);
+  const [tries, setTries] = useState({ sources: 0, categories: 0, videos: 0 });
   const [currentPage, setCurrentPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
-  const [showBackToTop, setShowBackToTop] = useState(false);
-  // 快照读取完成前不发请求，避免覆盖恢复的数据
+  const [picking, setPicking] = useState(false);
+  const records = usePlayRecords();
+  const speeds = useSourceSpeeds();
+  const { mark } = speeds;
+  // 還沒確認有沒有要還原的位置之前不發請求，免得蓋掉還原的資料
   const [restoreChecked, setRestoreChecked] = useState(false);
-  const loadMoreRef = useRef<HTMLDivElement>(null);
-  const sourceScrollContainerRef = useRef<HTMLDivElement>(null);
   const snapshotRef = useRef<DuanjuSnapshot | null>(null);
   const pendingScrollTopRef = useRef<number | null>(null);
-  // 恢复时需要跳过一次「拉取分类」和「拉取列表」
+  // 還原時要跳過一次「讀分類」和「讀清單」
   const skipCategoryFetchRef = useRef(false);
   const skipVideoFetchRef = useRef(false);
-  const isDraggingRef = useRef(false);
-  const startXRef = useRef(0);
-  const scrollLeftRef = useRef(0);
 
-  // 读取观影前保存的快照，恢复到上一步操作位置
+  const listKey = `${selectedSource}\n${selectedCategory}`;
+  const typeId = sources.find((item) => item.key === selectedSource)?.typeId;
+
+  // 還原看片前的位置
   useIsomorphicLayoutEffect(() => {
     const snapshot = consumeSnapshot();
     if (snapshot) {
@@ -119,33 +186,29 @@ function DuanjuPageClient() {
       setSources(snapshot.sources);
       setSelectedSource(snapshot.selectedSource);
       setCategories(snapshot.categories);
-      // 旧快照没有一级分类时，从已选分类反推
-      setSelectedParentCategory(
-        snapshot.selectedParentCategory ||
-          snapshot.categories.find((item) => item.id === snapshot.selectedCategory)
-            ?.pid ||
-          ''
-      );
+      setSelectedParentCategory(snapshot.selectedParentCategory);
       setSelectedCategory(snapshot.selectedCategory);
       setVideos(snapshot.videos);
+      setListFor(`${snapshot.selectedSource}\n${snapshot.selectedCategory}`);
       setCurrentPage(snapshot.currentPage);
       setHasMore(snapshot.hasMore);
     }
     setRestoreChecked(true);
   }, []);
 
-  // 列表渲染完成后再恢复滚动位置
+  // 清單和上面那排「接著看」都畫好之後再捲回去，位置才不會差一截
+  const isReady = videos.length > 0 && records !== null;
   useIsomorphicLayoutEffect(() => {
     const target = pendingScrollTopRef.current;
-    if (target == null || videos.length === 0) return;
+    if (target == null || !isReady) return;
 
     pendingScrollTopRef.current = null;
     scrollPageTo(target);
     const rafId = requestAnimationFrame(() => scrollPageTo(target));
     return () => cancelAnimationFrame(rafId);
-  }, [videos]);
+  }, [isReady]);
 
-  // 镜像最新状态，供跳转播放页前保存快照
+  // 隨時備著最新的狀態，去看片前存起來
   useEffect(() => {
     snapshotRef.current = {
       sources,
@@ -154,24 +217,16 @@ function DuanjuPageClient() {
       selectedParentCategory,
       selectedCategory,
       videos,
-      // 当前页还在请求中，回退一页以便返回后重新拉取，避免缺页
-      currentPage: isLoadingVideos && currentPage > 1 ? currentPage - 1 : currentPage,
+      // 這一頁還沒讀到就退一頁，回來時才會重讀、不會缺一頁
+      currentPage:
+        (isLoadingVideos || failed === 'videos') && currentPage > 1
+          ? currentPage - 1
+          : currentPage,
       hasMore,
       scrollTop: 0,
     };
-  }, [
-    sources,
-    selectedSource,
-    categories,
-    selectedParentCategory,
-    selectedCategory,
-    videos,
-    currentPage,
-    hasMore,
-    isLoadingVideos,
-  ]);
+  });
 
-  // 跳转播放页前保存当前浏览位置
   const saveSnapshot = useCallback(() => {
     const snapshot = snapshotRef.current;
     if (!snapshot || snapshot.videos.length === 0) return;
@@ -181,480 +236,350 @@ function DuanjuPageClient() {
         JSON.stringify({ ...snapshot, scrollTop: getPageScrollTop() })
       );
     } catch {
-      // 忽略 sessionStorage 写入失败（如超出配额）
+      // 存不進去（例如太大）只是回來時要從頭逛
     }
   }, []);
 
-  // 加载包含短剧分类的采集源
-  useEffect(() => {
-    if (!restoreChecked) return;
-
-    const fetchSources = async () => {
-      setIsLoadingSources(true);
-      try {
-        const response = await fetch('/api/duanju/sources');
-        const data = await response.json();
-        if (data.code === 200 && Array.isArray(data.data)) {
-          const list = data.data as DuanjuSource[];
-          setSources(list);
-          // 默认选择第一个源（恢复的源仍可用时保持不变）
-          if (list.length > 0) {
-            setSelectedSource((prev) =>
-              prev && list.some((source) => source.key === prev)
-                ? prev
-                : list[0].key
-            );
-          }
-        }
-      } catch (error) {
-        console.error('Failed to load duanju sources:', error);
-      } finally {
-        setIsLoadingSources(false);
-      }
-    };
-
-    fetchSources();
-  }, [restoreChecked]);
-
-  const handleSourceChange = (sourceKey: string) => {
-    const source = sources.find((item) => item.key === sourceKey);
-    setSelectedSource(sourceKey);
-    setCategories([]);
-    setSelectedParentCategory('');
-    // 先用采集源标记的短剧分类直接拉列表，分类加载后再细化选择
-    setSelectedCategory(source?.typeId || '');
+  const restartList = () => {
     setCurrentPage(1);
     setVideos([]);
     setHasMore(true);
+    setListFor('');
+    setFailed(null);
   };
 
-  // 当选择的源变化时，加载该源的短剧分类（含二级分类）
+  // 有短劇的來源
+  useEffect(() => {
+    if (!restoreChecked) return;
+    const controller = new AbortController();
+    const fetchSources = async () => {
+      setIsLoadingSources(true);
+      setFailed(null);
+      try {
+        const { data } = await load('sources', controller.signal);
+        const list = data as DuanjuSource[];
+        setSources(list);
+        // 還原的來源還在就不換，否則從第一個開始
+        setSelectedSource((previous) =>
+          list.some((source) => source.key === previous)
+            ? previous
+            : list[0]?.key || ''
+        );
+      } catch {
+        if (!controller.signal.aborted) setFailed('sources');
+      } finally {
+        if (!controller.signal.aborted) setIsLoadingSources(false);
+      }
+    };
+    fetchSources();
+    return () => controller.abort();
+  }, [restoreChecked, tries.sources]);
+
+  const handleSourceChange = (sourceKey: string) => {
+    setPicking(false);
+    if (sourceKey === selectedSource) return;
+    setSelectedSource(sourceKey);
+    setCategories([]);
+    setSelectedParentCategory('');
+    // 先用來源標好的短劇分類直接讀清單，分類讀到後再細分
+    setSelectedCategory(
+      sources.find((item) => item.key === sourceKey)?.typeId || ''
+    );
+    restartList();
+  };
+
+  // 這個來源的短劇分類（可能有兩層）
   useEffect(() => {
     if (!restoreChecked || !selectedSource) return;
-
-    // 恢复场景下分类与列表都来自快照，无需重新拉取
     if (skipCategoryFetchRef.current) {
       skipCategoryFetchRef.current = false;
       return;
     }
-
+    const controller = new AbortController();
     const fetchCategories = async () => {
       try {
-        const response = await fetch(
-          `/api/duanju/categories?source=${encodeURIComponent(selectedSource)}`
+        const { data } = await load(
+          `categories?source=${encodeURIComponent(selectedSource)}`,
+          controller.signal
         );
-        const data = await response.json();
-        if (data.code === 200 && Array.isArray(data.data)) {
-          const list = data.data as CategoryNode[];
-          setCategories(list);
-          if (list.length === 0) {
-            setSelectedParentCategory('');
-            setSelectedCategory('');
-            return;
-          }
-
-          const ids = new Set(list.map((item) => item.id));
-          const parents = isHierarchicalCategories(list)
-            ? getParentCategories(list)
-            : [];
-          const multiParent = parents.length > 1;
-          // 默认选中采集源标记的短剧分类，没有时取列表默认项
-          const source = sources.find((item) => item.key === selectedSource);
-          const preferred = source?.typeId || '';
-
-          if (preferred && ids.has(preferred)) {
-            const preferredPid = list.find((item) => item.id === preferred)?.pid;
-            if (multiParent) {
-              const children = getChildCategories(list, preferred);
-              setSelectedParentCategory(
-                preferredPid && ids.has(preferredPid) ? preferredPid : preferred
-              );
-              // 与切换类型的行为保持一致：选中有子分类的类型时落到第一个子分类
-              setSelectedCategory(
-                children.length > 0 ? children[0].id : preferred
-              );
-            } else {
-              setSelectedParentCategory('');
-              setSelectedCategory(preferred);
-            }
-          } else {
-            const { parent, category } = pickDefaultSelection(list);
-            setSelectedParentCategory(multiParent ? parent : '');
-            setSelectedCategory(category);
-          }
+        const list = data as CategoryNode[];
+        const parents = isHierarchicalCategories(list)
+          ? getParentCategories(list)
+          : [];
+        const multiParent = parents.length > 1;
+        const preferred = list.find((item) => item.id === typeId);
+        let { parent, category } = pickDefaultSelection(list);
+        if (preferred) {
+          const { id, pid } = preferred;
+          parent = pid && list.some((item) => item.id === pid) ? pid : id;
+          // 和自己按大類一樣，落到第一個小類
+          category =
+            (multiParent && getChildCategories(list, id)[0]?.id) || id;
         }
-      } catch (error) {
-        console.error('Failed to load duanju categories:', error);
-        // 分类加载失败时回退到采集源标记的短剧分类，保证列表可用
-        const source = sources.find((item) => item.key === selectedSource);
-        if (source?.typeId) {
-          setSelectedParentCategory('');
-          setSelectedCategory(source.typeId);
+        setCategories(list);
+        setSelectedParentCategory(multiParent ? parent : '');
+        setSelectedCategory(category);
+        if (category !== typeId) {
+          setCurrentPage(1);
+          setVideos([]);
         }
+        if (!category) setListFor(`${selectedSource}\n`);
+      } catch {
+        if (controller.signal.aborted) return;
+        // 分類讀不到時退回來源標好的短劇分類，清單還是能看
+        setSelectedParentCategory('');
+        setSelectedCategory(typeId || '');
+        if (!typeId) setFailed('videos');
       }
     };
-
     fetchCategories();
-  }, [restoreChecked, selectedSource]);
+    return () => controller.abort();
+  }, [restoreChecked, selectedSource, typeId, tries.categories]);
 
-  // 切换一级分类（类型）时，落到该类型下第一个子分类并重置到第一页
+  const handleCategoryChange = (value: string) => {
+    if (value === selectedCategory) return;
+    setSelectedCategory(value);
+    restartList();
+  };
+
+  // 換大類時落到它的第一個小類
   const handleParentCategoryChange = (value: string) => {
     setSelectedParentCategory(value);
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
-    const children = getChildCategories(categories, value);
-    setSelectedCategory(children.length > 0 ? children[0].id : value);
+    handleCategoryChange(getChildCategories(categories, value)[0]?.id ?? value);
   };
 
-  // 切换分类时，重置到第一页
-  const handleCategoryChange = (value: string) => {
-    setSelectedCategory(value);
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
-  };
-
-  // 分类展示形态：多个一级分类时为「类型 → 分类」联动；
-  // 只有一个一级分类时合并为单行（含一级自身，可直接浏览挂在一级下的内容）
-  const isHierarchical = isHierarchicalCategories(categories);
-  const parentCategories = isHierarchical
-    ? getParentCategories(categories)
-    : [];
-  const isMultiParent = isHierarchical && parentCategories.length > 1;
-  const subCategories =
-    isMultiParent && selectedParentCategory
-      ? getChildCategories(categories, selectedParentCategory)
-      : [];
-  const flatCategories = !isHierarchical
-    ? categories
-    : parentCategories.length === 1
-      ? [
-          parentCategories[0],
-          ...getChildCategories(categories, parentCategories[0].id),
-        ]
-      : categories;
-
-  // 当选择的分类或页码变化时，加载视频列表
   useEffect(() => {
     if (!restoreChecked || !selectedSource || !selectedCategory) return;
-
-    // 恢复场景下列表已来自快照，跳过本次请求
     if (skipVideoFetchRef.current) {
       skipVideoFetchRef.current = false;
       return;
     }
-
+    const controller = new AbortController();
     const fetchVideos = async () => {
       setIsLoadingVideos(true);
+      setFailed(null);
       try {
-        const response = await fetch(
-          `/api/duanju/videos?source=${encodeURIComponent(selectedSource)}&categoryId=${encodeURIComponent(selectedCategory)}&page=${currentPage}`
+        const { data, page, pageCount } = await load(
+          `videos?${new URLSearchParams({
+            source: selectedSource,
+            categoryId: selectedCategory,
+            page: String(currentPage),
+          })}`,
+          controller.signal
         );
-        const data = await response.json();
-        if (data.code === 200 && Array.isArray(data.data)) {
-          if (currentPage === 1) {
-            setVideos(data.data);
-          } else {
-            setVideos((prev) => [...prev, ...data.data]);
-          }
-          setHasMore(data.page < data.pageCount);
-        }
-      } catch (error) {
-        console.error('Failed to load duanju videos:', error);
+        setVideos((previous) =>
+          currentPage === 1 ? data : [...previous, ...data]
+        );
+        setHasMore(page < pageCount);
+        if (currentPage === 1) mark(selectedSource, true);
+      } catch {
+        if (controller.signal.aborted) return;
+        setFailed('videos');
+        if (currentPage === 1) mark(selectedSource, false);
       } finally {
-        setIsLoadingVideos(false);
+        if (!controller.signal.aborted) {
+          setListFor(`${selectedSource}\n${selectedCategory}`);
+          setIsLoadingVideos(false);
+        }
       }
     };
-
     fetchVideos();
-  }, [restoreChecked, selectedSource, selectedCategory, currentPage]);
+    return () => controller.abort();
+  }, [
+    restoreChecked,
+    selectedSource,
+    selectedCategory,
+    currentPage,
+    tries.videos,
+    mark,
+  ]);
 
-  // Intersection Observer for infinite scroll
-  // 哨兵节点仅在列表非空时渲染；快照恢复不发请求、isLoadingVideos 不翻转，
-  // 需要依赖列表出现才能（重新）挂载观察器
-  const hasVideos = videos.length > 0;
-  useEffect(() => {
-    if (!hasVideos || !loadMoreRef.current) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const target = entries[0];
-        if (target.isIntersecting && hasMore && !isLoadingVideos) {
-          setCurrentPage((prev) => prev + 1);
-        }
-      },
-      { rootMargin: '240px 0px', threshold: 0.1 }
-    );
-
-    observer.observe(loadMoreRef.current);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [hasVideos, hasMore, isLoadingVideos]);
-
-  // 滚动超过一屏后显示置顶按钮
-  useEffect(() => {
-    const handleScroll = () => {
-      setShowBackToTop(getPageScrollTop() > 300);
-    };
-
-    handleScroll();
-    document.body.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('scroll', handleScroll, { passive: true });
-
-    return () => {
-      document.body.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, []);
-
-  // 返回顶部
-  const scrollToTop = () => {
-    try {
-      document.body.scrollTo({ top: 0, behavior: 'smooth' });
-      document.documentElement.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch {
-      scrollPageTo(0);
-    }
-  };
-
-  return (
-    <PageLayout title='短劇' back='/more'>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
-        <div className='mb-6 flex items-start justify-between gap-4'>
-          <div>
-            <h1 className='text-2xl font-bold text-gray-800 dark:text-gray-200'>
-              短剧
-            </h1>
-            <p className='text-sm text-gray-500 dark:text-gray-400 mt-1'>
-              浏览所有采集源中的短剧内容
-            </p>
-          </div>
-          <Link
-            href='/'
-            className='inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100'
-          >
-            <ArrowLeft className='h-4 w-4' />
-            返回首页
-          </Link>
-        </div>
-
-        <div className='max-w-4xl mx-auto mb-8'>
-          <div className='relative'>
-            <div className='text-xs text-gray-500 dark:text-gray-400 mb-2 px-4'>
-              服务
-            </div>
-            {isLoadingSources ? (
-              <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                <Loader2 className='h-5 w-5 animate-spin text-gray-400' />
-                <span className='ml-2 text-sm text-gray-500 dark:text-gray-400'>
-                  加载采集源中...
-                </span>
-              </div>
-            ) : sources.length === 0 ? (
-              <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                <span className='text-sm text-gray-500 dark:text-gray-400'>
-                  暂无包含短剧分类的采集源
-                </span>
-              </div>
-            ) : (
-              <div className='relative'>
-                <div
-                  ref={sourceScrollContainerRef}
-                  className='overflow-x-auto scrollbar-hide cursor-grab active:cursor-grabbing'
-                  onMouseDown={(e) => {
-                    if (!sourceScrollContainerRef.current) return;
-                    isDraggingRef.current = true;
-                    startXRef.current = e.pageX - sourceScrollContainerRef.current.offsetLeft;
-                    scrollLeftRef.current = sourceScrollContainerRef.current.scrollLeft;
-                    sourceScrollContainerRef.current.style.cursor = 'grabbing';
-                    sourceScrollContainerRef.current.style.userSelect = 'none';
-                  }}
-                  onMouseLeave={() => {
-                    if (!sourceScrollContainerRef.current) return;
-                    isDraggingRef.current = false;
-                    sourceScrollContainerRef.current.style.cursor = 'grab';
-                    sourceScrollContainerRef.current.style.userSelect = 'auto';
-                  }}
-                  onMouseUp={() => {
-                    if (!sourceScrollContainerRef.current) return;
-                    isDraggingRef.current = false;
-                    sourceScrollContainerRef.current.style.cursor = 'grab';
-                    sourceScrollContainerRef.current.style.userSelect = 'auto';
-                  }}
-                  onMouseMove={(e) => {
-                    if (!isDraggingRef.current || !sourceScrollContainerRef.current) return;
-                    e.preventDefault();
-                    const x = e.pageX - sourceScrollContainerRef.current.offsetLeft;
-                    const walk = (x - startXRef.current) * 2;
-                    sourceScrollContainerRef.current.scrollLeft = scrollLeftRef.current - walk;
-                  }}
-                >
-                  <div className='flex gap-2 px-4 min-w-min'>
-                    {sources.map((source) => (
-                      <button
-                        key={source.key}
-                        onClick={() => handleSourceChange(source.key)}
-                        className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap flex-shrink-0 ${
-                          selectedSource === source.key
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-                        }`}
-                      >
-                        {source.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 分类选择：源有二级分类时联动展示 */}
-        {selectedSource && categories.length > 1 && (
-          <div className='max-w-4xl mx-auto mb-8'>
-            {isMultiParent ? (
-              <>
-                <div className='text-xs text-gray-500 dark:text-gray-400 mb-2 px-4'>
-                  类型
-                </div>
-                <div className='flex px-4 mb-4'>
-                  <CapsuleSwitch
-                    options={parentCategories.map((category) => ({
-                      label: category.name,
-                      value: category.id,
-                    }))}
-                    active={selectedParentCategory}
-                    onChange={handleParentCategoryChange}
-                  />
-                </div>
-                {subCategories.length > 0 && (
-                  <div>
-                    <div className='text-xs text-gray-500 dark:text-gray-400 mb-2 px-4'>
-                      分类
-                    </div>
-                    <div className='flex px-4'>
-                      <CapsuleSwitch
-                        options={subCategories.map((category) => ({
-                          label: category.name,
-                          value: category.id,
-                        }))}
-                        active={selectedCategory}
-                        onChange={handleCategoryChange}
-                      />
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div>
-                <div className='text-xs text-gray-500 dark:text-gray-400 mb-2 px-4'>
-                  分类
-                </div>
-                <div className='flex px-4'>
-                  <CapsuleSwitch
-                    options={flatCategories.map((category) => ({
-                      label: category.name,
-                      value: category.id,
-                    }))}
-                    active={selectedCategory}
-                    onChange={handleCategoryChange}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {selectedSource && !selectedCategory && (
-          <div className='text-center text-gray-500 py-8 dark:text-gray-400'>
-            当前采集源暂无短剧分类
-          </div>
-        )}
-
-        {selectedSource && selectedCategory && (
-          <div className='max-w-[95%] mx-auto mt-8'>
-            <div className='mb-4'>
-              <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                短剧列表
-              </h2>
-            </div>
-
-            {isLoadingVideos && currentPage === 1 ? (
-              <div className='flex justify-center items-center h-40'>
-                <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500'></div>
-              </div>
-            ) : videos.length === 0 ? (
-              <div className='text-center text-gray-500 py-8 dark:text-gray-400'>
-                暂无短剧
-              </div>
-            ) : (
-              <>
-                <div className='grid grid-cols-3 gap-x-2 gap-y-14 sm:gap-y-20 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8'>
-                  {videos.map((item) => (
-                    <div key={`${item.source}-${item.id}`} className='w-full'>
-                      <VideoCard
-                        id={item.id}
-                        title={item.title}
-                        poster={item.poster}
-                        episodes={item.episodes.length}
-                        source={item.source}
-                        source_name={item.source_name}
-                        douban_id={item.douban_id}
-                        year={item.year}
-                        from='source-search'
-                        type='tv'
-                        isDuanju
-                        cmsData={{
-                          desc: item.desc,
-                          episodes: item.episodes,
-                          episodes_titles: item.episodes_titles,
-                        }}
-                        onBeforeNavigate={saveSnapshot}
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div ref={loadMoreRef} className='flex justify-center items-center py-8'>
-                  {isLoadingVideos && (
-                    <div className='animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500'></div>
-                  )}
-                  {!hasMore && videos.length > 0 && (
-                    <span className='text-sm text-gray-500 dark:text-gray-400'>
-                      没有更多了
-                    </span>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 置顶（返回顶部）悬浮按钮 */}
-      <button
-        onClick={scrollToTop}
-        className={`fixed bottom-20 md:bottom-6 right-6 z-[500] w-12 h-12 bg-green-500/90 hover:bg-green-500 text-white rounded-full shadow-lg backdrop-blur-sm transition-all duration-300 ease-in-out flex items-center justify-center group ${
-          showBackToTop
-            ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 translate-y-4 pointer-events-none'
-        }`}
-        aria-label='返回顶部'
-      >
-        <ChevronUp className='w-6 h-6 transition-transform group-hover:scale-110' />
-      </button>
-    </PageLayout>
+  const loadMore = useCallback(
+    () => setCurrentPage((previous) => previous + 1),
+    []
   );
-}
+  const retry = (stage: keyof typeof tries) => {
+    setFailed(null);
+    setTries((previous) => ({ ...previous, [stage]: previous[stage] + 1 }));
+  };
+  // 連分類都沒有就從分類讀起
+  const retryList = () => retry(selectedCategory ? 'videos' : 'categories');
 
-export default function DuanjuPage() {
+  // 好幾個大類才分兩層；只有一個大類時和它的小類排成一排，掛在大類下的片也看得到
+  const parentCategories = isHierarchicalCategories(categories)
+    ? getParentCategories(categories)
+    : [];
+  const isMultiParent = parentCategories.length > 1;
+  let shownCategories = categories;
+  if (isMultiParent) {
+    shownCategories = getChildCategories(categories, selectedParentCategory);
+  } else if (parentCategories.length) {
+    shownCategories = [
+      ...parentCategories,
+      ...getChildCategories(categories, parentCategories[0].id),
+    ];
+  }
+
+  const watching = records?.filter((record) => record.is_duanju) ?? [];
+  const sourceName =
+    sources.find((item) => item.key === selectedSource)?.name ?? '選來源';
+
+  let list: ReactNode;
+  if (failed === 'videos' && !videos.length) {
+    list = (
+      <SourceDown
+        sites={sources}
+        current={selectedSource}
+        speeds={speeds}
+        onSwitch={handleSourceChange}
+        onRetry={retryList}
+      />
+    );
+  } else if (listFor !== listKey || (isLoadingVideos && !videos.length)) {
+    list = <Skel count={12} kind='q' />;
+  } else if (!videos.length) {
+    list = (
+      <Empty icon={FolderSearch} title='這個分類沒有短劇'>
+        換一個分類看看，或換別的來源。
+      </Empty>
+    );
+  } else {
+    list = (
+      <>
+        <div className='ui-grid'>
+          {videos.map((item) => (
+            <VideoCard
+              key={`${item.source}+${item.id}`}
+              from='source-search'
+              type='tv'
+              isDuanju
+              id={item.id}
+              title={item.title}
+              poster={item.poster}
+              episodes={item.episodes.length}
+              currentEpisode={
+                watching.find(({ key }) => key === `${item.source}+${item.id}`)
+                  ?.index
+              }
+              source={item.source}
+              source_name={item.source_name}
+              douban_id={item.douban_id}
+              year={item.year}
+              cmsData={{
+                desc: item.desc,
+                episodes: item.episodes,
+                episodes_titles: item.episodes_titles,
+              }}
+              onBeforeNavigate={saveSnapshot}
+            />
+          ))}
+        </div>
+        <ListEnd
+          count={videos.length}
+          hasMore={hasMore}
+          loading={isLoadingVideos}
+          failed={failed === 'videos'}
+          onMore={loadMore}
+          onRetry={retryList}
+        />
+      </>
+    );
+  }
+
+  let body: ReactNode;
+  if (failed === 'sources' && !sources.length) {
+    body = (
+      <Note
+        kind='bad'
+        title='短劇讀不到'
+        acts={
+          <Btn kind='p' icon={RefreshCw} onClick={() => retry('sources')}>
+            再試一次
+          </Btn>
+        }
+      >
+        檢查一下網路再試一次。
+      </Note>
+    );
+  } else if (isLoadingSources && !sources.length) {
+    body = <Skel count={12} kind='q' />;
+  } else if (!sources.length) {
+    body = (
+      <Empty
+        icon={Library}
+        title='目前的來源都沒有短劇'
+        acts={
+          <Btn kind='p' href='/source-search'>
+            按來源逛片
+          </Btn>
+        }
+      >
+        站長加了有短劇的來源，這裡就會列出來。
+      </Empty>
+    );
+  } else {
+    body = (
+      <>
+        {isMultiParent && (
+          <Tabs
+            seg
+            className='ui-fb-c'
+            label='大分類'
+            value={selectedParentCategory}
+            onChange={handleParentCategoryChange}
+            items={parentCategories.map(({ id, name }) => ({
+              value: id,
+              label: name,
+            }))}
+          />
+        )}
+        {categories.length > 1 && shownCategories.length > 0 && (
+          <ScrollRow className='ui-fb-c' role='group' aria-label='分類'>
+            {shownCategories.map(({ id, name }) => (
+              <Chip
+                key={id}
+                on={id === selectedCategory}
+                onClick={() => handleCategoryChange(id)}
+              >
+                {name}
+              </Chip>
+            ))}
+          </ScrollRow>
+        )}
+        {list}
+      </>
+    );
+  }
+
   return (
-    <Suspense>
-      <DuanjuPageClient />
-    </Suspense>
+    <PageLayout title='短劇' className='ui-fb' zone={<Zone title='短劇' />}>
+      {watching.length > 0 && (
+        <Watching records={watching} onBeforeNavigate={saveSnapshot} />
+      )}
+      <Sec
+        title='全部短劇'
+        extra={
+          sources.length > 0 && (
+            <SourceButton name={sourceName} onClick={() => setPicking(true)} />
+          )
+        }
+      >
+        {body}
+      </Sec>
+      <Sheet
+        open={picking}
+        onClose={() => setPicking(false)}
+        title='選短劇的來源'
+        sub='只列出有短劇的來源'
+        foot={<SpeedButton sites={sources} speeds={speeds} />}
+      >
+        <SourceList
+          sites={sources}
+          value={selectedSource}
+          onChange={handleSourceChange}
+          speeds={speeds}
+        />
+      </Sheet>
+    </PageLayout>
   );
 }

@@ -1,295 +1,246 @@
 'use client';
 
-import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Info, Play, Radio, Search, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
+import { deletePlayRecords } from '@/lib/db.client';
+import { recordProgress } from '@/lib/play-link';
 import {
-  deletePlayRecords,
-  Favorite,
-  getAllFavorites,
-  getAllPlayRecords,
-  PlayRecord,
-  subscribeToDataUpdates,
-} from '@/lib/db.client';
+  type SavedRecord,
+  useFavorites,
+  usePlayRecords,
+} from '@/hooks/useMine';
 
-import { TVCardMenuHandler } from '@/components/tv/TVCard';
+import { type TVList, savedHref, useTVLists } from '@/components/tv/data';
+import { focusTV } from '@/components/tv/keys';
+import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
-import TVRecordMenu from '@/components/tv/TVRecordMenu';
-import TVRow from '@/components/tv/TVRow';
-import { TVItem, TVSection } from '@/components/tv/types';
+import TVRow, { TVRows, TVWaiting } from '@/components/tv/TVRow';
+import { TVAsk, TVBtn, TVHead, TVKeyHint, TVNone } from '@/components/tv/ui';
+import { Act, Bar, Pic, toast } from '@/components/ui';
 
-async function loadDouban(
-  kind: 'movie' | 'tv',
-  tag: string,
-  type: TVItem['type']
-): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
+const LISTS: TVList[] = [
+  {
+    title: '熱門電影',
+    kind: 'movie',
+    find: { category: '热门', type: '全部' },
+  },
+  { title: '熱門劇集', kind: 'tv', find: { category: 'tv', type: 'tv' } },
+  {
+    title: '動漫推薦',
+    kind: 'tv',
+    find: { category: 'tv', type: 'tv_animation' },
+  },
+  { title: '綜藝推薦', kind: 'tv', find: { category: 'show', type: 'show' } },
+];
+const MOST = 20;
+
+/** 最近看的那部放大，其他的上下兩排 */
+function Resume({ record, big }: { record: SavedRecord; big: boolean }) {
+  const { episode, left, progress } = recordProgress(record);
+  return (
+    <>
+      <Pic src={record.cover} kind='b' eager={big}>
+        {big && (
+          <span className='ui-tv-go'>
+            <Play className='ui-ic ui-f' aria-hidden />
+            接著播
+          </span>
+        )}
+      </Pic>
+      {progress > 0 && <Bar value={progress} label='看到哪裡' />}
+      <b>{record.title}</b>
+      <small>
+        {big && episode ? (
+          <>
+            <span>{episode}</span>
+            <i>{left}</i>
+          </>
+        ) : (
+          [episode, left].filter(Boolean).join('　')
+        )}
+      </small>
+    </>
   );
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
 }
 
-function hrefFromKey(
-  key: string,
-  item: { title: string; year?: string; origin?: 'vod' | 'live' },
-  page: 'play' | 'detail' = 'play'
-) {
-  const plus = key.indexOf('+');
-  if (plus > 0) {
-    const source = key.slice(0, plus);
-    const id = key.slice(plus + 1);
-    if (item.origin === 'live') {
-      return `/tv/live/play?source=${encodeURIComponent(
-        source.replace(/^live_/, '')
-      )}&id=${encodeURIComponent(id.replace(/^live_/, ''))}`;
-    }
-    return `/tv/${page}?source=${encodeURIComponent(
-      source
-    )}&id=${encodeURIComponent(id)}&title=${encodeURIComponent(item.title)}${
-      item.year ? `&year=${encodeURIComponent(item.year)}` : ''
-    }`;
+/** 長按確定：看詳情、刪除這筆紀錄 */
+function RecordMenu({
+  record,
+  onClose,
+  onDeleted,
+}: {
+  record: SavedRecord;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const live = record.origin === 'live';
+
+  if (!asking) {
+    const { episode } = recordProgress(record);
+    const minutes = `看到 ${Math.max(1, Math.floor(record.play_time / 60))} 分`;
+    return (
+      <TVAsk
+        key='menu'
+        title={record.title}
+        text={live ? '直播' : [episode, minutes].filter(Boolean).join('，')}
+        onClose={onClose}
+      >
+        <TVBtn icon={live ? Radio : Info} href={savedHref('detail', record)}>
+          {live ? '進入頻道' : '看詳情'}
+        </TVBtn>
+        <TVBtn icon={Trash2} red onClick={() => setAsking(true)}>
+          刪除這筆紀錄
+        </TVBtn>
+        <TVBtn onClick={onClose}>關閉</TVBtn>
+      </TVAsk>
+    );
   }
-  return `/tv/${page}?title=${encodeURIComponent(item.title)}${
-    item.year ? `&year=${encodeURIComponent(item.year)}` : ''
-  }`;
-}
-
-function recordToItem([key, record]: [string, PlayRecord]): TVItem {
-  const currentEpisode = Math.max(1, record.index + 1);
-  return {
-    id: key,
-    title: record.title,
-    poster: record.cover,
-    year: record.year,
-    ...(record.origin !== 'live' && {
-      currentEpisode,
-      totalEpisodes: Math.max(currentEpisode, record.total_episodes || 1),
-    }),
-    origin: record.origin,
-    rate: record.total_time
-      ? `${Math.max(
-          1,
-          Math.round((record.play_time / record.total_time) * 100)
-        )}%`
-      : '继续',
-    href: hrefFromKey(key, record),
-    detailHref: hrefFromKey(key, record, 'detail'),
-  };
-}
-
-function recordsToItems(records: Record<string, PlayRecord>): TVItem[] {
-  return Object.entries(records)
-    .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-    .slice(0, 20)
-    .map(recordToItem);
-}
-
-function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
-  return {
-    id: key,
-    title: favorite.title,
-    poster: favorite.cover,
-    year: favorite.year,
-    rate: favorite.is_invalid ? undefined : '收藏',
-    isInvalid: favorite.is_invalid,
-    href: favorite.is_invalid ? undefined : hrefFromKey(key, favorite),
-  };
+  return (
+    <TVAsk
+      key='delete'
+      title={`要刪除《${record.title}》的紀錄嗎？`}
+      text='會從「接著看」拿掉，下次要從頭看，刪了找不回來。'
+      error={error}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <TVBtn aria-disabled={busy} onClick={() => !busy && onClose()}>
+        留著
+      </TVBtn>
+      <TVBtn
+        icon={Trash2}
+        red
+        busy={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError('');
+          try {
+            await deletePlayRecords([record.key]);
+            onDeleted();
+          } catch {
+            setError('沒刪成功，看看網路有沒有連上，再試一次。');
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? '正在刪除' : '刪除這筆紀錄'}
+      </TVBtn>
+    </TVAsk>
+  );
 }
 
 export default function TVHomeClient() {
-  const [sections, setSections] = useState<TVSection[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [recordMenu, setRecordMenu] = useState<{
-    item: TVItem;
-    trigger: HTMLButtonElement;
-    neighbors: HTMLButtonElement[];
-    openingEvent?: KeyboardEvent;
-  } | null>(null);
+  const records = usePlayRecords()?.slice(0, MOST);
+  const favorites = useFavorites()?.slice(0, MOST);
+  const { states, ready, failed, retry } = useTVLists(LISTS);
+  const [menu, setMenu] = useState<{ record: SavedRecord; at: number } | null>(
+    null
+  );
+  const [deletedAt, setDeletedAt] = useState<number | null>(null);
+  const resume = useRef<HTMLDivElement>(null);
 
+  // 刪掉之後停在補上來的那張，不要跳回第一張
   useEffect(() => {
-    let alive = true;
-    let latestRecords: Record<string, PlayRecord> | null = null;
-    const unsubscribe = subscribeToDataUpdates<Record<string, PlayRecord>>(
-      'playRecordsUpdated',
-      (records) => {
-        if (!alive) return;
-        latestRecords = records;
-        setSections((current) =>
-          [
-            {
-              title: '继续观看',
-              subtitle: '最近 20 条播放记录',
-              items: recordsToItems(records),
-            },
-            ...current.filter((section) => section.title !== '继续观看'),
-          ].filter((section) => section.items.length > 0)
-        );
-      }
+    if (deletedAt === null) return;
+    setDeletedAt(null);
+    const cards = resume.current?.children;
+    const next = cards?.[Math.min(deletedAt, cards.length - 1)];
+    if (next) focusTV(next as HTMLElement);
+  }, [deletedAt]);
+
+  const mine = Boolean(records?.length || favorites?.length);
+  const waiting =
+    !records ||
+    !favorites ||
+    (!mine && states.every(({ items, failed: miss }) => !items && !miss));
+
+  if (!waiting && !mine && failed) {
+    return (
+      <TVLayout>
+        <TVNone
+          title='拿不到片單'
+          text='看看電視有沒有連上網路，再按重新整理。'
+          onRetry={retry}
+          search
+        />
+      </TVLayout>
     );
-    async function load() {
-      setLoading(true);
-      const [records, favorites, hotMovies, hotSeries, anime, variety] =
-        await Promise.all([
-          getAllPlayRecords().catch(() => ({})),
-          getAllFavorites().catch(() => ({})),
-          loadDouban('movie', '热门', 'movie').catch(() => []),
-          loadDouban('tv', '热门', 'tv').catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '综艺', 'tv').catch(() => []),
-        ]);
-      if (!alive) return;
-
-      const playItems = recordsToItems(latestRecords || records);
-      const favoriteItems = Object.entries(favorites)
-        .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-        .slice(0, 20)
-        .map(favoriteToItem);
-
-      const next: TVSection[] = [
-        { title: '继续观看', subtitle: '最近 20 条播放记录', items: playItems },
-        { title: '我的收藏', subtitle: '最近收藏的内容', items: favoriteItems },
-        {
-          title: '热门电影',
-          subtitle: '豆瓣热门影片',
-          href: '/tv/movie',
-          items: hotMovies,
-        },
-        {
-          title: '热门剧集',
-          subtitle: '豆瓣热门剧集',
-          href: '/tv/series',
-          items: hotSeries,
-        },
-        {
-          title: '动漫推荐',
-          subtitle: '新番与经典动画',
-          href: '/tv/anime',
-          items: anime,
-        },
-        {
-          title: '综艺推荐',
-          subtitle: '热门综艺节目',
-          href: '/tv/variety',
-          items: variety,
-        },
-      ].filter((section) => section.items.length > 0);
-
-      setSections(next);
-      setLoading(false);
-    }
-    load();
-    return () => {
-      alive = false;
-      unsubscribe();
-    };
-  }, []);
-
-  const openRecordMenu = useCallback<TVCardMenuHandler>(
-    (item, trigger, openingEvent) => {
-      const cards = Array.from(
-        trigger
-          .closest('[data-tv-focus-row]')
-          ?.querySelectorAll<HTMLButtonElement>('[data-tv-record-key]') || []
-      );
-      const index = cards.indexOf(trigger);
-      setRecordMenu({
-        item,
-        trigger,
-        neighbors: [
-          ...cards.slice(index + 1),
-          ...cards.slice(0, index).reverse(),
-        ],
-        openingEvent,
-      });
-    },
-    []
-  );
-
-  const closeRecordMenu = useCallback(
-    (restoreFocus = true) => {
-      setRecordMenu(null);
-      if (!restoreFocus || !recordMenu) return;
-      window.requestAnimationFrame(() => {
-        const target =
-          [recordMenu.trigger, ...recordMenu.neighbors].find(
-            (element) => element.isConnected
-          ) ||
-          document.querySelector<HTMLElement>(
-            '[data-tv-focus-row="horizontal"] button'
-          ) ||
-          document.querySelector<HTMLElement>('[data-tv-home-nav="true"]');
-        target?.focus({ preventScroll: true });
-        if (target && !target.closest('header')) {
-          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }
-      });
-    },
-    [recordMenu]
-  );
-
-  const removeRecord = async (item: TVItem) => {
-    await deletePlayRecords([item.id]);
-    setSections((current) =>
-      current
-        .map((section) =>
-          section.title === '继续观看'
-            ? {
-                ...section,
-                items: section.items.filter((record) => record.id !== item.id),
-              }
-            : section
-        )
-        .filter((section) => section.items.length > 0)
+  }
+  if (!waiting && !mine && states.every(({ items }) => items?.length === 0)) {
+    return (
+      <TVLayout>
+        <TVNone title='現在沒有片單' text='可以直接用片名找。'>
+          <TVBtn icon={Search} href='/tv/search'>
+            直接搜尋
+          </TVBtn>
+        </TVNone>
+      </TVLayout>
     );
-  };
-
-  const empty = useMemo(
-    () => !loading && sections.length === 0,
-    [loading, sections.length]
-  );
+  }
 
   return (
-    <TVLayout>
-      {loading ? (
-        <div
-          role='status'
-          className='mt-12 flex items-center justify-center gap-3 text-xl text-[#a1a1a6]'
-        >
-          <Loader2
-            className='h-6 w-6 animate-spin motion-reduce:animate-none'
-            strokeWidth={1.5}
-            aria-hidden='true'
-          />{' '}
-          正在加载影片
-        </div>
-      ) : empty ? (
-        <div
-          role='status'
-          className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-8 text-xl text-[#a1a1a6]'
-        >
-          暂无首页内容，可以使用搜索选片
-        </div>
-      ) : (
-        sections.map((section) => (
-          <TVRow
-            key={section.title}
-            section={section}
-            onItemMenu={
-              section.title === '继续观看' ? openRecordMenu : undefined
-            }
-          />
-        ))
+    <TVLayout ready={!waiting && (mine || ready)}>
+      {waiting && <TVWaiting />}
+      {!waiting && records.length > 0 && (
+        <section className='ui-tv-sec'>
+          <TVHead
+            right={<TVKeyHint name='長按確定'>看詳情、刪除紀錄</TVKeyHint>}
+          >
+            接著看
+          </TVHead>
+          <div ref={resume} className='ui-tv-re' data-tv-row>
+            {records.map((record, at) => (
+              <Act
+                key={record.key}
+                href={savedHref('play', record)}
+                data-tv-key={record.key}
+                className={at ? 'ui-tv-sm' : 'ui-tv-big'}
+                onContextMenu={() => setMenu({ record, at })}
+              >
+                <Resume record={record} big={at === 0} />
+              </Act>
+            ))}
+          </div>
+        </section>
       )}
-      {recordMenu && (
-        <TVRecordMenu
-          key={recordMenu.item.id}
-          item={recordMenu.item}
-          openingEvent={recordMenu.openingEvent}
-          onClose={closeRecordMenu}
-          onDelete={() => removeRecord(recordMenu.item)}
+      {!waiting && favorites.length > 0 && (
+        <TVRow title='我的收藏'>
+          {favorites.map((favorite) => (
+            <TVCard
+              key={favorite.key}
+              item={{
+                id: favorite.key,
+                title: favorite.title,
+                poster: favorite.cover,
+              }}
+              href={savedHref('detail', favorite)}
+              meta={
+                favorite.origin === 'live'
+                  ? '直播'
+                  : favorite.total_episodes > 1
+                  ? `全 ${favorite.total_episodes} 集`
+                  : '電影'
+              }
+              off={favorite.is_invalid}
+            />
+          ))}
+        </TVRow>
+      )}
+      {!waiting && <TVRows lists={LISTS} states={states} onRetry={retry} />}
+      {menu && (
+        <RecordMenu
+          record={menu.record}
+          onClose={() => setMenu(null)}
+          onDeleted={() => {
+            setMenu(null);
+            setDeletedAt(menu.at);
+            toast('紀錄刪掉了');
+          }}
         />
       )}
     </TVLayout>

@@ -17,20 +17,17 @@ let mockSearchParams = new URLSearchParams();
 jest.mock('next/navigation', () => ({
   useRouter: () => mockRouter,
   useSearchParams: () => mockSearchParams,
+  usePathname: () => '/search',
 }));
 
 jest.mock('@/lib/danmaku/traditional-to-simplified', () => ({
   loadTraditionalToSimplifiedConverter: jest.fn(),
 }));
 
-jest.mock('@/lib/auth', () => ({
-  getAuthInfoFromBrowserCookie: jest.fn(() => null),
-}));
-
 jest.mock('@/lib/db.client', () => ({
   addSearchHistory: jest.fn(),
-  clearSearchHistory: jest.fn(),
-  deleteSearchHistory: jest.fn(),
+  getAllPlayRecords: jest.fn(() => Promise.resolve({})),
+  getCachedPlayRecordsSnapshot: jest.fn(() => ({})),
   getSearchHistory: jest.fn(() => Promise.resolve([])),
   subscribeToDataUpdates: jest.fn(() => jest.fn()),
 }));
@@ -43,20 +40,27 @@ jest.mock('@/lib/special-source.client', () => ({
 
 jest.mock('@/components/PageLayout', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => {
+  // 搜尋框放在 zone 裡，要一起畫出來
+  default: ({
+    zone,
+    children,
+  }: {
+    zone: React.ReactNode;
+    children: React.ReactNode;
+  }) => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const react = require('react');
-    return react.createElement('main', null, children);
+    return react.createElement('main', null, zone, children);
   },
+  Zone: () => null,
 }));
 
-jest.mock('@/components/Toast', () => ({
-  __esModule: true,
-  default: ({ message }: { message: string }) => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const react = require('react');
-    return react.createElement('div', { role: 'alert' }, message);
-  },
+// 還沒打字時的那幾塊（這週熱門會自己去要資料），這裡不測
+jest.mock('@/components/search/Idle', () => ({
+  OtherSearch: () => null,
+  RecentSearches: () => null,
+  SpecialSearches: () => null,
+  WeekHot: () => null,
 }));
 
 // 以下子元件在本檔案只需要「不渲染」，共用同一份 null 模組
@@ -65,20 +69,11 @@ function mockNullComponent() {
 }
 
 jest.mock('@/components/AcgSearch', mockNullComponent);
-jest.mock('@/components/CapsuleSwitch', mockNullComponent);
-jest.mock('@/components/ContinueWatching', mockNullComponent);
 jest.mock('@/components/DetailPanel', mockNullComponent);
-jest.mock('@/components/ImageViewer', mockNullComponent);
-jest.mock('@/components/ProxyImage', mockNullComponent);
-jest.mock('@/components/SearchResultFilter', mockNullComponent);
+jest.mock('@/components/PansouSearch', mockNullComponent);
 jest.mock('@/components/SearchSuggestions', mockNullComponent);
 jest.mock('@/components/VideoCard', mockNullComponent);
 jest.mock('@/components/VirtualScrollableGrid', mockNullComponent);
-jest.mock('@/components/PansouSearch', () => ({
-  __esModule: true,
-  CLOUD_TYPE_NAMES: {},
-  default: () => null,
-}));
 
 const mockedLoadConverter = jest.mocked(loadTraditionalToSimplifiedConverter);
 const mockFetch = jest.fn();
@@ -147,7 +142,7 @@ describe('搜尋 OpenCC 按需載入', () => {
     window.localStorage.setItem('searchTraditionalToSimplified', 'true');
     render(<SearchPage />);
 
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: '繁體查詢' } });
     fireEvent.submit(input.closest('form')!);
 
@@ -168,7 +163,7 @@ describe('搜尋 OpenCC 按需載入', () => {
     window.localStorage.setItem('searchTraditionalToSimplified', 'true');
     render(<SearchPage />);
 
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: '舊查詢' } });
     fireEvent.submit(input.closest('form')!);
     fireEvent.change(input, { target: { value: '新查詢' } });
@@ -188,10 +183,10 @@ describe('搜尋 OpenCC 按需載入', () => {
     window.localStorage.setItem('searchTraditionalToSimplified', 'true');
     render(<SearchPage />);
 
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: '舊查詢' } });
     fireEvent.submit(input.closest('form')!);
-    fireEvent.click(screen.getByRole('button', { name: '清除搜索内容' }));
+    fireEvent.click(screen.getByRole('button', { name: '清除' }));
 
     await act(async () => {
       resolve((text) => `已轉換:${text}`);
@@ -208,7 +203,7 @@ describe('搜尋 OpenCC 按需載入', () => {
     window.localStorage.setItem('searchTraditionalToSimplified', 'true');
     const { rerender } = render(<SearchPage />);
 
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: '待取消查詢' } });
     fireEvent.submit(input.closest('form')!);
 
@@ -232,14 +227,14 @@ describe('搜尋 OpenCC 按需載入', () => {
     window.localStorage.setItem('searchTraditionalToSimplified', 'true');
     render(<SearchPage />);
 
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: '第一次' } });
     fireEvent.submit(input.closest('form')!);
 
     await waitFor(() => expect(submittedQuery()).toBe('第一次'));
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      '繁簡轉換載入失敗，已使用原關鍵字搜尋，請稍後重試。'
-    );
+    expect(
+      screen.getByText('繁簡轉換現在用不了，先用你打的字找。')
+    ).toBeTruthy();
 
     fireEvent.change(input, { target: { value: '第二次' } });
     fireEvent.submit(input.closest('form')!);

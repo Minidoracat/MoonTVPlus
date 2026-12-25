@@ -12,7 +12,11 @@ import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 import { Act, Btn, useFade } from './base';
 
 /** 影片全螢幕時瀏覽器只畫那個元素，面板要掛在裡面才看得到 */
-const host = () => document.fullscreenElement ?? document.body;
+const host = () => {
+  const full = document.fullscreenElement;
+  // 整頁（<html>）全螢幕時還是放 body，掛到外面會失去字型和顏色
+  return full && full !== document.documentElement ? full : document.body;
+};
 
 /** 面板：手機從下面升起、電腦置中。按返回、Esc、外面、「關閉」都會關 */
 export function Sheet({
@@ -143,6 +147,8 @@ interface ToastOptions {
   href?: string;
   /** 出錯：留到自己關掉為止 */
   bad?: boolean;
+  /** 提示不見時叫一次，不管是按了右邊的按鈕、關掉、被下一則蓋掉還是換頁 */
+  onClose?: () => void;
 }
 type ToastState = ToastOptions & { text: string; key: number };
 
@@ -203,6 +209,8 @@ export function UiHost() {
   useEffect(() => {
     setCurrent((toastNow) => (toastNow?.onAct ? null : toastNow));
   }, [pathname]);
+
+  useEffect(() => () => current?.onClose?.(), [current]);
 
   useEffect(() => {
     if (!current || current.bad || current.onAct) return undefined;

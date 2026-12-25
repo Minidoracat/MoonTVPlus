@@ -18,6 +18,14 @@ it('簡體轉成台灣用語，本來就是繁體的句子不動', async () => {
 it('簡體介面會把繁體畫面轉成簡體', async () => {
   const convert = (await getInterfaceConverter('simplified'))!;
   expect(convert('收藏與紀錄')).toBe('收藏与纪录');
+  expect(convert('介面語言')).toBe('界面语言');
+  expect(convert('恢復預設')).toBe('恢复默认');
+  expect(convert('進階推薦')).toBe('高级推荐');
+  expect(convert('伺服器的來源排序列表')).toBe('服务器的来源排序列表');
+  // 片名和簡介本來就是簡體，不能再換一次詞
+  for (const text of ['机密文件', '程序员那么可爱', '添加时间线']) {
+    expect(convert(text)).toBe(text);
+  }
 });
 
 /** 新畫面的字直接寫繁體，繁體介面下必須原樣顯示 */

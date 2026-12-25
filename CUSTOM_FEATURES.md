@@ -6,30 +6,38 @@
 >
 > 所有客製 commit 統一使用 `feat(custom):` 前綴，可用 `git log --grep="(custom)"` 列出。
 
+**總原則：整站畫面是本 fork 重寫的（第 25 節），上游的畫面改動一律不直接併。** 上游改了頁面、元件或樣式時取 ours，
+再看它多了什麼功能，照第 25 節的寫法搬進現在的畫面；上游改到本 fork 已刪的元件（modify/delete 衝突）照樣刪。
+上游的 API 與資料層（`src/app/api/`、`src/lib/`、`migrations/`）照常合併，下表列的區塊除外。
+
 合併衝突先看本檔，不要只看 `docs/local-customizations.md`。PWA 五檔與繁中／別名同等優先。
 
 **衝突熱檔（先留客製區塊，再吃上游其餘改動）**
 
 | 檔案 | 必留客製 |
 |---|---|
-| `src/app/play/page.tsx` | iOS PWA PiP／`disablePictureInPicture`、PWA 全螢幕走 `fullscreenWeb = true`（第 6 節）、廣告誤跳集（短劇例外見第 6 節，v227 起不能只看 `duanju=1`）、豆瓣失敗 TMDB 補資料；同時留鴻蒙 HLS、`crossOrigin` |
-| `src/app/web-live/page.tsx` | PWA Safari fallback |
-| `src/app/globals.css` | PWA／mobile 控制列 safe-area |
+| `src/app/play/page.tsx` | iOS PWA PiP／`disablePictureInPicture`、PWA 全螢幕走 `fullscreenWeb = true`（第 6 節）、廣告誤跳集（短劇例外見第 6 節，v227 起不能只看 `duanju=1`）、豆瓣失敗 TMDB 補資料；同時留鴻蒙 HLS、`crossOrigin`。這個檔是上游的播放邏輯配新畫面：播放邏輯照常合併，按鈕與面板只留本 fork 的（`src/components/play/`） |
+| `src/app/web-live/page.tsx`、`src/app/live/shared.tsx` | `disablePictureInPicture: !supportsProgrammaticPiP`；`<PwaSafariPrompt />` 掛在 `shared.tsx`，電視直播與網路直播共用 |
+| `src/app/globals.css` | PWA／mobile 控制列 safe-area、`--safe-top`、評分徽章 `.mtv-rate`、`.mtv-load`。新介面的樣式都在 `src/styles/ui/`，不要寫回這裡 |
 | `src/lib/ios-pwa.ts` | 整檔本地 |
 | `src/components/PwaSafariPrompt.tsx` | 整檔本地 |
 | `src/components/SearchPageClient.tsx`、`src/app/api/search/route.ts`、`src/app/api/search/ws/route.ts` | alias／人物模式；`privateOnly` 不送 alias。上游 v226.1 把搜尋頁本體從 `src/app/search/page.tsx` 搬到 `SearchPageClient.tsx`（`/search` 與 `/under` 共用，page 只剩 `<Suspense>` 包裝）；搜尋網址一律走 `buildSearchUrl`，前綴用 `searchBase`，不可寫死 `/search` |
 | `src/app/api/search/ws/route.ts`（TVBox 桥接） | 上游 v227.1 的 `runTVBoxBridgeSearch` 段落用 `allResults` 並自己發 complete；本 fork 改成累加 `totalResultsCount` + `maybeEmitComplete()`（git 不會標成衝突，要自己看） |
-| `src/components/UserMenu.tsx` | 繁中開關、三地片名（恢復預設 = 開） |
-| `src/app/layout.tsx` | `<TraditionalChineseProvider />`、`<ActivityLogger />` |
-| `src/components/VideoCard.tsx` | 點擊先開詳情（`DetailPanel` 的 `onPlay`／`playLabel`、`LazyPanelBoundary`）；Netflix 榜單 `#rank` 徽章在左上，與上游 v226 右上評分徽章（flag／medal）並存 |
-| `src/components/VideoCard.tsx`（v227.1 起） | 播放與點擊分成 `handlePlay`／`handleClick`：上游加在 `handleClick` 的網址參數（`savedLineParam`）放 `handlePlay`，擋點擊的判斷（`isInvalidFavorite`、`isUpcoming`）放 `handleClick` |
-| `src/components/Toast.tsx` | 第 15 節的 `role`、錯誤不自動消失、隱藏後 `pointer-events-none`、關閉鈕名稱；v227.1 起上游改成 `createPortal` 到 body，兩者並存 |
-| `src/components/BangumiScheduleTimeline.tsx` | `pickPoster` 先取 `common`，`large` 最後 |
-| `src/components/DetailPanel.tsx` | `type` 不設預設值；`tmdbId && type` 時直接 `applyTmdbResult` 查詳情，其餘才走上游搜尋＋`pickBestTmdbResult`；`applyTmdbResult` 的 `mediaType` 退回 `'movie'`；TMDB 失敗改用豆瓣片名查（`fetchDoubanDataByTitle`）；播放鈕（兩個錯誤區塊也要放 `{playButton}`，查不到詳情時仍可播，`DetailPanel.test.tsx` 守著） |
-| `src/components/media/MediaShell.tsx` | 上游 v226 電子書庫外殼：`<LanguageToggle />` 掛在 `<ThemeToggle />` 前、根層 `min-h-dvh` |
+| `src/components/settings/`（`settings.ts`、`SearchSettings.tsx`、`LookRows.tsx`） | 上游的設定面板 UserMenu 已刪，設定都在 `/settings`。上游多了本地設定時：一開始的值寫進 `buildDefaults`、開關放進對應的設定頁、要跟著帳號走的鍵加進 `src/lib/local-settings-sync.ts` 的 `LOCAL_SETTINGS_KEYS` |
+| `src/app/layout.tsx` | 整個外框的掛載點，順序見第 25 節：`<TraditionalChineseProvider />`、`<ActivityLogger />`、`<SiteProvider>`、`<RootJobs />`、`<MusicHost />`、`<UiHost />`、`<UpdateNotice />`；`<head>` 的 `paletteCss()` 與 `appearanceBootScript`；`RUNTIME_CONFIG` 的 `DEFAULT_LANGUAGE`、`UI_PALETTE`、`MANGA_ADULT` |
+| `src/components/TopProgressBar.tsx` | 整檔本地。`router.push`／`router.replace` 都轉給 `src/lib/layers.ts` 的 `navigate`，做完或被取消時呼叫 `finishNavigation`。拿掉的話面板開著時換頁，返回鍵會多退或少退一頁 |
+| `src/components/PageLayout.tsx`、`src/components/shell/` | 全站唯一的外框與導覽。上游在側欄、頂欄、底部導覽加的入口，一律改成在 `src/components/shell/nav.ts` 的 `ITEMS` 加一筆 |
+| `src/components/VideoCard.tsx` | 點擊先開詳情（第 4 節）；`LazyPanelBoundary` 包住 `DetailPanel`；播放網址一律走 `src/lib/play-link.ts` 的 `playHref`／`goPlay`，上游加在卡片網址上的參數（例：TVBox 線路 `line`）放那裡；`isInvalid`、`isUpcoming` 只影響點了做什麼；榜單名次 `rank` 寫在圖上，評分改寫在字那行，沒有名次才用站長選的評分徽章（`RATE_BADGE_STYLE`：flag／medal／default） |
+| `src/components/ui/overlay.tsx` | 取代上游的 Toast、ConfirmDialog、Drawer（第 15、25 節）。上游新程式若引入它們，改用 `toast`、`confirmBox`、`Sheet` |
+| `src/components/film/AnimeWeek.tsx`、`src/app/douban/page.tsx` 的 `loadDay` | 動漫時刻表與單日清單；海報先取 `common`，`large` 最後（兩處順序要一樣） |
+| `src/components/DetailPanel.tsx`、`src/components/detail/load.ts` | `type` 不設預設值；`tmdbId && type` 時直接 `applyTmdbResult` 查詳情，其餘才走搜尋＋`pickBestTmdbResult`；`applyTmdbResult` 的 `mediaType` 退回 `'movie'`；TMDB 失敗改用豆瓣片名查（`fetchDoubanDataByTitle`）；播放鈕不等資料，查不到詳情時也在（`DetailPanel.test.tsx` 守著）；沒給 `onPlay` 就不放播放鈕 |
 | `getTMDBImageUrl` | 本 fork 從 `src/lib/tmdb-image-base.ts` 匯出；上游新檔若從 `@/lib/tmdb.search` 引入要改路徑 |
-| `src/app/douban/page.tsx`、`src/components/DoubanSelector.tsx` | Netflix／TMDB 榜；同時留時刻表 |
-| `next.config.js` | **不要**把 server `opencc-js` alias 成 identity；`next-pwa` 的 `runtimeCaching`（`/api/` 一律 NetworkOnly）與上游 `publicExcludes` 並存 |
+| `src/app/douban/page.tsx`、`src/components/film/filters.tsx` | Netflix／TMDB 榜與時刻表是分頁（第 5 節）；篩選條件的值是豆瓣認得的簡體字，只能改畫面上的字 |
+| `next.config.js` | **不要**把 server `opencc-js` alias 成 identity；`next-pwa` 的 `runtimeCaching`（`/api/` 一律 NetworkOnly）與上游 `publicExcludes` 並存；`next-pwa` 的 `register: false`；`headers()` 給外站內容轉交網址加的 `sandbox`（後兩項見第 25 節） |
+| `server.js`、`src/worker/watch-room-hub.ts`、`cloudflare-worker.ts`、`src/lib/watch-room-socket.ts` | 觀影室連線先驗登入、密碼與房主憑證不送出去；前兩個檔各有一份同樣的規則，要改一起改（第 25 節） |
+| `src/middleware.ts` | matcher 排除 `offline`；`/api/auth/qr/` 除了 `confirm` 免登入；`isTVModePath` 的電視配對網址 |
+| `src/app/admin/page.tsx`、`src/components/admin/` | 後台是一頁一個設定，清單只寫在 `src/components/admin/frame.tsx`；加設定要同時在 `src/components/admin/find-index.ts` 補一列，「找設定」才找得到 |
+| `src/app/api/books/sources/route.ts` | 只回 `id`、`name`、`type`、`capabilities`，用挑的不用刪的；帳密、網址、抓取規則不送到瀏覽器（第 25 節） |
 | `docker-compose.yml` | 保留 `moontv-shared`（MoonTV 建立、Suwayomi 以 external 加入）與 core 的 `networks` |
 | `src/app/api/douban-comments/route.ts` | 整檔改寫：先讀 Kvrocks 落地，不足才爬；存儲不支援時 `passthrough` 直連 |
 | `src/lib/douban-anti-crawler.ts` | 頂部豆瓣請求閘門（`throughGate`／`localResponse`／`markRateLimited`／`isDoubanBlocked`）；`fetchDoubanWithVerification` 薄包裝 + `fetchDoubanOnce`；每個 fetch 的 `AbortSignal.timeout` |
@@ -37,31 +45,27 @@
 | `src/app/api/cron/[password]/route.ts` | `refreshRecordAndFavorites` 末尾的 `prewarmDoubanComments` |
 | `src/app/api/douban-recommendations/route.ts` | `!response.ok` 時轉發 `Retry-After` |
 | `jest.config.js` | `moduleNameMapper` 的 `^cheerio/slim$`、`^opencc-js/t2cn$`（jest 27 不認 exports 子路徑） |
-| `src/app/manga/**`、`src/components/manga/**`、`src/components/MangaCard.tsx` | **整組保留本 fork 實作**。上游 v226 的「美化漫画展馆」改版（`components/media/*`、刪 `MangaCard`）與本 fork 漫畫客製大面積重疊，合併時漫畫檔一律取 ours；上游的頁碼跳轉／末頁指示由本 fork 閱讀器的 range 滑桿與 `isLastPageVisible` 涵蓋。上游 media 元件只用在電子書庫。上游 v227.1 的漫畫聚合搜索（同名合併、多源切換）沒有採用，本 fork 另有自己的同名合併（第 20 節），合併時刪掉 `src/components/manga/MangaSearchCard.tsx`、`MangaSearchScope.tsx`、`src/lib/manga-search.ts`、`src/app/api/manga/chapters/route.ts`；下次出現 modify/delete 衝突時照樣刪。那支 `chapters` 路由沒有 `getMangaViewer`／`adult`，留著會繞過第 19 節的成人源權限 |
-| `src/app/manga/page.tsx` | 捲動只讀寫 `document.body.scrollTop`；瀏覽狀態在 layout effect cleanup 存；`appendUniqueMangas`；`pickDefaultMangaSourceId`；卡片 href 用 `buildMangaDetailHref`；picker 的 `egress`；推荐類型的本日／本周／本月（`findMangaHotWindows`／`matchMangaHotWindow`） |
-| `src/app/manga/detail/page.tsx`、`src/app/manga/read/page.tsx` | `orderMangaChapters`、章節分批與 `prefetch={false}`、`MangaChapterOrderToggle`、`useOverlayFocus`；同目錄 `loading.tsx` 不可刪；閱讀器雙擊放大、第一頁問上一話、`startPage=last`、下一話遇到單行本先問（`getMangaVolumeSkipTarget`）；詳情頁讀到一半的那一話續讀、「继续阅读」為主按鈕 |
-| `src/app/manga/search/page.tsx`、`src/app/manga/shelf/page.tsx`、`src/components/manga/MangaHistoryCard.tsx`、`src/components/manga/MangaLayout.tsx` | 詳情連結一律 `buildMangaDetailHref`；搜尋頁同名合併與書架「看各来源」（第 20 節）；MangaLayout 的 skip link 與源管理 `useOverlayFocus` |
+| `src/app/manga/**`、`src/components/manga/**` | **整組保留本 fork 實作**。上游 v226 的「美化漫画展馆」改版與本 fork 漫畫客製大面積重疊，合併時漫畫檔一律取 ours；上游的頁碼跳轉／末頁指示由本 fork 閱讀器的 range 滑桿與 `isLastPageVisible` 涵蓋。上游 v226 加的 media 元件（電子書庫外殼）本 fork 沒有在用，整個資料夾已刪。上游 v227.1 的漫畫聚合搜索（同名合併、多源切換）沒有採用，本 fork 另有自己的同名合併（第 20 節），合併時刪掉 `src/components/manga/MangaSearchCard.tsx`、`MangaSearchScope.tsx`、`src/lib/manga-search.ts`、`src/app/api/manga/chapters/route.ts`；下次出現 modify/delete 衝突時照樣刪。那支 `chapters` 路由沒有 `getMangaViewer`／`adult`，留著會繞過第 19 節的成人源權限 |
+| `src/app/manga/page.tsx` | 捲動只讀寫 `document.body.scrollTop`；瀏覽狀態在 layout effect cleanup 存；`appendUniqueMangas`；`pickDefaultMangaSourceId`；卡片 href 用 `buildMangaDetailHref`；榜單的本日／本週／本月（`findMangaHotWindows`／`matchMangaHotWindow`） |
+| `src/app/manga/detail/page.tsx`、`src/app/manga/read/` | `orderMangaChapters`、章節分批與 `prefetch={false}`、`MangaChapterOrderToggle`；同目錄 `loading.tsx` 不可刪；閱讀器雙擊放大、第一頁問上一話、`startPage=last`、下一話遇到單行本先問（`getMangaVolumeSkipTarget`）；介紹頁讀到一半的那一話續讀、「接著讀」為主按鈕 |
+| `src/app/manga/search/page.tsx`、`src/app/manga/shelf/page.tsx`、`src/app/manga/history/page.tsx` | 介紹頁連結一律 `buildMangaDetailHref`；搜尋頁同名合併與書架「換來源」（第 20 節） |
 | `src/components/RouteScrollReset.tsx` | 上游 v226 把重設擴到 `/books`；本 fork 的 `/manga` 有 `MANGA_BROWSE_STATE_KEY` 時不重設（交給瀏覽狀態還原） |
 | `src/lib/suwayomi.client.ts` | `chapterPagesCache`；`uploadDate` 轉數字；詳情 `sourceName` 退回伺服器來源名；列表與摘要查 `latestUploadedChapter { id pageCount }` 產生 `singleChapter`；`getSourceEgressForAdmin` |
-| `src/components/MangaCard.tsx` | 上游 v226 已刪，本 fork 保留：`block`、`showSource`／`meta`／`progress`；hover 只給 `(hover:hover)`、動畫 `motion-safe:` |
 | `src/components/ProxyImage.tsx` | `<img>` 的 `loading`／`decoding` 寫在 `{...props}` 與 `src` 前面（Safari 才會懶載入，見第 17 節） |
 | `src/lib/db.client.ts` | 閱讀紀錄 POST 的 `keepalive`（第 13 節）；`handleDatabaseOperationFailure` 遇網路錯誤改顯示「网络连接中断，同步失败」（第 17 節） |
-| `src/app/music/MusicClient.tsx`（⚠ 上游 v226 剛改版，高頻衝突） | 第 15、16 節全部：頂欄「首页」連結、播放控制的 `aria-label`、封面縮圖改 `<button>`、大播放器／播放列表 `role="dialog"` + `useOverlayFocus` + Esc + 背景 `inert`（`useLayoutEffect`，含常駐側欄）、`reportPlaybackFailure`／`playIntentRef`、`togglePlay` 遇 `audio.error` 重新 `playSong`、原生直立音量滑桿、HQ 鈕淺色配色、迷你播放器右側控制 `hidden sm:flex`；`SIDEBAR_PINNED_KEY`／`toggleSidebar`／`sidebarDocked`（內容區與迷你播放器讓出 15rem）；Media Session（`mediaSessionRef`、metadata、playbackState） |
-| `src/components/music/MusicSidebarDrawer.tsx` | 導覽項目改 `next/link`、`role="dialog"`、Esc、`useOverlayFocus`；`variant='docked'` 常駐版（不搶焦點、點導覽不收）；沒有 `onNavigate` prop |
-| `src/components/music/tokens.ts`、`src/components/music/SleeveCard.tsx` | `MUSIC_FACE_TONES` 6 色套面（依名次輪替，順序有算過）、`MUSIC_MENU_ITEM` 的 `dark:text-music-night-ink`、`MUSIC_SIDEBAR_DOCKED` |
-| `src/app/music/music.css` | 檔尾 `prefers-reduced-motion: reduce` 區塊 |
+| `src/app/music/**`、`src/components/music/**`、`src/lib/music/**` | **整組保留本 fork 實作**（第 15、16 節）。上游的音樂頁本體 MusicClient 與它的樣式檔已刪，衝突時照樣刪；上游的新功能分別放進 `useMusicEngine.ts`（播放）、`src/lib/music/`（資料）與各頁。`src/app/api/music/` 照常合併 |
 | `src/lib/d1.db.ts`、`src/lib/postgres.db.ts`、`migrations/006_manga.sql`、`migrations/postgres/006_manga.sql` | 漫畫書架 `update_time`／`favorite` 欄位（`d8def654`）。上游 v227 拿掉啟動時的 `ensureMangaShelfColumns`、改由 migration 補欄位，本 fork 的兩欄搬到 `migrations/015_custom_manga_shelf_columns.sql` 與 `migrations/postgres/015_custom_manga_shelf_columns.sql`（獨立成檔，上游之後的 015 檔名不同、不衝突） |
-| 頂部安全區 `--safe-top`（上游 v227 `globals.css`） | 上游把 header／內容區的 `env(safe-area-inset-top)` 換成 `var(--safe-top)`（只在 standalone 才留空）。本 fork 漫畫模組（`MangaLayout`、閱讀器、`MangaZoomViewer`）header 與內容區一致沿用 `env()`，沒跟進；音樂頁 `<main>` 跟上游 header 用 `var(--safe-top)`，`MUSIC_SIDEBAR_DOCKED` 只在 ≥1024px 出現、仍是 `env()` |
-| `src/lib/suwayomi.client.ts`、`src/app/api/manga/**`、`src/app/api/cron/[password]/route.ts`、`src/app/api/notifications/route.ts`、`src/app/api/admin/user/route.ts`、`src/app/admin/page.tsx`、`src/app/layout.tsx`、使用者存儲（`types.ts`、`db.ts`、`user-cache.ts`、`redis-base.db.ts`、`d1.db.ts`、`postgres.db.ts`） | 成人漫畫源權限與安全模式（第 19 節）：Suwayomi 每個對外方法都帶 `adult`，`assertSourceAllowed` 是唯一關卡；路由一律 `getMangaViewer`；使用者欄位 `mangaAdult`／`mangaSafeMode`；`setMangaAdult` 動作與「成人漫画」欄；`RUNTIME_CONFIG.MANGA_ADULT` |
+| 頂部安全區 `--safe-top`（`src/app/globals.css`） | 上游 v227 的寫法：只在 standalone 才留空。全站頂欄、漫畫與電子書都用 `var(--safe-top)`，新畫面不要直接寫 `env(safe-area-inset-top)`（一般瀏覽器會多一條空白）；播放頁全螢幕用自己的 `--pa-top` |
+| `src/lib/suwayomi.client.ts`、`src/app/api/manga/**`、`src/app/api/cron/[password]/route.ts`、`src/app/api/notifications/route.ts`、`src/app/api/admin/user/route.ts`、`src/components/admin/users.tsx`、`src/app/layout.tsx`、使用者存儲（`types.ts`、`db.ts`、`user-cache.ts`、`redis-base.db.ts`、`d1.db.ts`、`postgres.db.ts`） | 成人漫畫源權限與安全模式（第 19 節）：Suwayomi 每個對外方法都帶 `adult`，`assertSourceAllowed` 是唯一關卡；路由一律 `getMangaViewer`；使用者欄位 `mangaAdult`／`mangaSafeMode`；`setMangaAdult` 動作與「成人漫畫」開關；`RUNTIME_CONFIG` 的 `MANGA_ADULT` |
 
 ## 1. 全站繁體中文介面
 
 簡體 → 台灣正體（OpenCC `cn→twp`，含台灣用語轉換）的全站即時轉換，
-涵蓋靜態 UI 與動態內容（豆瓣資料、搜尋結果、彈窗等）。未手動設定時依瀏覽器
-系統語系（zh-TW / zh-HK / zh-MO / zh-Hant）自動啟用；手動設定永遠優先。
+涵蓋動態內容（豆瓣資料、搜尋結果、伺服器訊息等）。新介面的字直接寫台灣繁體，選簡體時反過來把繁體轉成簡體。
+語言的順序：使用者選過的 → 站長設的預設（`DefaultLanguage`）→ 瀏覽器語系（明確是簡體才用簡體，其他一律繁體）。
 
 **新增檔案（零衝突風險）**
-- `src/lib/opencc-client.ts` — 共用 OpenCC 轉換器單例
+- `src/lib/opencc-client.ts` — 兩個方向共用的 OpenCC 轉換器（`getInterfaceConverter`），用到哪個方向才下載哪份詞典
 - `src/components/TraditionalChineseProvider.tsx` — DOM 轉換核心（TreeWalker 初掃 + MutationObserver 持續轉換）、語系偵測、設定讀寫 helper
 
 **修改的上游檔案**
@@ -70,27 +74,21 @@
 **必守**：`TraditionalChineseProvider` 的屬性轉換要記住自己寫入的值（`lastWrittenAttrs`），跟文字節點的 `lastWritten` 一樣。
 OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個「演」），少了這道檢查，寫入觸發 observer 後會在 microtask 裡無限迴圈：
 標題含「演算法」的漫畫卡片一出現，iPhone 上整頁變黑、點什麼都沒反應（`TraditionalChineseProvider.test.tsx` 守著）。
-`opencc-client.ts` 另把三條會再包住原詞的台灣用語（演算法、虛擬機器、真實模式）收回，避免顯示成「演演算法」。
+`opencc-client.ts` 的 `TRADITIONAL_FIXES` 另把三條會再包住原詞的台灣用語（演算法、虛擬機器、真實模式）收回，避免顯示成「演演算法」；
+轉錯的詞也補在這裡，反方向補在 `SIMPLIFIED_FIXES`。不該轉的字（語言名稱、片名原文）加 `translate='no'`；輸入框的內容不轉。
 
 ## 2. 語系快速切換按鈕與設定開關
 
-右上角「简/繁」圓形按鈕（樣式仿 `ThemeToggle`），與設定面板「繁体中文界面」
-開關雙向同步（透過 `interfaceTraditionalChineseChanged` 自訂事件）。
+三個地方可以換，都呼叫 `src/components/TraditionalChineseProvider.tsx` 的 `setTraditionalChineseEnabled`：
 
-**新增檔案**
-- `src/components/LanguageToggle.tsx`
+- 電腦右上角：`src/components/PageLayout.tsx` 的 `TopButtons`，全站與後台共用
+- 登入、註冊等進站頁：`src/app/login/frame.tsx`
+- 設定 → 字和顏色（`/settings/look`）：`src/components/settings/LookRows.tsx` 的 `LanguageRow`，手機從這裡換
 
-**修改的上游檔案**
-- `src/components/PageLayout.tsx`、`src/components/MobileHeader.tsx`、
-  `src/app/login/page.tsx`、`src/app/register/page.tsx`、`src/app/oidc-register/page.tsx`、
-  `src/components/manga/MangaLayout.tsx`、`src/components/media/MediaShell.tsx`（電子書庫外殼，v226 起取代 `BooksLayout` 的頂欄）
-  — 各加 1 行 import + 在 `<ThemeToggle />` 旁掛 `<LanguageToggle />`（auth 頁外層 div 加 `flex items-center gap-2`）
-- `src/components/UserMenu.tsx`（⚠ 上游高頻改動檔，最大衝突點）：
-  - import `TraditionalChineseProvider` 的 helpers
-  - state `interfaceTraditionalChinese` + 載入邏輯 + 事件同步 useEffect
-  - handler `handleInterfaceTraditionalChineseToggle`（連動開啟「搜索繁体转简体」）
-  - 通用設置區「繁体中文界面」開關 UI（位於「搜索繁体转简体」之後）
-  - 恢復默認：`removeItem(TRADITIONAL_CHINESE_STORAGE_KEY)`（回到自動偵測）
+**必守**
+- 只能經由 `setTraditionalChineseEnabled` 改：它會連動開啟「打繁體也找得到簡體片名」（`searchTraditionalToSimplified`），並發出 `interfaceTraditionalChineseChanged`
+- 換語言是整頁重新整理：畫面上的字已經被改寫，沒有留原文可以換回去
+- 設定的「恢復預設」不動介面語言
 
 ## 3. 三地片名別名搜尋
 
@@ -103,23 +101,26 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 **修改的上游檔案**
 - `src/app/api/search/route.ts` — `alias=1` 參數、`queriesPromise` 並行解析、回應加 `aliases` 欄位、改呼叫 `searchFromApiWithQueries`。v225 起 `privateOnly=1` 時強制跳過別名解析（別名只 fan-out 公開 CMS）。
-- `src/app/api/search/ws/route.ts` — 同上 + SSE `aliases` 事件；完成事件必須走本地 `maybeEmitComplete()`（設 `streamClosed`），不可退回上游分散的 `maybeComplete`。
+- `src/app/api/search/ws/route.ts` — 同上 + SSE `aliases` 事件；完成事件必須走本地 `maybeEmitComplete()`（設 `streamClosed`），不可退回上游分散在各處的 maybeComplete。
 - `src/components/SearchPageClient.tsx`（v226.1 前在 `src/app/search/page.tsx`）— 請求帶 `&alias=1`、`searchAliases` state/ref、
   `titleContainsQuery` 精確搜尋過濾接受別名命中、`SearchCachePayload` 加選用 `aliases` 欄位；
-  片名/人物模式切換與上游「高级」面板、`privateOnly=1` 並存。只搜私人影庫時不送 alias。
-  `/under`（特殊源入口）同樣有片名/人物切換與 alias，請求另帶 `special=1`、只搜特殊源；`src/app/search/page.test.tsx` 經 page 包裝測這個元件
-- `src/components/UserMenu.tsx` — 通用設置區「三地片名搜索」開關（state / 載入 / handler / UI / 重置）
+  片名／「找演員、導演」切換（`mode=person`）與 `privateOnly=1` 並存。只搜私人影庫時不送 alias。
+  `/under`（特殊源入口）同樣有這個切換與 alias，請求另帶 `special=1`（`src/lib/special-source.client.ts`）、只搜特殊源；`src/app/search/page.test.tsx` 經 page 包裝測這個元件
+- `src/components/settings/SearchSettings.tsx` — 「各地的片名一起找」開關（`crossRegionTitleSearch`）；一開始是開的，「恢復預設」也是回到開
 
 ## 4. 點選影片先開詳情
 
-- `src/components/VideoCard.tsx` — 非 live 的 `handleClick` 開 `DetailPanel`，海報 `pointerEvents: none` 交給外層。
-  合上游時保留此行為，同時接受圖片層 `overflow-hidden rounded-lg`（避免來源角標被裁切）。
+- `src/components/VideoCard.tsx` 的 `activate`：點卡片開 `DetailPanel`，要不要看由使用者在那裡決定。上游的卡片是點了直接播，合併時不可退回。
+- 直接播的只有：接著看的橫卡（`horizontal`）、短劇、直播、貼網址播放、來源已經沒了的收藏（重新找來源）。
+- 右鍵或長按開 `src/components/detail/CardMenu.tsx`；上游在卡片上加的小按鈕放進這個選單，不疊在海報上。
+- 詳情的播放鈕要一直在，查不到資料時也一樣（`DetailPanel.test.tsx`）。
 
 ## 5. Netflix / TMDB 熱門與官方 Top 10
 
 - 新增：`src/app/api/netflix/top10/route.ts`、`src/lib/netflix-top10.ts`、`src/app/api/tmdb/hot/route.ts`
-- `src/components/DoubanSelector.tsx` — `NETFLIX_PRIMARY` / `TMDB_HOT_PRIMARY`；v225 再加 `viewMode=grid|schedule`
-- `src/app/douban/page.tsx` — Netflix 官方周榜卡片走 TMDB 路徑；時刻表與 loadError/pending 空狀態並存
+- `src/app/douban/page.tsx` 的 `KINDS`：電影、劇集各有 `netflix`、`tmdb` 分頁（`view=`），動漫是 `day`（單日）、`week`（時刻表）、`series`、`film`；沒有 TMDB 金鑰時不顯示 `tmdb`
+- Netflix 官方週榜（`src/lib/netflix.client.ts` 的 `fetchNetflixTop10`）的卡片走 TMDB 路徑、帶名次 `rank`；榜單還在準備（`pending`）時自動再問，不當成失敗
+- 時刻表：`src/components/film/AnimeWeek.tsx`、`src/lib/anilist-schedule.client.ts`、`src/lib/anime-schedule-source.ts`
 - `src/lib/tmdb.client.ts` — 保留 `getTMDBHotList` / `fetchTMDBHot`，接受上游 `safeFetch` 與可設定圖片域名
 
 ## 6. 播放器客製
@@ -129,15 +130,16 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 功能 commit：`3b8509cc Improve iOS PWA player controls`
 - PWA 全螢幕（`e92d8972`）：自訂全螢幕鈕在 PWA 一律 `artPlayerRef.current.fullscreenWeb = true`，靠 ArtPlayer `autoOrientation` 直向自動轉橫，並經 `hideNavigation={isWebFullscreen}` 收起頂欄與底部導覽。
   上游 v227（`9775637b`）把這裡改成在播放器容器加 `.ios-pwa-immersive`，合併時**不採用**：它不轉屏，而且 `hideNavigation` 只跟 `fullscreenWeb` 連動，
-  直向時 `MobileHeader` 與底部導覽蓋在播放器上、全螢幕鈕被擋（2026-10-31 iPhone 13 模擬實測）。上游的 `isImmersiveFullscreen` 等 helper 與 `.ios-pwa-immersive` 樣式原樣留著不用，下次合併少一處衝突
-- Safari 網頁模式可 PiP；iOS 加到主畫面的 PWA 不支援 programmatic PiP，改顯示「用 Safari 開啟／分享／複製連結」
+  直向時手機頂欄與底部導覽蓋在播放器上、全螢幕鈕被擋（2026-10-31 iPhone 13 模擬實測）。上游的 `isImmersiveFullscreen` 等 helper 與 `.ios-pwa-immersive` 樣式原樣留著不用，下次合併少一處衝突
+- `hideNavigation` 只藏外框（`PageLayout` 的 `ui-full`），不能把內容拆掉重畫，播放器會斷；網頁全螢幕時 `useLayer(isWebFullscreen, …)` 讓返回鍵先退出全螢幕
+- Safari 網頁模式可 PiP；iOS 加到主畫面的 PWA 不支援 programmatic PiP，按子母畫面改開「子母畫面要用 Safari 開」面板（用 Safari 打開、分享、複製網址）
 - PWA／mobile 控制列 safe-area，避免右下角全螢幕鈕被圓角擋住
 
 **檔案（衝突時優先留本地，再整合上游）**
 - `src/lib/ios-pwa.ts`
 - `src/components/PwaSafariPrompt.tsx`
 - `src/app/play/page.tsx` — `disablePictureInPicture: !supportsProgrammaticPiP`、`<PwaSafariPrompt />`
-- `src/app/web-live/page.tsx`
+- `src/app/web-live/page.tsx`、`src/app/live/shared.tsx`
 - `src/app/globals.css`
 
 **同步後必查**
@@ -149,7 +151,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 ### 廣告誤跳集
 
 - `src/lib/playback-auto-next.ts`；短劇例外：網址 `duanju=1`（舊連結）或 `isDuanjuTypeName(detail.type_name || detail.class)`（與播放記錄 `is_duanju` 同一套判斷）。
-  上游 v227 起卡片不再帶 `duanju=1`，短劇預設走 `/duanju/play`；只有關掉竖屏模式、在觀影室或從短劇頁按「普通播放」才回 `/play`
+  上游 v227 起卡片不再帶 `duanju=1`，短劇預設走 `/duanju/play`；只有關掉直式播放（`disableDuanjuVertical`）、在觀影室（`playHref` 的 `inRoom`）或在短劇播放頁改用一般播放才回 `/play`
 - v225 同時保留上游鴻蒙原生 HLS／`crossOrigin: 'anonymous'`
 
 ## 7. 其他必須鎖住
@@ -184,24 +186,24 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 ## 9. 漫畫模組：iOS 返回、載入與資訊清晰度
 
-- 新增：`src/app/manga/loading.tsx`、`src/app/manga/detail/loading.tsx`（同時是詳情頁抓資料時的骨架）、`src/app/manga/read/loading.tsx`、`src/components/manga/MangaChapterOrderToggle.tsx`、`src/hooks/useOverlayFocus.ts`
-- 修改上游：`src/app/manga/{page,detail/page,read/page,search/page,shelf/page}.tsx`、`src/components/{MangaCard,CapsuleSwitch}.tsx`、`src/components/manga/{MangaLayout,MangaHistoryCard}.tsx`、`src/lib/suwayomi.client.ts`；
-  本 fork 檔案：`src/lib/{manga-reader,manga-browse-state,manga-source-groups}.ts`、`src/components/manga/{MangaSourcePicker,MangaSourceSheet,MangaSourceMultiPicker,MangaFilterGroupChips}.tsx`
+- 新增：`src/app/manga/loading.tsx`、`src/app/manga/detail/loading.tsx`、`src/app/manga/read/loading.tsx`、`src/components/manga/MangaChapterOrderToggle.tsx`、`src/hooks/useOverlayFocus.ts`
+- 修改上游：`src/app/manga/{page,detail/page,read/page,search/page,shelf/page}.tsx`、`src/lib/suwayomi.client.ts`；
+  本 fork 檔案：`src/lib/{manga-reader,manga-browse-state,manga-source-groups}.ts`、`src/components/manga/{MangaSourcePicker,MangaSourceMultiPicker,MangaFilterSheet,MangaChapterList}.tsx`
+- 外框：推薦、書架、紀錄、搜尋共用 `src/components/manga/MangaFrame.tsx`；介紹頁是 `MangaDetailFrame.tsx`，路由 loading 與頁面抓資料時用同一個 `MangaDetailSkeleton`，兩段之間不會換骨架而閃一下
 - 必守（合併上游或重寫時不可退回）：
   - 捲動容器是 `body`，存／還原只讀寫 `document.body.scrollTop`。對根捲動寫非 0（`window.scrollTo(0, y)`、`documentElement.scrollTop = y`）在 iOS 27 PWA 會把到不了的位置交給原生捲動層，整頁能捲卻點不動
   - 漫畫連結一律用 `URLSearchParams` 組（`buildMangaDetailHref`／`buildMangaReadHref`）。Next 14.2 預取時 `searchParams.delete('_rsc')` 會把查詢字串重新序列化（空白 → `+`、括號 → `%28`），`encodeURIComponent` 拼的網址與點擊時的快取 key 對不上：預取全部白做、點下去要等伺服器完整回應、loading 也出不來
   - loading boundary 要放在被導覽到的那一段（`detail/`、`read/`）；只放 `app/manga/loading.tsx` 對 `/manga` → `/manga/detail` 不起作用
   - 章節順序走 `orderMangaChapters`：Suwayomi 回的清單即來源順序（舊到新）。有話數的章節逆向不超過一成就照它，特別篇（`chapterNumber -1`）與名稱尾數被誤判的話數都留在原位；真的亂序才退回話數 → `uploadDate` → id
-  - 詳情章節每批 120 話、章節連結 `prefetch={false}`；閱讀器章節面板 `content-visibility:auto`
+  - 章節清單（`MangaChapterList`，介紹頁與閱讀器共用）每批 120 話、連結 `prefetch={false}`；每一列在 `src/styles/ui/manga.css` 設 `content-visibility: auto`
   - `getChapterPages` 的 `chapterPagesCache`：30 分鐘、64 筆、併發合併、空清單不快取、命中仍跑 `assertSourceAllowed`
-  - 推荐：分頁用 `appendUniqueMangas` 去重（整頁重複就停止翻頁）；沒帶來源時 `pickDefaultMangaSourceId`（最近選過 → 熱門測試正常的一般源 → 混合源）；離開列表在 layout effect cleanup 存瀏覽狀態，還原捲動要等分類載入完成
-  - `useOverlayFocus(..., { modal: true })` 只給蓋住整個畫面、portal 到 body 的層（源管理、換源 sheet）；閱讀器面板不設 inert，header 開關要保持可按
-- 介面：章節預設最早在前（`moontv_manga_chapter_order`）；推荐卡片不重複來源與類型徽章，分行顯示「最新：… · 共 N 話」「看到：…」「作者：… · 狀態」；
-  觸控裝置不套 hover 位移，選取類 hover 只給 `(hover:hover)`；`prefers-reduced-motion` 時停用卡片位移／縮放與未讀徽章動畫
-- 載入進度：`MangaLoadingStatus`（跑動進度條＋已等待秒數，8 秒後註明來源慢）用在 `app/manga/{loading,detail/loading,read/loading}.tsx` 與閱讀器取頁面時；
-  同一標籤在路由 loading 與頁面骨架交接時沿用起點，秒數不歸零。閱讀器每頁用 `MangaPageImage`，圖片載好前顯示「第 N 頁載入中」（只在目前頁附近轉圈）
-- 換源 sheet：觸控裝置開啟時焦點放對話框本身、不聚焦搜尋框（會跳鍵盤擋住清單）；`(hover: hover) and (pointer: fine)` 的桌面維持直接聚焦搜尋框
-- 單本頁數：只有一話的作品標「單本 · N 頁」。頁數要 Suwayomi 抓過一次頁面清單才有，
+  - 推薦頁：分頁用 `appendUniqueMangas` 去重（整頁重複就停止翻頁）；沒帶來源時 `pickDefaultMangaSourceId`（最近選過 → 熱門測試正常的一般源 → 混合源）；離開列表在 layout effect cleanup 存瀏覽狀態，還原捲動要等分類載入完成
+  - `useOverlayFocus(..., { modal: true })` 只給蓋住整個畫面、portal 到 body 的層（`Sheet`、`Dialog`、`MangaZoomViewer`）；背景會變成 inert，按不到
+- 介面：章節預設最早在前（`moontv_manga_chapter_order`）；hover 樣式一律寫在 `@media (hover: hover)` 裡，觸控裝置點過不會卡在 hover 的樣子
+- 載入進度：`MangaLoadingStatus`（跑動進度條＋已等待秒數，8 秒後註明來源慢）用在介紹頁骨架與開章節的等待畫面（`src/app/manga/read/MangaReadStates.tsx` 的 `MangaReadWait`，路由 loading 與閱讀器共用）；
+  同一標籤交接時沿用起點，秒數不歸零。閱讀器每頁用 `MangaPageImage`，圖片載好前顯示「第 N 頁載入中」（只在目前頁附近轉圈）
+- 換來源的面板打開時，焦點在「關閉」、不進搜尋框：手機會跳鍵盤擋住清單
+- 單本頁數：只有一話的作品標「單本　N 頁」。頁數要 Suwayomi 抓過一次頁面清單才有，
   卡片進到畫面附近時由 `useMangaChapterSummaryQueue` 打 `/api/manga/pages`（同時 2 本、後進先出、排隊上限 12）；抓過後 Suwayomi 記住，之後列表直接帶出
 - 實測（2026-10-02，production build、iPhone 13 模擬、CPU 4× 降速）：點卡片到出現骨架 ~975ms → 106–121ms（網路延遲 400ms）；開始閱讀 1606ms → 115ms；
   武炼巅峰（3875 話）詳情 ready 1.9–2.6s → 0.40s、TBT 1.5–1.9s → 48–59ms、往下捲觸發的 RSC 預取 124 → 0
@@ -226,34 +228,33 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 ## 11. 漫畫源出口標示（WARP／直連）
 
 - 新增：`src/lib/manga-source-egress.test.ts`；修改上游：`src/lib/manga.types.ts`（`MANGA_EGRESS_META_KEY`、`MangaSourceEgress`、`parseMangaSourceEgress`）、
-  `src/lib/suwayomi.client.ts`（`getSourceEgressForAdmin`）；本 fork 檔案：`src/app/api/admin/manga-sources/route.ts`（GET 附 `egress`）、`src/components/manga/MangaSourceManagerPanel.tsx`（`EgressBadge`）
+  `src/lib/suwayomi.client.ts`（`getSourceEgressForAdmin`）；本 fork 檔案：`src/app/api/admin/manga-sources/route.ts`（GET 附 `egress`）、`src/components/manga/MangaSourceManagerPanel.tsx`（`routeText`）
 - 資料來源：主機上的 Suwayomi 分流（`~/github/Suwayomi-Server-docker/egress/warp_route.py`，systemd `suwayomi-warp-route.timer`）每次更新路由後，
   把每個來源的出口寫進 Suwayomi source meta `moontv.egress`（JSON：`route`、`hosts[{host, route, directMs, warpMs}]`、`warpDown`、`updatedAt`）。MoonTVPlus 只讀不寫
 - 統計範圍是來源 `homeUrl` 的主站網域（含子網域）。圖片放在其他網域的 CDN 從分流只看得到主機、對應不到來源，不列入
-- 面板在語言旁顯示「WARP」「直連」「混合 WARP n/m」，WARP 不通時顯示「直連（WARP 不通）」；滑鼠停留列出每個主機的路由與最近一次測速
-- 只給管理員（源管理面板與下一條的 picker）：出口主機屬於基礎設施資訊，一般使用者的 `/api/manga/sources` 不帶這個欄位。讀 meta 失敗時列表照常顯示、只是沒有標示
-- 推荐頁換源 picker（`src/components/manga/MangaSourcePicker.tsx` 的 `egress` prop）在延遲旁顯示「WARP」「直连」「混合」，只有管理員看得到：
-  `src/app/api/manga/sources/route.ts` 依 cookie `role`（owner／admin）才讀 `getSourceEgressForAdmin`，回應的 `egress` 只含已套允許清單的來源，一般使用者不呼叫也不帶欄位；`src/app/manga/page.tsx` 轉交給 picker
+- 在後台的「管理漫畫來源」（`/admin?s=manga&p=sources`）顯示「WARP」「直連」「混合（N 個主機）」，WARP 不通時顯示「直連（WARP 不通）」；按下去開面板，列出每個主機走哪條線路
+- 只給管理員：出口主機屬於基礎設施資訊，一般使用者的 `/api/manga/sources` 不帶這個欄位。讀 meta 失敗時清單照常顯示、只寫「沒有資料」
+- `src/app/api/manga/sources/route.ts` 依 cookie `role`（owner／admin）才讀 `getSourceEgressForAdmin`，回應的 `egress` 只含已套允許清單的來源，一般使用者不呼叫也不帶欄位。現在的推薦頁不顯示線路，這個欄位前端沒有用到
 
 ## 12. 漫畫近期熱門（本日／本週／本月）
 
-- 新增：`src/lib/manga-hot-window.ts`（`findMangaHotWindows`、`matchMangaHotWindow`）、`src/lib/manga-hot-window.test.ts`；修改：`src/app/manga/page.tsx`（推荐類型在「热门」「最新」之間插入可用的時間窗）
+- 新增：`src/lib/manga-hot-window.ts`（`findMangaHotWindows`、`matchMangaHotWindow`）、`src/lib/manga-hot-window.test.ts`；修改：`src/app/manga/page.tsx`（榜單分頁在「熱門」「最新」之間插入可用的時間窗）
 - Suwayomi 沒有近期熱門，改從各來源自帶的 select／sort／group_select 推：選項名稱像「日排行／本週／今天／過去 24 小時」的就是時間窗，依 filter 順序取第一個命中的控制項
 - 選項本身沒有熱門字眼、且整個下拉只有時間（禁漫天堂「今天／这周／本月」）時，再配同群組（找不到就其他下拉）第一個熱門類選項（排行、熱門、人氣、點擊、瀏覽…）；「三日內／七日內」這類更新時間篩選不算
 - 目前有時間窗的來源：漫画柜、MyComic、禁漫天堂、哔咔漫画、Hanime1.me、Komiic、瓜子漫画、再漫画、嗶哩漫畫
-- 時間窗只存在 `filterSelections`（走 SEARCH）：跟著既有瀏覽狀態還原，不進網址；filter 恰好等於某個時間窗時 capsule 亮該時間窗，多選其他條件就改回顯示「已套用本源分类」提示
+- 時間窗只存在 `filterSelections`（走 SEARCH）：跟著既有瀏覽狀態還原，不進網址；filter 恰好等於某個時間窗時亮那個分頁，另外選了條件就列成可以拿掉的標籤
 
 ## 13. 漫畫閱讀器：雙擊放大、第一頁問上一話、即時進度
 
-- 新增：`src/components/manga/MangaZoomViewer.tsx`；修改：`src/app/manga/read/page.tsx`、`src/app/manga/detail/page.tsx`、`src/components/manga/MangaHistoryCard.tsx`、
+- 新增：`src/components/manga/MangaZoomViewer.tsx`；修改：`src/app/manga/read/page.tsx`、`src/app/manga/detail/page.tsx`、`src/app/manga/history/page.tsx`、
   `src/lib/manga-reader.ts`（`getPreviousMangaChapter`、`isMangaChapterInProgress`、`isMangaDoubleTap`、`getMangaZoomLayout`；`buildMangaReadHref` 的 `startAt: 'first' | 'last' | 'resume'`）、`src/lib/db.client.ts`（閱讀紀錄 POST 加 `keepalive`）
-- 雙擊放大：圖上單擊要等 300ms 雙擊時間窗才切換控制列；雙擊在全螢幕捲動層放大 2.5 倍，點到的位置留在手指下，用原生捲動拖曳；再雙擊、關閉鈕或 Esc 縮回原位。
+- 雙擊放大：圖上單擊（左右翻頁、中間開選單）要等 300ms 雙擊時間窗才生效；雙擊在全螢幕捲動層放大 2.5 倍，點到的位置留在手指下，用原生捲動拖曳；再雙擊、「縮回原本大小」、Esc 或返回鍵縮回原位。
   不在原頁面 transform —— 直式的捲動容器是 body（見第 9 節的 iOS 根捲動問題），頁碼追蹤也不受影響。
   閱讀區與每張圖都要 `touch-action: manipulation`：關掉瀏覽器自己的雙擊縮放，而 touch-action 只算到最近的捲動容器（每頁外框、水平容器）
 - 第一頁再往前：直式捲在最上面、其他模式在第一頁時，按上一頁／←／PageUp，或直式往下拉、水平往右滑超過 72px，就問要不要回上一話。
-  「上一话」帶 `startPage=last` 從最後一頁接著往回看，另有「从上一话第 1 页开始」；確定是第一話就不問
+  面板是 `src/app/manga/read/MangaReaderSheets.tsx` 的 `MangaPreviousSheet`：「回 X 最後一頁」帶 `startPage=last` 接著往回看，另有「從頭讀 X」；確定是第一話就不問
 - 即時進度：翻頁後 2 秒內寫入閱讀紀錄（原本 10 秒），切背景／離開時照舊立刻寫，POST 用 `keepalive` 讓 iOS 凍結頁面時也送得出去。
-  詳情頁有紀錄時「继续阅读」是主按鈕、「从第一话开始」次要；章節列表中讀到一半（還沒到最後一頁）的那一話點下去續讀，其他話與讀完的照舊從第 1 頁
+  介紹頁有紀錄時「接著讀」是主按鈕，「從頭讀」在「更多」裡；章節列表中讀到一半（還沒到最後一頁）的那一話點下去續讀，其他話與讀完的照舊從第 1 頁
 
 ## 14. 音樂：lxserver 部署（MoonTV 無程式改動；lxserver fork 有本機修改）
 
@@ -267,28 +268,32 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   - 起臨時測試容器（`docker run`）不會讀 compose：要自己加 `-e PROXY_ALL_ENABLED=true -e PROXY_ALL_ADDRESS=http://host.docker.internal:40000 --add-host host.docker.internal:host-gateway`，否則直連已被封的主機 IP，解析一律 `block ip`。啟動紀錄要看到 `Music SDK Proxy: Enabled`
 - 腳本失效時：在 lxserver 管理後台（`127.0.0.1:9527`）換源，或用 `POST /api/custom-source/import`（header `x-frontend-auth` = `.env` 的 `FRONTEND_PASSWORD`）匯入；新匯入預設停用，要再 `toggle`
 
-## 15. 音樂播放器無障礙與操作改善（2026-10-05 better-interface 評估）
+## 15. 音樂播放器：結構與必守（2026-12-25 重做）
 
-- 回主頁：頂欄右側常駐「首页」連結（原本要開抽屜滑到底）；抽屜項目改真連結，可中鍵開新分頁
-- 播放失敗一定提示：音源取不到時跳錯誤 toast（留到使用者關閉）、播放鈕回到「播放」；只在使用者要求播放時提示（`playIntentRef`），打開頁面還原上一首失敗不吵。
-  Chrome 觸發 audio `error` 前已把 `paused` 設回 true，不能用 `audio.paused` 判斷意圖。按播放時若 `audio.error` 存在就重新 `playSong`（重新解析），「稍後再試」才有效
-- 鍵盤／讀屏：迷你與大播放器的上一首／播放／下一首、關閉鈕、進度與音量滑桿都有名稱；封面縮圖是按鈕；大播放器、播放列表、抽屜是 dialog（焦點移入、Esc 關閉、焦點還原、背景 inert）；歌詞行不再移除焦點框
-- 背景 inert 用 `useLayoutEffect`：它的清理比所有 `useEffect` 早，`useOverlayFocus` 還焦點時按鈕已不是 inert（抽屜是子元件，passive effect 清理比父層早，換宣告順序沒用）
-- 減少動態效果：`music.css` 停掉唱片旋轉、緩衝條紋、轉圈與過渡；歌詞自動捲動改瞬間
-- 320px：迷你播放器右側（收藏、下載、循環、音量）窄於 `sm` 時收進大播放器，歌名不再被擠成 0 寬
-- `Toast.tsx`（全站共用，約 12 個頁面／元件在用）：`role`（錯誤 `alert`、其他 `status`）、關閉鈕名稱；**錯誤不自動消失**，`duration` 只作用於成功與提示（呼叫端的錯誤 toast 已拿掉失效的 `duration`）；隱藏後 `pointer-events-none`，沒傳 `onClose` 的 toast 不會留下看不見的擋點擊層
-- 未做（評估報告列為待辦）：小於 12px 的徽章字、`transition-all`、音樂頁沒有 `<h1>`、迷你播放器進度條只有 4px 高
+- 播放器掛在整個網站的最外層（`src/components/music/MusicHost.tsx`，在 `src/app/layout.tsx`），換頁不會停。進音樂頁、或上次有歌沒關掉（`musicDock`）才載入；電視版不主動載入
+- 結構：
+  - `src/components/music/player/MusicPlayer.tsx`：全站唯一的 `<audio>`，不能搬進頁面，否則換頁就斷
+  - `useMusicEngine.ts`：聲音、播放清單、進度、歌詞都在這裡，畫面只讀它；`useSound.ts` 是等化器與環境音；`logic.ts` 是可測的純邏輯（`logic.test.ts`）
+  - 畫面：小播放列 `MusicDock.tsx`、播放頁 `MusicNow.tsx`、播放清單 `MusicQueue.tsx`、設定與選單 `panels.tsx`、音效 `SoundPanel.tsx`
+  - 頁面在 `src/app/music/`，外框是 `src/components/music/MusicPage.tsx`；原本的抽屜與常駐側欄已經拿掉，導覽跟著全站
+- 頁面要播歌只呼叫 `src/lib/music/actions.ts`（`playMusicSong`、`playMusicList`、`playMusicLater`、`openMusicPlayer`…），要知道現在在播什麼用 `src/lib/music/now-playing.ts` 的 `useMusic`；不要自己建 `<audio>`
+- 按下去的當下就要呼叫播放，不能等網路回來才叫：手機瀏覽器會擋。還原上一首時不取音檔（`park`），所以打開頁面不出聲、來源失效也不會跳錯誤
+- 播放失敗一定提示：小播放列寫「播不出來，按這裡看怎麼辦」，播放頁給「播下一首」與「再試一次」；打開頁面還原上一首不算。
+  Chrome 觸發 audio `error` 前已把 `paused` 設回 true，不能用 `audio.paused` 判斷意圖，看引擎自己記的 `livePlaying`。`play()` 被拒絕時只處理 `NotAllowedError`（回到播放鈕），取不到音檔的由 `onError` 處理，兩邊都處理會提示兩次
+- 換音質拿不到就自動換回原本那種並提示，不把正在聽的歌弄停
+- 一次只有一個聲音：影片、聽書開始播時音樂要讓開（`src/lib/media-focus.ts`，加上監聽全頁 `<audio>`／`<video>` 的播放事件）；靜音的預覽不算
+- 覆蓋層的焦點與背景 `inert` 都在 `src/hooks/useOverlayFocus.ts` 同一個清理裡，先拿掉 `inert` 再還焦點。順序反過來、或拆成兩個 effect，焦點會還到還不能按的按鈕上，等於不見
+- 小播放列的高度由 `MusicDock.tsx` 量好寫進 `--dock-h`，貼在畫面底部的東西都要讓出來（第 25 節）
+- 減少動態效果：`src/styles/ui/music.css` 停掉唱片旋轉，歌詞自動捲動改成瞬間（`controls.tsx` 的 `Lyrics`）；其他動畫只寫在 `prefers-reduced-motion: no-preference` 裡
+- 提示（`src/components/ui/overlay.tsx` 的 `toast`，全站共用）：錯誤用 `role='alert'`、**不自動消失**，留到使用者關閉；其他用 `role='status'`，幾秒後消失；有「復原」的留到換頁。提示在面板打開時也要按得到（`data-toast` 不設 `inert`）
 
-## 16. 音樂：排行榜配色、常駐側欄、Media Session、CarPlay（2026-10-05）
+## 16. 音樂：排行榜配色、Media Session、CarPlay
 
-- 排行榜套面：原本整版同一個焦糖色，改成 `MUSIC_FACE_TONES` 6 色深色漸層依名次輪替（日夜共用），字一律 `text-music-chip`。
-  色相彼此差 40° 以上；2–5 欄格線相鄰兩張一定不同色、色相差 40° 以上（2 欄 50°）。實測榜名 7:1 以上、目錄號 5.4:1 以上
-- 音源下拉：選項文字在暗色主題沒有 `dark:` 色，墨色壓在深底上看不見；`MUSIC_MENU_ITEM` 補 `dark:text-music-night-ink`
-- 常駐側欄：寬度 ≥1024px 時漢堡鈕切換「固定在左側」，記在 `moontv_music_sidebar_pinned`；窄螢幕照舊開抽屜（不記）。
-  常駐版不是 dialog：沒遮罩、不搶焦點、點導覽不收起；其他覆蓋層開著時一樣設 inert
-- Media Session：鎖定畫面、耳機線控、CarPlay「正在播放」顯示歌名、歌手、專輯、封面，上一首／下一首可切歌。
-  處理器只註冊一次、經 ref 取最新函式；`play`／`pause` 同時看 `isPlaying` 與 audio 本身（系統中斷不會改到 `isPlaying`）。
-  **規格沒有歌詞欄位**，鎖定畫面與車機不會顯示歌詞
+- 排行榜封面：`src/components/music/Sleeve.tsx` 的 `ChartSleeve`，6 色依名次輪替（`src/styles/ui/music.css` 的 `.ui-mu-o0`～`.ui-mu-o5`，數量是 `src/lib/music/browse.ts` 的 `TONES`），不跟著網站配色變。
+  榜名用白字，對六個底色都在 6.4:1 以上（照色碼算）；換色時要重算
+- Media Session（`useMusicEngine.ts`）：鎖定畫面、耳機線控、CarPlay「正在播放」顯示歌名、歌手、專輯、封面，上一首／下一首可切歌。
+  輪到音樂出聲時才註冊處理器，經 ref（`latest`）取最新函式；瀏覽器沒有的鍵會丟錯，每個都要包 try／catch；來電、拔耳機造成的暫停由 audio 的事件同步回畫面。
+  關掉小播放列或被別的聲音搶走時清掉，鎖定畫面才不會留著舊歌名。**規格沒有歌詞欄位**，鎖定畫面與車機不會顯示歌詞
 - CarPlay（網頁做不到，走原生 Subsonic App）：
   - lxserver 內建 Subsonic（`/rest`），用 `tailscale serve --bg --http=4533 --set-path=/rest http://127.0.0.1:9527/rest` 只開這一段給 tailnet（沒開 funnel）。要用主機名 `http://workspace-baota-1.taile8961b.ts.net:4533`，用 IP 會 404；拆掉：`tailscale serve --http=4533 off`
   - 根路徑 `/` 另外掛 `tailscale serve --bg --http=4533 --set-path=/ "text:lxserver Subsonic endpoint is at /rest"`：Amperfy 登入前會先 GET 伺服器網址本身，回 400 以上（401 除外）就直接「Login failed … 404」。
@@ -305,7 +310,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 ## 17. 圖片懶載入在 Safari 生效、網路失敗提示（2026-10-11）
 
-- 修改上游：`src/components/ProxyImage.tsx`（`<img>` 的 `loading`、`decoding` 寫在 `{...props}` 與 `src` 前面）、`src/app/manga/read/page.tsx`（頁面清單與章節列表的網路失敗訊息、頁面清單失敗時的「重试」）、
+- 修改上游：`src/components/ProxyImage.tsx`（`<img>` 的 `loading`、`decoding` 寫在 `{...props}` 與 `src` 前面）、`src/app/manga/read/MangaReadStates.tsx`（`MangaReadFail`：頁面清單失敗時說原因、「再試一次」，下面列其他也有這一部的來源）、
   `src/lib/db.client.ts`（`handleDatabaseOperationFailure` 遇網路錯誤顯示「网络连接中断，同步失败」）；新增 `src/components/ProxyImage.test.tsx`
 - 起因：包子漫畫把單行本夾在話中間（轉生成蜘蛛又怎樣！第76話 → 第11卷 174 頁 → 第77話）。WebKit 在寫入 `src` 的當下就決定要不要延後載入，React 18 依 props 順序寫屬性，
   `loading` 排在 `src` 後面時 iPhone 上所有 `loading="lazy"` 都無效：一進單行本就同時發出 174 張圖片請求（Suwayomi 第一次抓每秒約 2 張），
@@ -313,7 +318,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 必守：`ProxyImage` 的 `loading` 要是 `<img>` 第一個寫入的屬性；`ProxyImage.test.tsx` 擋這個退回
 - 副作用：全站 `ProxyImage` 在 iPhone 上也變成真正的懶載入，畫面外（含水平捲動列）的封面捲到才抓
 - 實測（2026-10-11，Playwright WebKit 26.0、iPhone 13 模擬、水平模式、正式資料）：進第11卷 8 秒內，舊版請求 174/174 張圖（2.6 秒內全發），修正版 6 張（第 1–6 頁）；
-  修正版從章節列表換第77話，頁面清單 0.3 秒、第一張圖 0.5 秒回來；頁面清單請求被中斷時顯示「网络连接中断，没能取得本话页面」與「重试」，恢復後按重試 0.6 秒出圖
+  修正版從章節列表換第77話，頁面清單 0.3 秒、第一張圖 0.5 秒回來；頁面清單請求被中斷時顯示「网络连接中断，没能取得本话页面」與「重试」，恢復後按重試 0.6 秒出圖（現在的字是「網路斷了，圖沒有載下來。」與「再試一次」）
 - 測試注意：WebKit 的 `keepalive` fetch（閱讀紀錄 POST 都帶）與 `sendBeacon` 不經過 Playwright `route`，攔截擋不住寫入。
   用正式 kvrocks 跑會改到站長的 `u:<帳號>:manga:history` 與 `activity_log:<帳號>`（Kvrocks WAL `db/*.log` 留有最近寫入的原值可還原）。
   改用拋棄式 kvrocks：`docker run -d --name kvrocks-e2e --network moontvplus_default -p 127.0.0.1:6667:6666 apache/kvrocks:latest`，
@@ -322,9 +327,9 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 ## 18. 下一話遇到夾在話中間的單行本先問（2026-10-11）
 
-- 本 fork 檔案：`src/lib/manga-reader.ts`（`isMangaVolumeChapter`、`getMangaVolumeSkipTarget`，測試在 `manga-reader.test.ts`）；修改：`src/app/manga/read/page.tsx`（`askBeforeVolume`、單行本彈窗）
+- 本 fork 檔案：`src/lib/manga-reader.ts`（`isMangaVolumeChapter`、`getMangaVolumeSkipTarget`，測試在 `manga-reader.test.ts`）；修改：`src/app/manga/read/page.tsx`（`goNextChapter`）、`src/app/manga/read/MangaReaderSheets.tsx`（`MangaVolumeSheet`）
 - 單行本判斷看名稱：「第11卷」「第 3 冊」「Vol.2」「单行本」；名稱同時寫了話數（「第11卷 第77話」「Vol.3 Ch.20」）是一般章節
-- 只在「正在看話、下一個是單行本、後面還有話」時問：章末與讀完彈窗的「下一话」改開彈窗，選「跳到第N話」（主按鈕，跳過連續的單行本）、「看单行本」或「留在本话」，Suwayomi 知道頁數時顯示「共 N 页」。
+- 只在「正在看話、下一個是單行本、後面還有話」時問：按下一話改開「下一個是單行本」面板，選「跳過，讀第 N 話」（主按鈕，跳過連續的單行本）、「看單行本」或「留在這一話」，Suwayomi 知道頁數時顯示「共 N 頁」。
   正在看單行本時照舊直接進下一個（連著看單行本不必每卷被問）；章節列表點選不問
 - 實測（2026-10-11，WebKit 26.0、iPhone 13 模擬、水平模式、拋棄式 kvrocks）：第76話章末按「下一话：第11卷」跳出「第11卷（共 174 页）是单行本」，Esc 可關；選跳到第77話後第11卷的圖片請求 0 張；
   第11卷章末直接進第77話、第75話直接進第76話，都不問
@@ -334,37 +339,37 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 新增：`src/components/manga/MangaSafeMode.tsx`、`src/app/api/manga/safe-mode/route.ts`、`src/lib/permissions.test.ts`、`migrations/016_manga_adult.sql`、`migrations/postgres/016_manga_adult.sql`；
   修改：`src/lib/manga.types.ts`（`MangaAdultView`、`isAdultSourceName`、`isAdultMangaSource`）、`src/lib/suwayomi-errors.ts`（`MangaSafeModeError`）、`src/lib/permissions.ts`（`getMangaAdultView`）、
   `src/lib/suwayomi.client.ts`（`adult` 參數、`getAdultSourceIds`）、`src/app/api/manga/_utils.ts`（`getMangaViewer`、`hideAdultRecords`、`rejectAdultRecord`）與其他漫畫路由、排程、通知、
-  `src/app/api/admin/user/route.ts`、`src/app/admin/page.tsx`、`src/app/layout.tsx`、`src/app/manga/layout.tsx`、`src/lib/db.client.ts`、`src/lib/manga-source-groups.ts`、`src/components/manga/{MangaLayout,MangaSourceManagerPanel}.tsx`、
+  `src/app/api/admin/user/route.ts`、`src/components/admin/users.tsx`、`src/app/layout.tsx`、`src/app/manga/layout.tsx`、`src/lib/db.client.ts`、`src/lib/manga-source-groups.ts`、`src/components/manga/MangaSourceManagerPanel.tsx`、`src/components/account/SafeModeRow.tsx`、
   `src/app/manga/{detail,read,shelf,history,search}/page.tsx`、使用者存儲（見上方衝突熱檔表）
-- 成人源：Suwayomi 標 NSFW，或名稱含 23 個關鍵字之一（`ADULT_SOURCE_MARKERS`：禁漫、紳士、哔咔、wnacg…）。源管理面板的「成人」徽章與分類用同一個 `isAdultMangaSource`
-- 誰看得到：預設看不到；站長（`USERNAME`）永遠看得到；其他人（含管理員）要在「用户管理」的「成人漫画」開關逐一開放（`setMangaAdult`，管理員改其他管理員要站長）
+- 成人源：Suwayomi 標 NSFW，或名稱含 23 個關鍵字之一（`ADULT_SOURCE_MARKERS`：禁漫、紳士、哔咔、wnacg…）。後台來源清單的「成人」標示與分類用同一個 `isAdultMangaSource`
+- 誰看得到：預設看不到；站長（`USERNAME`）永遠看得到；其他人（含管理員）要在後台使用者的「成人漫畫」開關逐一開放（`setMangaAdult`，管理員改其他管理員要站長）
 - 檢視狀態 `getMangaAdultView`：`none`（沒開放、被封禁、讀不到使用者資料）、`shown`、`hidden`（已開放且開著安全模式）。
-  localstorage 模式一律 `shown`，沒有安全模式：前端不顯示盾牌，`PUT /api/manga/safe-mode` 回 400
+  localstorage 模式一律 `shown`，沒有安全模式：畫面上不給開關（`src/app/manga/layout.tsx` 傳 `none`），`PUT /api/manga/safe-mode` 回 400
 - 伺服器端把關：沒開放的人拿到一般的「所选来源不可用或已被管理员停用」（403），看不出是成人源；安全模式拿到 403 `code: 'safe_mode'`，
-  詳情／閱讀頁顯示「这部漫画在安全模式下不显示。」與「关闭安全模式」。來源清單、推薦、篩選、搜尋、詳情、章節、圖片代理、章節摘要全部經過 `assertSourceAllowed`
+  介紹頁／閱讀器顯示「這部漫畫在安全模式下不顯示」（`MANGA_SAFE_MODE_MESSAGE`）與「關閉安全模式」。來源清單、推薦、篩選、搜尋、詳情、章節、圖片代理、章節摘要全部經過 `assertSourceAllowed`
 - 書架、歷史、漫畫更新通知在讀取時略過成人源（`hideAdultRecords` 對照 `getAdultSourceIds`，清單含被全站停用的源），資料不刪，開放或關掉安全模式後原樣回來；
   寫入成人源回 403。成人源 id 從沒取到過時書架／歷史回 503、通知藏起全部漫畫更新（寧可讀不到也不露出）
 - 排程：沒開放或開著安全模式的人，成人源的書架項目整個略過，不抓詳情、不發通知、不寄信
-- 安全模式：漫畫頂欄的盾牌按一下就開；關閉要在確認框按「关闭安全模式」（初始焦點在「取消」，Esc 關閉）。記在帳號（`mangaSafeMode`），所有裝置與排程一起生效；
+- 安全模式：開關在書架與紀錄頁標題右邊（`MangaSafeModeButton`）、推薦頁的來源面板、帳號頁（`SafeModeRow.tsx`）。開是按一下就生效，先在 `<html>` 標 `mgHide` 把內容藏起來、不等伺服器；關要先問一次。記在帳號（`mangaSafeMode`），所有裝置與排程一起生效；
   切換後清掉 `MANGA_BROWSE_STATE_KEY`、`MANGA_SEARCH_STATE_KEY` 並整頁重載
-- 必守：盾牌狀態與詳情／閱讀頁標題由 `src/app/manga/layout.tsx`（server component）算好、用 `adultView` prop 傳給 `MangaLayout`，首屏就定、不閃也不跳動。
-  改回掛載後才讀的話，安全模式下網址裡的書名會先顯示在頂欄。前端的書架與閱讀紀錄快取帶 `view`，狀態不同視為未命中
+- 必守：檢視狀態由 `src/app/manga/layout.tsx`（server component）算好，經 `MangaAdultViewProvider` 傳下去（`useMangaAdultView`），首屏就定、不閃也不跳動。
+  改回掛載後才讀的話，安全模式下網址裡的書名會先顯示在畫面上。介紹頁的標題固定寫「漫畫介紹」，閱讀器在安全模式下不寫書名，也是同一個理由。前端的書架與閱讀紀錄快取帶 `view`，狀態不同視為未命中
 - 部署：D1／Postgres 要先跑 migration 016（`manga_adult`、`manga_safe_mode`），沒跑的話 `getUserListV2` 失敗、用戶列表變空
 - 已知限制：同一部還沒快取的成人漫畫，`none` 與 `shown` 的人幾乎同時打開詳情或同一話時，共用的那一發依先到的人驗權，`shown` 的人可能拿到一次 403，重試即可
 - 實測（2026-10-31，拋棄式 kvrocks＋正式 Suwayomi 的 50 個 zh 源：一般 20、混合 14、成人 16）：站長與已開放者看到 50 個源，未開放的使用者與管理員 34 個；
   開安全模式後 34 個，成人源的篩選、詳情、章節、圖片、章節摘要回 `safe_mode`，書架／歷史／通知只剩一般源，未讀數跟著減；排程只替站長產生成人漫畫更新通知，安全模式帳號的書架項目沒被處理；
-  頁面上盾牌首屏 HTML 就帶 `aria-pressed`，320px 寬只剩圖示、不溢出
+  頁面上盾牌首屏 HTML 就帶 `aria-pressed`，320px 寬只剩圖示、不溢出（頂欄盾牌已由上面列的開關取代）
 
 ## 20. 漫畫搜尋同名合併、書架看各來源話數（2026-12-25）
 
 - 新增：`src/lib/manga-title-key.ts`、`src/components/manga/MangaVersionSheet.tsx`、`src/app/api/manga/versions/route.ts`；
   修改：`src/app/manga/{search,shelf}/page.tsx`、`src/lib/manga-search-view.ts`（`groupResultsByTitle`、`sortMangaWorks`）、`src/lib/suwayomi.client.ts`（`findSameTitleManga`、`toMangaSearchItem`）、
-  `src/components/manga/MangaSourceSheet.tsx`（來源搜尋與分類改成選用的 `filter`）、`src/lib/manga-reader.ts`（換源連結帶 `view=all`）、`src/lib/danmaku/traditional-to-simplified.ts`（改載 `opencc-js/t2cn`，字典相同、小很多）、`mocks/suwayomi/catalog.mjs`
-- 搜尋頁三選一：「全部列出／同名合并／依来源」，預設同名合併，記在 `mangaSearchView`。從「换源」連結（`view=all`）進來時這一次固定全部列出，不改寫記住的排法
+  `src/components/manga/MangaSwapSheet.tsx`（書架、紀錄、介紹頁共用的「換來源」）、`src/lib/manga-reader.ts`（`buildMangaAlternateSearchHref` 帶 `view=all`）、`src/lib/danmaku/traditional-to-simplified.ts`（改載 `opencc-js/t2cn`，字典相同、小很多）、`mocks/suwayomi/catalog.mjs`
+- 搜尋頁三選一：「同名合併／依來源／全部列出」，預設同名合併，記在 `mangaSearchView`。從「重新找全部來源」（`view=all`）進來時這一次固定全部列出，不改寫記住的排法
 - 搜尋頁同名的定義是 `mangaTitleKey`（書架找其他來源較寬，見第 22 節）：不分簡繁、全半形、大小寫、空白與標點；卷數、季數、副標題、譯名不同不併；作者不同仍併，清單列出作者供分辨
 - 卡片用書架裡的版本，沒有就用最先回應的；畫到畫面上之後整次搜尋不換（`leadKeysRef`），被來源篩選排除時才暫用剩下的第一個。相關度同分照到達順序，不用話數決勝，否則話數補到時卡片會換位置
-- 封面右下角的按鈕開來源清單；打開才逐筆補查還沒有話數的版本（同時 4 筆，對齊伺服器 `FETCH_CHAPTERS_CONCURRENCY`），列的順序不動。書籤只收藏那一列，移出後再收藏回來保留最愛與進度；收藏的是別的版本時，卡片按鈕顯示「已收藏X版」並改成打開清單
-- 書架「看各来源」查 `/api/manga/versions`：只讀 Suwayomi 自己存過的作品，不向來源網站搜尋，所以只列得出以前搜尋或瀏覽時出現過的版本；清單底部可改走完整搜尋。
+- 卡片下面的「N 個來源」按鈕開來源清單（`MangaVersionSheet`）；打開才逐筆補查還沒有話數的版本（同時 4 筆，對齊伺服器 `FETCH_CHAPTERS_CONCURRENCY`），列的順序不動。「加入書架」只收那一列，移出後再加回來保留最愛與進度；書架上已有任何一個版本時，卡片標「已在書架」
+- 書架「換來源」查 `/api/manga/versions`：只讀 Suwayomi 自己存過的作品，不向來源網站搜尋，所以只列得出以前搜尋或瀏覽時出現過的版本；清單底部的「重新找全部來源」改走完整搜尋。
   權限跟著 `getSources()` 的允許清單與成人源規則，資料庫裡有已停用來源的作品，不可省略這層過濾
 - 實測（2026-12-25，正式 Suwayomi 約 3 萬筆作品、48 本書架書名）：每次查詢 70–250 ms，27 本找得到兩個以上來源，最多 22 個
 
@@ -372,8 +377,8 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 - 新增：`src/app/api/manga/shelf/stale/route.ts`；
   修改：`src/lib/manga-shelf.ts`（`findStaleShelf`、`staleSubtitle`、`stale` 分頁）、`src/lib/suwayomi.client.ts`（`getChapterFetchTimes`）、`src/lib/db.client.ts`（`fetchStaleMangaShelf`）、
-  `src/app/manga/shelf/page.tsx`、`src/components/MangaCard.tsx`（`invalid`）、`mocks/suwayomi/catalog.mjs`（ID `20002` 模擬被關閉的作品）
-- 連續 3 天（`STALE_AFTER_MS`）讀不到章節的書：封面變暗寫「已失效」、話數那行改紅字「MM-DD 后读不到」，分頁列最後多「已失效（N）」；沒有失效的書就沒有這個分頁。卡片與其他按鈕照常可用，不自動移除也不換來源
+  `src/app/manga/shelf/page.tsx`、`mocks/suwayomi/catalog.mjs`（ID `20002` 模擬被關閉的作品）
+- 連續 3 天（`STALE_AFTER_MS`）讀不到章節的書：話數那行改紅字「MM-DD 後讀不到」，分頁列最後多「連不上」；沒有失效的書就沒有這個分頁。書與其他按鈕照常可用，不自動移除也不換來源
 - 依據是 Suwayomi 的 `chaptersLastFetchedAt`（只有成功才更新，每小時的書架檢查會推進它）。不寫進書架項目：項目會被瀏覽器整包存回，算出來的狀態會變成舊資料
 - 和「書架上最近一次成功」比，不和現在比；最近一次成功也超過 3 天就整架不標，避免 Suwayomi 掛掉或排程停擺時全部誤標。剛收藏的書從收藏時間起算
 - 查詢 ID 為空時不可送出：Suwayomi 把空的 `in` 當成沒有條件，會回傳整個資料庫
@@ -385,9 +390,9 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 - 新增：`src/lib/manga-alternative.ts`；
   修改：`src/lib/manga-title-key.ts`（`mangaTitleNames`、`isSimilarMangaTitle`、`mangaTitleFragments`）、`src/lib/suwayomi.client.ts`（`findSameTitleManga` 多收 `excludeKey`、改回 `{versions, similar}`）、
-  `src/app/api/manga/versions/route.ts`、`src/lib/db.client.ts`（`fetchMangaVersions`）、`src/app/manga/shelf/page.tsx`（`StaleCover`）、`src/components/MangaCard.tsx`、`src/components/manga/MangaVersionSheet.tsx`、`mocks/suwayomi/catalog.mjs`（支援巢狀 `or`／`and`）
-- 失效的書在封面「已失效」下面多一顆「改看 來源 · N 话」，按了只打開那個來源的詳情頁，不改書架、不搬進度。找不到就和原本一樣
-- 找書分兩層，只用在書架（推薦與「看各来源」清單），搜尋頁的合併仍只認 `mangaTitleKey`：
+  `src/app/api/manga/versions/route.ts`、`src/lib/db.client.ts`（`fetchMangaVersions`）、`src/app/manga/shelf/page.tsx`（`StaleHelp`）、`src/components/manga/MangaVersionSheet.tsx`、`mocks/suwayomi/catalog.mjs`（支援巢狀 `or`／`and`）
+- 失效的書下面多一顆「改看<來源>　N 話」，按了只打開那個來源的介紹頁，不改書架、不搬進度
+- 找書分兩層，只用在「換來源」清單與失效書的推薦，搜尋頁的合併仍只認 `mangaTitleKey`：
   1. 同名：拿掉括號註記（作者、漢化組、版本），再以 `|`、`/` 分開，任一個名字相同。第幾季、第幾話、上下集、外傳等註記不拿掉；拿掉後不到 3 個漢字／假名、總長也不到 8 的名字不算
   2. 一本同名的都沒有，才找書名相近的：連續 5 個漢字相同，且二字詞重疊一半以上。續集也會符合，所以標「可能是同一部」請使用者自己看封面確認
 - 推薦前確認讀得到章節：6 小時內讀到過的直接採用，其餘照已知話數挑前 3 個當場問，取話數最多的。只看章節清單，不保證每張圖都在
@@ -398,46 +403,148 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 - 修改：`src/lib/manga-alternative.ts`（`planMangaShelfSwap`、`applyMangaShelfSwap`、`undoMangaShelfSwap`）、`src/lib/db.client.ts`（`fetchMangaShelfItem`）、
   `src/app/manga/shelf/page.tsx`、`src/app/manga/detail/page.tsx`
-- 從失效的書按推薦、或從它的「看各来源」清單打開別的來源時，詳情頁的「加入书架」變成「换掉失效的那本」；換好後同一頁可以「复原」，離開就沒有了。沒有失效的書、從其他地方進來的詳情頁都和原本一樣
+- 從失效的書按推薦、或從它的「換來源」清單打開別的來源時，介紹頁最上面多一塊「書架上的那本連不上了」與「書架換成這一本」；換好後的提示可以「復原」，離開這頁就沒有了。沒有失效的書、從其他地方進來的介紹頁都和原本一樣
 - 要換掉哪一本放在 `returnTo` 裡（`/manga/shelf?replace=<sourceId+mangaId>`）：它本來就會跟著進閱讀器再回來，所以先試讀再換也可以，不必改閱讀器
 - 先存新的、成功才移出失效的。兩本都先等還在路上的收藏／移出做完，再直接問伺服器，不看瀏覽器快取：斷線時沒存成功的書會留在快取裡，當真的話會跳過儲存就刪掉舊的。失敗重試沿用第一次的快照，之後復原才會完全回到換之前；快照記著帳號，換了帳號就不寫
 - `fetchWithAuth` 遇到非登入問題的 401 會照常回傳，書架的讀、存、刪另外檢查 `res.ok`（`fetchMangaShelfApi`），才不會沒存好就刪舊的
-- 帶過去的：最愛、「已读 第 N 话」文字、書架位置（舊的排序時間寫進 `updateTime`，收藏時間用現在的，失效才會從換的那天起算）。不帶舊來源的章節 ID，也不自動對應話數：各來源切法不同（實例：讀到第 11 話，新來源第 3 話後直接是第 12 話；「第 05 卷」和第 5 話的編號都是 5）
+- 帶過去的：最愛、讀到哪一話的文字、書架位置（舊的排序時間寫進 `updateTime`，收藏時間用現在的，失效才會從換的那天起算）。不帶舊來源的章節 ID，也不自動對應話數：各來源切法不同（實例：讀到第 11 話，新來源第 3 話後直接是第 12 話；「第 05 卷」和第 5 話的編號都是 5）
 - 新的早就在書架上時，它的進度不動，只在失效那本是最愛時補上最愛
-- 已知限制：失效那本若還有未讀提示，換過去後歸零，會離開置頂區；和別本更新時間完全相同時，兩本前後可能互換。閱讀歷史的舊紀錄不動。每小時的書架檢查用開始時的書架整筆寫回，剛好同時移出的書可能又出現（「移出书架」本來就有同樣情況）；讀不到章節的書會跳過，但伺服器還留著舊章節快取時例外
+- 已知限制：失效那本若還有未讀提示，換過去後歸零，會離開置頂區；和別本更新時間完全相同時，兩本前後可能互換。閱讀歷史的舊紀錄不動。每小時的書架檢查用開始時的書架整筆寫回，剛好同時移出的書可能又出現（「移出書架」本來就有同樣情況）；讀不到章節的書會跳過，但伺服器還留著舊章節快取時例外
 
 ## 24. 沒有推薦的失效漫畫自動去各來源找（2026-12-25）
 
 - 修改：`src/lib/manga-alternative.ts`（`searchMangaAlternative`；`findMangaAlternative` 改回 `none`／`unconfirmed`）、`src/lib/manga-title-key.ts`（`mangaBareTitle`）、`src/app/manga/shelf/page.tsx`、
   `src/app/api/manga/shelf/stale/route.ts`（多回 `searched`、新增 POST）、`src/app/api/manga/sources/route.ts`（多回 `adult`）、`src/lib/db.client.ts`（`fetchStaleMangaShelf`）
 - 第 22 節的推薦只看以前搜到過的作品。失效又沒有推薦的書，打開書架時在背景用現有的 `/api/manga/search` 去各來源搜尋；Suwayomi 會記住搜到的作品，所以搜完再照第 22 節查一次就有推薦，沒有另一套比對
-- 封面「已失效」下面會寫「正在其他来源找…」，找完沒有就寫「其他来源也没有」。只推薦，不自動換書；已有推薦的（含「可能是同一部」）不搜
+- 那本書下面會寫「正在其他來源找…」，找完沒有就寫「其他來源也沒有，書會先留著」。只推薦，不自動換書；已有推薦的（含「可能是同一部」）不搜
 - 一次只找一本、一批 5 個來源，和推薦的查詢分開排，不擋其他書的推薦。離開書架或那本被移出書架，就不再查下一批（已送出的那批會跑完）
 - 查的範圍和搜尋頁預設一樣：預設語言、看得到的啟用來源，最多到管理員設的上限；不含失效的那個來源
 - 先搜拿掉括號註記的書名，沒有才搜完整書名：有的來源只認完整寫法（實例：前者找到 1 個來源，後者 2 個）。書名沒有註記就只搜一輪
-- 每個關鍵字的整輪至少要有一個來源成功才算查完；搜尋途中斷線、來源全部失敗、拿不到來源清單或上限時，不寫「也没有」、也不記成找過。部分來源失敗是常態（實測 50 個來源固定有 10～12 個失敗或逾時），所以寫「也没有」時仍可能剛好漏掉
-- 有同名作品但當下問不到讀不讀得到時，封面只寫「已失效」；搜尋已經做完，仍記成找過，否則永久讀不到的候選會讓每次打開書架都重搜
+- 每個關鍵字的整輪至少要有一個來源成功才算查完；搜尋途中斷線、來源全部失敗、拿不到來源清單或上限時，不寫「也沒有」、也不記成找過。部分來源失敗是常態（實測 50 個來源固定有 10～12 個失敗或逾時），所以寫「也沒有」時仍可能剛好漏掉
+- 有同名作品但當下問不到讀不讀得到時，寫「現在問不到其他來源，書會先留著」；搜尋已經做完，仍記成找過，否則永久讀不到的候選會讓每次打開書架都重搜
 - 查完的書 7 天內不重搜，換裝置也算：記在伺服器的 `manga:alternative:searched:<帳號>`（`getGlobalValue`），每個帳號一份，不讓別人的操作影響自己，刪除帳號時一起刪（`src/lib/db.ts` 的 `deleteUserV2`）。每次打開書架仍會先查已知作品，所以自己搜到的隨時會變成推薦
 - 安全模式開、關分開記（開著時只查得到一部分來源）；記錄時和開始搜尋時不同就不記
 - 已知限制：兩台裝置或兩個書架分頁同時開著會各找一次；沿用第 22 節「只當場確認前 3 個」的規則，新找到的排在第 4 個以後就可能沒推薦
+
+## 25. 整站新介面（2026-12-25）
+
+前台、電視版、後台都換成同一套畫面。這一節寫東西放在哪、加新功能要接哪裡、哪些事不能改回去。
+
+### 結構
+
+| 位置 | 管什麼 |
+|---|---|
+| `src/components/ui/` | 共用元件：`base.tsx`（`Btn`、`Act`、`Tabs`…）、`content.tsx`（`Sec`、`Poster`、`List`、`Empty`…）、`form.tsx`（`Sw`、`Field`、`Sel`…）、`overlay.tsx`（`Sheet`、`toast`、`confirmBox`、`askBox`）。新畫面先用這裡的，不要另外做一顆按鈕或一種面板 |
+| `src/styles/ui/` | 樣式。`kit.css` 全站載入，其他一區一檔、由那一區引入。class 一律 `ui-` 開頭；顏色只用變數，換配色才會跟著變；手機和電腦的分界只有 `@media (min-width: 900px)` |
+| `src/styles/palettes.ts`、`src/lib/appearance.ts`、`src/lib/appearance-boot.ts` | 配色與字的大小，畫面出現前就套好，不會先閃一次預設的 |
+| `src/components/PageLayout.tsx` | 每一頁的外框：頂欄、左側選單、底部五格、返回 |
+| `src/components/shell/` | `nav.ts` 是全站去處的唯一清單；`RootJobs.tsx` 是換頁也要一直在的小事（狀態列顏色、未讀通知、設定同步）；`UpdateNotice.tsx` 是網站更新的提示 |
+| `src/components/SiteProvider.tsx` | 站台開了哪些功能、這個人能不能用，伺服器算好才送出（`useSite`）。金鑰不能放進來：TMDB 只給有沒有填，不給金鑰本身 |
+| `src/lib/layers.ts` | 返回鍵與面板（見下面必守） |
+| `src/lib/play-link.ts`、`src/lib/play-panel.ts`、`src/lib/film.ts`、`src/lib/downloads.ts` | 播放網址、播放頁面板的資料、影片資料、下載，各頁共用 |
+| `src/components/{film,home,detail,search,play,watch-room,music,manga,books,settings,account,admin,tv}/` | 各區自己的畫面 |
+| `src/app/login/frame.tsx` | 登入、註冊、離線、出錯等頁的外框（`EntryFrame`） |
+
+`src/app/layout.tsx` 的掛載順序：`TopProgressBar` → `ActivityLogger` → `RouteScrollReset` → `TokenRefreshManager` → `TraditionalChineseProvider` → `SiteProvider`（裡面是 `WatchRoomProvider`、`DownloadProvider`、各頁內容、`RootJobs`、`MusicHost`、`UiHost`、`UpdateNotice`）。
+`MusicHost` 要用到站台功能與觀影室的狀態，不能搬到這兩層外面。
+
+### 上游的畫面檔在這裡變成什麼
+
+左邊是上游的元件名，本 fork 都已刪；衝突時照樣刪，要它的新功能就改右邊。完整清單用 `git diff --diff-filter=D --name-only $(git merge-base HEAD upstream/main) HEAD -- src` 查。
+
+| 上游 | 現在 |
+|---|---|
+| UserMenu、PersonalCenterPanel、EmailSettingsPanel、DeviceManagementPanel | `src/components/settings/`、`src/app/account/`、`src/components/account/` |
+| Sidebar、MobileHeader、MobileBottomNav、BackButton、ThemeToggle | `src/components/PageLayout.tsx`、`src/components/shell/nav.ts` |
+| Toast、ConfirmDialog、Drawer、MobileActionSheet | `src/components/ui/overlay.tsx` |
+| DoubanSelector、MultiLevelSelector、WeekdaySelector、CapsuleSwitch、BangumiScheduleTimeline | `src/app/douban/page.tsx`、`src/components/film/` |
+| FavoritesPanel、PlayRecordsPanel | `src/app/mine/`（收藏與紀錄） |
+| NotificationPanel、VersionPanel、UpdateNotification | `src/app/notifications/`、`src/app/account/about/`、`src/components/shell/UpdateNotice.tsx` |
+| DownloadPanel、DownloadManagementPanel、OfflineDownloadPanel | `src/app/downloads/`、`src/components/DownloadBubble.tsx` |
+| MusicClient 與 music 的其他舊元件 | `src/components/music/player/`、`src/app/music/` |
+| BooksLayout、media 資料夾 | `src/components/books/BooksPage.tsx`、`src/app/books/` |
+| 內建主題（舊的 themes.ts） | `src/styles/palettes.ts`；`src/app/api/theme/css/route.ts` 只剩站長自己寫的 CSS |
+| 合併 class 的 cn | 已刪，上游新檔用到時改成 `clsx` |
+
+### 加東西要改哪裡
+
+- 配色：在 `src/styles/palettes.ts` 的 `PALETTES` 加一筆就好，設定與後台的選單會自己多一個。`id` 會存進每個人的瀏覽器，定了不要改。要用新字型先把檔案放進 `src/app/fonts/`、加進 `src/app/fonts.ts`。
+  加完跑 `src/styles/palettes.test.ts`，它檢查深淺兩色每一組字和底的對比，看不清楚的過不了
+- 新的一頁：外框用 `PageLayout`；去處在 `nav.ts` 的 `ITEMS` 加一筆，再放進 `useNav` 的分組，「更多」與左側選單才會出現。字直接寫台灣繁體
+- 新的本地設定：`src/components/settings/settings.ts` 的 `buildDefaults` 寫一開始的值，要跟著帳號走再加進 `LOCAL_SETTINGS_KEYS`
+- 新的後台設定：頁面登記在 `src/components/admin/frame.tsx`，並在 `src/components/admin/find-index.ts` 補一列，不補的話「找設定」找不到
+- 上游新加的播放參數：放進 `src/lib/play-link.ts` 的 `playHref`，卡片、紀錄、詳情的播放連結都從那裡來。
+  另外自己組網址的有觀影室（`src/components/watch-room/room.ts`、`src/hooks/usePlaySync.ts`）、推播（`src/lib/web-push.ts`）、貼網址（`src/lib/direct-play.ts`），要一起看
+
+### 網址
+
+面板以外的狀態都寫在網址上，重新整理、返回、分享才會停在同一個地方。
+
+- `/mine` 是紀錄，`/mine?tab=fav` 是收藏；上游若又用面板開收藏或紀錄，改連到這裡
+- `/settings` 與 `/settings/<頁>`：`look`、`play`、`lang`、`danmaku`、`home`、`down`、`mail`、`source`、`backup`；認不得的回 `/settings`
+- `/account` 與 `/account/<頁>`：`profile`、`devices`、`password`、`tv`、`tv/remote`、`apps`、`about`
+- `/admin?s=<代號>`：代號在 `src/components/admin/frame.tsx`，沒帶就是後台首頁；`p=` 是那一項的子頁，`at=` 直接跳到某一列，`/admin?s=find&q=` 是「找設定」
+- `/douban?type=&view=`：`type` 是 `movie`、`tv`、`anime`、`show`、`custom`；`view` 是分頁，第一個分頁不帶；篩選條件各自一個參數（`src/components/film/filters.tsx`）
+- `/search?q=&mode=person`、`/downloads?tab=server`、`/watch-room?room=`、`/tv-code`（手機幫電視登入）
+
+### 必守
+
+- **面板一律用 `Sheet`（或直接用 `useLayer`）**。打開時多放一筆瀏覽紀錄，手機的返回鍵才會只關面板、不離開那一頁。自己做的浮層按返回會整頁退掉
+- **返回一律用 `goBack(router, 沒有上一頁時去哪)`**，不要直接 `router.back()`：從分享連結進來的人會被退出網站。`PageLayout` 給 `back` 就會走它
+- **只改網址列、不換頁，用 `src/lib/layers.ts` 的 `replaceUrl`**。正要換到別頁時它會略過；直接改的話，路由器會以為那次換頁不要了。
+  要自己呼叫 `history.replaceState` 時，第一個參數保留 `window.history.state`，要加欄位就展開它（例：`src/components/SearchPageClient.tsx`）
+- `history.state` 裡的 `uiPage`（哪一頁）、`uiLayer`（開著幾層）、`uiInner`（前一筆是不是站內的頁）是返回鍵的依據，掉了就分不出是關面板還是離開。
+  `layers.ts` 載入時會改寫 `history.replaceState`，替每次重寫補回這三個記號，不可拿掉
+- `layers.ts` 的 `popstate` 監聽要比 Next 先掛上，所以寫在模組最外層，不能搬進元件；換頁由 `src/components/TopProgressBar.tsx` 通知它。
+  「換好了沒有」看 `TopProgressBar` 和路由器同一批更新的次數，不能改用計時：載入比計時久的話，返回鍵會跳過一頁。改這兩個檔一定要跑 `src/lib/layers.test.tsx` 與 `src/lib/layers.reload.test.ts`
+- **貼在畫面底部的東西要讓出小播放列**：`bottom: calc(… + var(--dock-h, 0px) + env(safe-area-inset-bottom))`。`--dock-h` 由 `MusicDock.tsx` 量實際高度，沒在播是 `0px`；寫死數字的話，字放大或換行就會被蓋住
+- **電視版的字不跟著使用者的字級**：`/tv` 不套 `uiTextSize`，`src/styles/ui/tv.css` 讓根字級只跟畫面大小走（1920 寬時 1rem＝16px）。電視的版面全用 rem，套了放大字會整頁跑版
+- **會改資料的接口不能用 GET**，後台的測試也算。登入的 cookie 是 `sameSite: 'lax'`，站長點到別人給的連結就會執行；`src/app/api/admin/reset/route.ts` 與 `src/app/api/admin/reload/route.ts` 上游是 GET，合併時不可退回
+- **原樣轉交別站內容的網址要有 `sandbox`**：`next.config.js` 的 `headers()` 給圖片、影片、台標、音樂等轉交網址加 `Content-Security-Policy: sandbox` 與 `X-Content-Type-Options: nosniff`。
+  少了它，別站回一個網頁就會用本站的登入跑程式。新增這類路由要一起加進清單；電子書的檔案與圖由 `src/lib/server/book-fetch.ts` 的 `proxyHeaders` 加，連載章節的 HTML 先過 `src/app/books/read/chapter-html.ts`
+- **書庫的帳密不送到瀏覽器**：`src/app/api/books/sources/route.ts` 挑出要給的欄位再回傳，不是整包拿掉幾個，來源多了欄位才不會跟著漏出去。
+  伺服器替書庫連線一律走 `fetchBookSource`，帳密只給和書庫同一個網站的網址
+- **觀影室連線要驗登入**：`server.js` 的 `requireLogin` 拿 cookie 問 `/api/watch-room-auth`；Cloudflare 版在 `cloudflare-worker.ts` 先問過才放行。
+  送給別人的房間資料一律經過 `publicRoom`、`sharedState`，密碼、房主憑證、影片與頻道的網址（可能帶訂閱帳密）都不能出去。這兩個函式在 `server.js` 和 `src/worker/watch-room-hub.ts` 各有一份，要改一起改（後者有測試）。
+  改了 `server.js` 要重啟網站才生效；外接的觀影室伺服器不會跟著更新，要自己換
+- **`next-pwa` 維持 `register: false`**。瀏覽器註冊的是 `public/push-sw.js`（推播、離線頁、已下載影片），由 `UpdateNotice.tsx` 註冊；改回自動註冊會多裝一份 `/sw.js`，兩份搶同一個網站。它只存 `/offline` 這一頁，不存登入後的內容
+- **一次只有一個聲音**：會出聲的新功能呼叫 `claimMediaFocus`，並用 `onMediaFocusLost` 讓開（`src/lib/media-focus.ts`）
+- 站內連結用 `Act` 或 `<Link prefetch={false}>`：一頁上百個連結時，預取會先把伺服器塞滿
+- **字型用專案裡的檔案（`next/font/local`），不要用 `next/font/google`**：Google 有時回沒有副檔名的網址，Next 14 會整站建不起來
 
 ## 設定鍵一覽（localStorage）
 
 | Key | 功能 | 預設 |
 |---|---|---|
-| `interfaceTraditionalChinese` | 繁體中文介面 | 無值時依系統語系自動判斷 |
+| `interfaceTraditionalChinese` | 繁體中文介面 | 無值時看站長的預設，站長沒設再看瀏覽器語系 |
 | `crossRegionTitleSearch` | 三地片名搜尋 | `true`（未設或非 `'false'` 即開） |
-| `searchTraditionalToSimplified` | 搜尋繁轉簡（上游既有，繁體介面啟用時連動開啟） | `false` |
+| `searchTraditionalToSimplified` | 搜尋繁轉簡（上游既有，換成繁體介面時連動開啟） | 跟著介面語言：繁體開、簡體關 |
+| `uiPalette` | 配色（`src/styles/palettes.ts` 的 `id`） | 無值＝站長在後台選的那套，都沒選是 `sea` |
+| `uiTextSize` | 字的大小：`l`／`xl`，電視版不套 | 無值＝標準 |
+| `sidebarCollapsed` | 電腦左側選單收起來（上游既有） | 無值＝打開；字選 `xl` 且視窗窄於 1250px 時收起 |
 | `moontv_manga_chapter_order` | 漫畫章節排序（詳情頁與閱讀器共用） | 無值＝最早在前；`newest` 時最新在前 |
 | `mangaSearchView` | 漫畫搜尋結果排法：`all`／`merge`／`source` | 無值＝`merge`（同名合併） |
-| `moontv_music_sidebar_pinned` | 音樂頁桌面常駐側欄（≥1024px） | 無值＝收起；`'1'` 固定顯示 |
+| `mangaSearchSources` | 漫畫搜尋上次勾的來源 | 無值＝全部 |
+| `musicDock` | 下次打開網站還要出現小播放列；按「停止播放並關閉」就清掉 | 無值＝不出現 |
+| `musicPlayState` | 音樂的音質、播放順序、音量（播放清單與進度存在帳號，不在這裡） | 無值＝用預設 |
+| `musicShowSpectrum` | 音樂播放頁的音譜圖 | 無值＝不顯示；`'1'` 顯示 |
+| `episodeShowRawNames` | 選集顯示來源給的原始檔名 | 無值＝整理過的集名 |
+| `sourceSpeeds` | 「按來源逛片」測過的來源速度 | 無值＝沒測過 |
+| `downloadsRemoved` | 按了刪除、還可以復原的下載 | 無值 |
+| `tv_live_recent` | 電視版直播最近看的頻道 | 無值 |
+| `upstreamVersionSeen` | 站長看過提示的上游版本，同一版不再提醒 | 無值 |
+| `moontv_local_settings_synced` | 上次和帳號對齊時的設定，用來認出這台改了還沒送出的 | 無值 |
+
+sessionStorage（關掉分頁就沒了）：`watch_room_place`（在觀影室的哪裡，重新整理還接得回來）、`manga_safe_mode_result`（切換安全模式重新載入後要顯示的提示）。
 
 ## 上游同步流程
 
 ```bash
 git fetch upstream
 git merge --no-ff upstream/main   # 保留既有 v223/v224 merge boundary；rerere 已啟用
-pnpm typecheck && pnpm test -- src/lib/title-alias.test.ts src/lib/search-title-match.test.ts src/components/DoubanSelector.test.ts src/lib/tmdb.client.test.ts src/lib/netflix-top10.test.ts src/lib/playback-auto-next.test.ts src/components/ProxyImage.test.tsx src/app/search/page.test.tsx --runInBand
+pnpm typecheck && pnpm test -- src/lib/title-alias.test.ts src/lib/search-title-match.test.ts src/lib/tmdb.client.test.ts src/lib/netflix-top10.test.ts src/lib/playback-auto-next.test.ts src/components/ProxyImage.test.tsx src/app/search/page.test.tsx --runInBand
+# 新介面必跑：返回鍵與面板、連載章節過濾、觀影室登入與保密、配色對比、詳情的播放鈕、書庫帳密、找設定
+pnpm test -- src/lib/layers.test.tsx src/lib/layers.reload.test.ts src/app/books/read/chapter-html.test.ts src/worker/watch-room-hub.test.ts src/styles/palettes.test.ts src/components/DetailPanel.test.tsx src/app/api/books/sources/route.test.ts src/lib/server/book-fetch.test.ts src/components/admin/find-index.test.ts src/components/TraditionalChineseProvider.test.tsx --runInBand
 ```
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，

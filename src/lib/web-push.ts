@@ -356,7 +356,9 @@ export function getNotificationClickUrl(notification: Notification): string {
 
   if (notification.type === 'request_fulfilled') {
     if (metadata.source && metadata.id) {
-      return `/play?source=${encodeURIComponent(String(metadata.source))}&id=${encodeURIComponent(String(metadata.id))}&title=${encodeURIComponent(notification.title)}`;
+      // 標題是「求片已上架」，片名寫在內文的《》裡
+      const title = notification.message.match(/《(.+?)》/)?.[1] || notification.title;
+      return `/play?source=${encodeURIComponent(String(metadata.source))}&id=${encodeURIComponent(String(metadata.id))}&title=${encodeURIComponent(title)}`;
     }
     return '/movie-request';
   }

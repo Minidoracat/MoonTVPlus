@@ -4,7 +4,7 @@ import { ChevronDown, Radio, RefreshCw } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 
-import { goBack } from '@/lib/layers';
+import { goBack, replaceUrl } from '@/lib/layers';
 import { TVBOX_LIVE_RELAY_PATH } from '@/lib/tvbox-live.shared';
 
 import { useTVKeys } from '@/components/tv/keys';
@@ -203,9 +203,7 @@ function TVLivePlay() {
       const url = livePlayHref(source.key, channel.id);
       writtenRef.current = new URL(url, window.location.origin).search;
       if (window.location.search === writtenRef.current) return;
-      // uiPage、uiLayer 是 layers.ts 的記號，要自己帶著，不然返回會認不得這一頁
-      const { uiPage, uiLayer } = window.history.state ?? {};
-      window.history.replaceState({ uiPage, uiLayer }, '', url);
+      replaceUrl(url);
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [source, channel]);

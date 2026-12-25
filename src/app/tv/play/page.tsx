@@ -28,7 +28,7 @@ import {
   getSkipConfig,
   savePlayRecord,
 } from '@/lib/db.client';
-import { goBack } from '@/lib/layers';
+import { goBack, replaceUrl } from '@/lib/layers';
 import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
 import {
   mergeTVBoxBridgePlaybackSources,
@@ -651,9 +651,7 @@ function TVPlayClient() {
     if (nextParams === previousParams) return;
     manualPlaybackParamsRef.current = nextParams;
     // Next.js 会保留内部 history 状态，并把外部 URL 更新同步到 useSearchParams。
-    // uiPage、uiLayer 是 layers.ts 的記號，要自己帶著，不然返回會認不得這一頁
-    const { uiPage, uiLayer } = window.history.state ?? {};
-    window.history.replaceState({ uiPage, uiLayer }, '', nextUrl.toString());
+    replaceUrl(nextUrl.href);
   };
 
   /** 面板那筆瀏覽紀錄先退完再改網址，不然會改到要退掉的那一筆 */

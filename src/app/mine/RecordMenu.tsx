@@ -241,7 +241,7 @@ export default function RecordMenu({
             onClose={close}
             initialTitle={record.title}
             initialLastEpisode={record.index}
-            onSuccess={() => toast('已加入追番訂閱')}
+            onSuccess={() => toast('加好了，有新集數會自動下載')}
           />
         )}
       </LazyPanelBoundary>

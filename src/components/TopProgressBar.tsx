@@ -1,28 +1,22 @@
 'use client';
 
-import { usePathname, useRouter,useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import NProgress from 'nprogress';
-import { useEffect, useRef } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 
-import {
-  afterLayers,
-  finishNavigation,
-  startNavigation,
-  startPush,
-} from '@/lib/layers';
+import { finishNavigation, navigate } from '@/lib/layers';
 
-// 创建全局钩子来拦截 router
-let globalRouterRef: any = null;
-
+/** 換頁時最上面的進度條。每次換頁都先經過 lib/layers.ts，處理開著的面板 */
 export default function TopProgressBar() {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
   const router = useRouter();
-  const isNavigatingRef = useRef(false);
-  const previousPathnameRef = useRef(pathname);
+  const pathname = usePathname();
+  const search = `${useSearchParams()}`;
+  /** 第幾次換頁做完了；和 turn 不一樣就是還在載入 */
+  const [done, setDone] = useState(0);
+  const turn = useRef(0);
+  const painted = useRef({ pathname, search });
 
   useEffect(() => {
-    // 配置 NProgress
     NProgress.configure({
       showSpinner: false,
       trickleSpeed: 200,
@@ -31,113 +25,53 @@ export default function TopProgressBar() {
       speed: 200,
     });
 
-    // 保存原始的 router 方法
-    globalRouterRef = router;
-    const originalPush = router.push;
-    const originalReplace = router.replace;
-    const originalBack = router.back;
-    const originalForward = router.forward;
-
-    /**
-     * 路徑會變才顯示進度條（/play、/live 例外：參數變化也顯示）。
-     * 導航中途折返回目前這頁（載入慢時按退出／返回）：Next 會取消前一次導航，
-     * pathname 不會變、下面靠 pathname 的 effect 永遠不會 done，只能在這裡收掉。
-     */
-    const beginNavigation = (targetPathname: string, showOnParamChange = false) => {
-      if (showOnParamChange || targetPathname !== previousPathnameRef.current) {
-        isNavigatingRef.current = true;
+    /** 換到別頁才顯示；播放頁和直播換集、換台也顯示。又回到現在這頁就收掉 */
+    const show = ({ pathname, searchParams }: URL) => {
+      const now = painted.current;
+      const byParams = pathname === '/play' || pathname === '/live';
+      if (
+        pathname !== now.pathname ||
+        (byParams && `${searchParams}` !== now.search)
+      ) {
         NProgress.start();
-      } else if (isNavigatingRef.current) {
-        isNavigatingRef.current = false;
-        NProgress.done();
-      }
+      } else NProgress.done();
     };
 
-    // 拦截 router.push
-    router.push = function (...args: Parameters<typeof originalPush>) {
-      const targetUrl = args[0] as string;
-      const targetPathname = new URL(targetUrl, window.location.href).pathname;
-      const currentPathname = window.location.pathname;
-      beginNavigation(targetPathname, currentPathname === '/play' || currentPathname === '/live');
-      afterLayers(() => (startPush(targetUrl) ? originalReplace : originalPush).apply(this, args));
-    };
+    const { push, replace } = router;
+    const through =
+      (isPush: boolean) =>
+      (...args: Parameters<typeof push>) => {
+        const target = new URL(args[0], window.location.href);
+        show(target);
+        navigate(target, isPush, (cover) => {
+          turn.current += 1;
+          const id = turn.current;
+          startTransition(() => {
+            // 和路由器同一批更新：新的頁畫出來，或這次換頁被取消，才會變
+            setDone(id);
+            (cover ? replace : push)(...args);
+          });
+        });
+      };
+    router.push = through(true);
+    router.replace = through(false);
 
-    // 拦截 router.replace
-    router.replace = function (...args: Parameters<typeof originalReplace>) {
-      const targetUrl = args[0] as string;
-      const targetPathname = new URL(targetUrl, window.location.href).pathname;
-      const currentPathname = window.location.pathname;
-      beginNavigation(targetPathname, currentPathname === '/play' || currentPathname === '/live');
-      afterLayers(() => {
-        startNavigation(targetUrl);
-        originalReplace.apply(this, args);
-      }, targetPathname !== currentPathname);
-    };
-
-    // 拦截 router.back
-    router.back = function () {
-      isNavigatingRef.current = true;
-      NProgress.start();
-      return originalBack.apply(this);
-    };
-
-    // 拦截 router.forward
-    router.forward = function () {
-      isNavigatingRef.current = true;
-      NProgress.start();
-      return originalForward.apply(this);
-    };
-
-    // 监听所有链接点击事件（只負責跨路徑的起始提示）
-    const handleAnchorClick = (event: MouseEvent) => {
-      // 修飾鍵／中鍵是另開分頁，本頁不會導航，起了進度條就永遠收不掉
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const anchor = (event.target as HTMLElement).closest('a');
-      if (!anchor?.href || anchor.target || anchor.download) return;
-      let target: URL;
-      try {
-        target = new URL(anchor.href, window.location.origin);
-      } catch {
-        return;
-      }
-      if (target.origin !== window.location.origin) return;
-      // capture 階段看不到 React onClick 的 preventDefault，同路徑的點擊不一定真的導航；
-      // 折返回目前這頁的 done() 交給 router.push／replace／popstate（Next Link 走 push）
-      if (target.pathname !== previousPathnameRef.current) beginNavigation(target.pathname);
-    };
-
-    // 监听浏览器前进后退按钮（popstate 觸發時 location 已是目標頁）
-    const handlePopState = () => {
-      const { pathname } = window.location;
-      beginNavigation(pathname, pathname === '/play' || pathname === '/live');
-    };
-
-    document.addEventListener('click', handleAnchorClick, true);
+    // 這時候網址已經是要去的那一頁
+    const handlePopState = () => show(new URL(window.location.href));
     window.addEventListener('popstate', handlePopState);
-
     return () => {
-      // 恢复原始方法
-      if (globalRouterRef) {
-        globalRouterRef.push = originalPush;
-        globalRouterRef.replace = originalReplace;
-        globalRouterRef.back = originalBack;
-        globalRouterRef.forward = originalForward;
-      }
-
-      document.removeEventListener('click', handleAnchorClick, true);
+      router.push = push;
+      router.replace = replace;
       window.removeEventListener('popstate', handlePopState);
     };
   }, [router]);
 
   useEffect(() => {
-    // 仅在页面路径变化时结束进度条，参数变化不触发
-    if (isNavigatingRef.current) {
-      NProgress.done();
-      isNavigatingRef.current = false;
-    }
-    finishNavigation(previousPathnameRef.current !== pathname);
-    previousPathnameRef.current = pathname;
-  }, [pathname, searchParams]);
+    if (done !== turn.current) return;
+    NProgress.done();
+    finishNavigation(painted.current.pathname !== pathname);
+    painted.current = { pathname, search };
+  }, [done, pathname, search]);
 
   return null;
 }

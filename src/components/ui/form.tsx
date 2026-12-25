@@ -2,16 +2,23 @@
 
 import clsx from 'clsx';
 import { type LucideIcon, Check, ChevronDown, Search, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import {
   type FormEvent,
   type InputHTMLAttributes,
   type ReactNode,
   type TextareaHTMLAttributes,
   forwardRef,
+  useEffect,
   useId,
+  useRef,
+  useState,
 } from 'react';
 
+import { useLayer } from '@/lib/layers';
+
 import { Btn } from './base';
+import { askBox } from './overlay';
 
 /** 開關的一列，右邊一定寫「開／關」 */
 export function Sw({
@@ -315,7 +322,9 @@ export function SearchBox({
               aria-label='清除'
               onClick={(event) => {
                 onChange('');
-                event.currentTarget.parentElement?.querySelector('input')?.focus();
+                event.currentTarget.parentElement
+                  ?.querySelector('input')
+                  ?.focus();
               }}
             >
               <X className='ui-ic' aria-hidden />
@@ -333,7 +342,65 @@ export function SearchBox({
   );
 }
 
-/** 黏在底部的儲存列。沒改過時按不下去 */
+/** 改了還沒儲存就按連結、返回或關分頁：先問要不要存 */
+const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
+  const router = useRouter();
+  const latest = useRef({ dirty, onSave });
+  latest.current = { dirty, onSave };
+  const [asking, setAsking] = useState(false);
+
+  const ask = async (leave: () => void) => {
+    setAsking(true);
+    const answer = await askBox({
+      title: '還沒儲存，要離開嗎？',
+      text: '這一頁改過的地方還沒儲存，直接離開就不見了。',
+      no: '留下來',
+      other: '不儲存，離開',
+      yes: '儲存並離開',
+    });
+    if (answer === true) {
+      await latest.current.onSave();
+      // 等畫面更新完才知道有沒有存成功；沒成功就留在這一頁
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+    if (answer === 'other' || (answer && !latest.current.dirty)) leave();
+    else setAsking(false);
+  };
+  const askRef = useRef(ask);
+  askRef.current = ask;
+
+  useEffect(() => setAsking(false), [dirty]);
+  useLayer(dirty && !asking, () => void ask(() => router.back()), true);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const onClick = (event: MouseEvent) => {
+      const link = (event.target as Element).closest('a');
+      if (!link?.href || link.target || link.download || event.button) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const url = new URL(link.href);
+      if (url.pathname + url.search === location.pathname + location.search) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      void askRef.current(() =>
+        url.origin === location.origin
+          ? router.push(link.href)
+          : location.assign(link.href)
+      );
+    };
+    const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    // 掛在 window：要比進度條和 Link 自己的處理更早收到
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [dirty, router]);
+};
+
+/** 黏在底部的儲存列。沒改過時按不下去；改了沒存就離開會先問 */
 export function SaveBar({
   changes,
   save = '儲存',
@@ -345,13 +412,14 @@ export function SaveBar({
   changes: number | boolean;
   save?: string;
   busy?: boolean;
-  onSave: () => void;
+  /** 存完才結束的 async 函式，離開前才等得到 */
+  onSave: () => void | Promise<unknown>;
   onReset: () => void;
 }) {
+  useLeaveGuard(Boolean(changes), onSave);
   let text = `改完要按「${save}」才生效`;
   if (changes) {
-    text =
-      changes === true ? '改了還沒儲存' : `改了 ${changes} 項，還沒儲存`;
+    text = changes === true ? '改了還沒儲存' : `改了 ${changes} 項，還沒儲存`;
   }
   return (
     <div className={clsx('ui-savebar', !changes && 'ui-idle')}>

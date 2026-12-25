@@ -12,6 +12,7 @@ import { useEffect, useRef } from 'react';
 
 interface Layer {
   close: () => void;
+  quiet: boolean;
 }
 interface LayerState {
   uiPage?: string;
@@ -100,10 +101,18 @@ const handlePopState = (event: PopStateEvent) => {
 };
 
 const handleEscape = (event: KeyboardEvent) => {
-  const top = stack[stack.length - 1];
-  if (event.key !== 'Escape' || event.defaultPrevented || !top) return;
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  const panels = stack.filter((layer) => !layer.quiet);
+  const top = panels[panels.length - 1];
+  if (!top) return;
   event.preventDefault();
   top.close();
+};
+
+const lockScroll = () => {
+  document.body.style.overflow = stack.some((layer) => !layer.quiet)
+    ? 'hidden'
+    : '';
 };
 
 if (typeof window !== 'undefined') {
@@ -167,22 +176,25 @@ export const finishNavigation = (pageChanged: boolean) => {
   schedule();
 };
 
-/** 面板打開時呼叫：返回鍵與 Esc 會關掉最上面那層，後面的頁面不能捲 */
-export const useLayer = (open: boolean, onClose: () => void) => {
+/**
+ * 面板打開時呼叫：返回鍵與 Esc 會關掉最上面那層，後面的頁面不能捲。
+ * quiet：畫面上沒有東西，只想攔返回鍵（例：改了還沒儲存），Esc 和捲動照常。
+ */
+export const useLayer = (open: boolean, onClose: () => void, quiet = false) => {
   const close = useRef(onClose);
   close.current = onClose;
 
   useEffect(() => {
     if (!open) return undefined;
-    const layer = { close: () => close.current() };
+    const layer = { close: () => close.current(), quiet };
     stack.push(layer);
-    document.body.style.overflow = 'hidden';
+    lockScroll();
     schedule();
     return () => {
       const index = stack.indexOf(layer);
       if (index >= 0) stack.splice(index, 1);
-      if (!stack.length) document.body.style.overflow = '';
+      lockScroll();
       schedule();
     };
-  }, [open]);
+  }, [open, quiet]);
 };

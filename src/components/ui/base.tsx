@@ -56,7 +56,18 @@ export interface BtnProps extends ActProps {
 
 export const Btn = forwardRef<HTMLElement, BtnProps>(
   (
-    { kind, icon: Icon, on, sm, wide, busy, disabled, className, children, ...rest },
+    {
+      kind,
+      icon: Icon,
+      on,
+      sm,
+      wide,
+      busy,
+      disabled,
+      className,
+      children,
+      ...rest
+    },
     ref
   ) => (
     <Act
@@ -143,7 +154,11 @@ export const useFade = (ref: RefObject<HTMLElement>) => {
       if (/auto|scroll/.test(overflowX) && x > 2) {
         if (box.scrollLeft > 2) more += 'l';
         if (box.scrollLeft < x - 2) more += 'r';
-      } else if (/auto|scroll/.test(overflowY) && y > 2 && box.scrollTop < y - 2) {
+      } else if (
+        /auto|scroll/.test(overflowY) &&
+        y > 2 &&
+        box.scrollTop < y - 2
+      ) {
         more = 'b';
       }
       if (more) box.dataset.more = more;
@@ -213,7 +228,8 @@ export function Tabs<T extends string>({
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (!step || links || seg) return;
     const buttons = Array.from(
-      ref.current?.querySelectorAll<HTMLElement>('[role=tab]:not(:disabled)') ?? []
+      ref.current?.querySelectorAll<HTMLElement>('[role=tab]:not(:disabled)') ??
+        []
     );
     const next =
       buttons[

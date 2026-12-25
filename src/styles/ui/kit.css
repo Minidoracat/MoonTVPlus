@@ -1752,6 +1752,17 @@ html.dark .ui-when-l {
   white-space: normal;
   padding-block: 10px;
 }
+.ui-dlg-3 .ui-dlg-f {
+  flex-wrap: wrap;
+}
+.ui-dlg-3 .ui-btn {
+  flex: 1 1 auto;
+  padding-inline: 12px;
+}
+.ui-dlg-3 .ui-btn.ui-p {
+  flex-basis: 100%;
+  order: -1;
+}
 .ui-toast {
   position: fixed;
   z-index: 10020;

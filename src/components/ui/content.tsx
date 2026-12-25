@@ -231,7 +231,12 @@ export function Ep({
   on,
   className,
   ...rest
-}: ActProps & { no: ReactNode; name: ReactNode; state?: ReactNode; on?: boolean }) {
+}: ActProps & {
+  no: ReactNode;
+  name: ReactNode;
+  state?: ReactNode;
+  on?: boolean;
+}) {
   return (
     <Act
       {...rest}
@@ -277,7 +282,8 @@ export function EpFold({
         <Check className='ui-ic' aria-hidden />
       </span>
       <span className='ui-t'>
-        第 <span className='ui-num'>{from === to ? from : `${from}–${to}`}</span>{' '}
+        第{' '}
+        <span className='ui-num'>{from === to ? from : `${from}–${to}`}</span>{' '}
         {unit}都看完了
       </span>
       <span className='ui-s'>
@@ -594,7 +600,9 @@ export function Tbl({
                 <input
                   type='checkbox'
                   aria-label='全選'
-                  checked={rows.length > 0 && rows.every((row) => picked.has(row.id))}
+                  checked={
+                    rows.length > 0 && rows.every((row) => picked.has(row.id))
+                  }
                   onChange={(event) =>
                     pick(
                       rows.map((row) => row.id),

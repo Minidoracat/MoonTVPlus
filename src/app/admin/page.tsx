@@ -25,43 +25,27 @@ import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
-  BookMarked,
-  BookOpen,
-  Bot,
-  Cat,
   Check,
   CheckCircle,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Cloud,
   Copy,
-  Database,
   ExternalLink,
-  FileText,
-  FolderOpen,
-  Globe,
   Info,
-  Mail,
   Monitor,
   Palette,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
-  Send,
-  Server,
   Settings,
+  ShieldBan,
   Smartphone,
   Tablet,
   Trash2,
-  Tv,
-  UserPlus,
-  Users,
   Video,
   Wifi,
+  WifiOff,
   X,
-  XCircle,
 } from 'lucide-react';
 import { GripVertical } from 'lucide-react';
 import {
@@ -94,6 +78,11 @@ import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { getWebSearchProvider } from '@/lib/web-search-config';
 import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
+import {
+  AdminFrame,
+  AdminList,
+  useAdminSection,
+} from '@/components/admin/frame';
 import AnimeSubscriptionComponent from '@/components/AnimeSubscriptionComponent';
 import CorrectDialog from '@/components/CorrectDialog';
 import DataMigration from '@/components/DataMigration';
@@ -101,6 +90,7 @@ import MangaSourceManagerPanel from '@/components/manga/MangaSourceManagerPanel'
 import OpenListPathInput from '@/components/OpenListPathInput';
 import PageLayout from '@/components/PageLayout';
 import TVBoxBridgeAdminComponent from '@/components/TVBoxBridgeAdminComponent';
+import { Btn, Empty, toast } from '@/components/ui';
 
 // 统一按钮样式系统
 const buttonStyles = {
@@ -505,78 +495,6 @@ interface CustomCategory {
   from: 'config' | 'custom';
 }
 
-// 可折叠标签组件
-interface CollapsibleTabProps {
-  title: string;
-  icon?: React.ReactNode;
-  isExpanded: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
-  isParent?: boolean;
-  contentClassName?: string;
-}
-
-const CollapsibleTab = ({
-  title,
-  icon,
-  isExpanded,
-  onToggle,
-  children,
-  isParent = false,
-  contentClassName,
-}: CollapsibleTabProps) => {
-  return (
-    <div
-      className={`rounded-xl shadow-sm mb-4 overflow-hidden ${
-        isParent
-          ? 'bg-gradient-to-r from-yellow-50 to-amber-50 dark:from-yellow-900/20 dark:to-amber-900/20 ring-2 ring-yellow-400/50 dark:ring-yellow-600/50'
-          : 'bg-white/80 backdrop-blur-md dark:bg-gray-800/50 dark:ring-1 dark:ring-gray-700'
-      }`}
-    >
-      <button
-        onClick={onToggle}
-        className={`w-full px-6 py-4 flex items-center justify-between transition-colors ${
-          isParent
-            ? 'bg-yellow-100/50 dark:bg-yellow-900/30 hover:bg-yellow-100/70 dark:hover:bg-yellow-900/40'
-            : 'bg-gray-50/70 dark:bg-gray-800/60 hover:bg-gray-100/80 dark:hover:bg-gray-700/60'
-        }`}
-      >
-        <div className='flex items-center gap-3'>
-          {icon}
-          <h3
-            className={`text-lg font-medium ${
-              isParent
-                ? 'text-yellow-900 dark:text-yellow-200'
-                : 'text-gray-900 dark:text-gray-100'
-            }`}
-          >
-            {title}
-          </h3>
-        </div>
-        <div
-          className={
-            isParent
-              ? 'text-yellow-700 dark:text-yellow-400'
-              : 'text-gray-500 dark:text-gray-400'
-          }
-        >
-          {isExpanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
-        </div>
-      </button>
-
-      {isExpanded && (
-        <div
-          className={
-            contentClassName ||
-            (isParent ? 'px-0.5 md:px-6 py-4' : 'px-6 py-4')
-          }
-        >
-          {children}
-        </div>
-      )}
-    </div>
-  );
-};
 
 // 用户配置组件
 interface UserConfigProps {
@@ -12733,7 +12651,7 @@ const SiteConfigComponent = ({
             />
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
               用于服务器代理访问 Bangumi 图片。只需填写代理基础地址，请求格式为
-              {'基础地址/原始图片完整 URL'}，留空时请求原始图片地址。
+              基础地址/原始图片完整 URL，留空时请求原始图片地址。
             </p>
           </div>
 
@@ -19284,84 +19202,27 @@ const WebLiveConfig = ({
 };
 
 function AdminPageClient() {
-  const { alertModal, showAlert, hideAlert } = useAlertModal();
-  const { isLoading, withLoading } = useLoadingState();
+  const active = useAdminSection();
   const [config, setConfig] = useState<AdminConfig | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [role, setRole] = useState<'owner' | 'admin' | null>(null);
-  const [showResetConfigModal, setShowResetConfigModal] = useState(false);
-  const [expandedTabs, setExpandedTabs] = useState<{ [key: string]: boolean }>({
-    viewingSources: false,
-    userConfig: false,
-    videoSource: false,
-    sourceScriptLab: false,
-    tvboxBridge: false,
-    musicConfig: false,
-    mediaLibrary: false,
-    openListConfig: false,
-    netDiskConfig: false,
-    embyConfig: false,
-    xiaoyaConfig: false,
-    suwayomiConfig: false,
-    opdsConfig: false,
-    animeSubscription: false,
-    aiConfig: false,
-    liveSource: false,
-    webLive: false,
-    siteConfig: false,
-    registrationConfig: false,
-    categoryConfig: false,
-    configFile: false,
-    dataMigration: false,
-    customAdFilter: false,
-    themeConfig: false,
-    emailConfig: false,
-    telegramConfig: false,
-  });
+  const [failed, setFailed] = useState<'denied' | 'error' | null>(null);
 
-  // PC 左右布局：当前选中的区块（单选），持久化以便保存刷新后仍停留在原区块
-  const [activeKey, setActiveKey] = useState<string>(() => {
-    if (typeof window === 'undefined') return 'siteConfig';
-    return localStorage.getItem('admin_active_section') || 'siteConfig';
-  });
-  // PC 内容区滚动容器，切换区块时回到顶部
-  const contentScrollRef = useRef<HTMLDivElement | null>(null);
-  // PC 侧边栏中分组的展开状态
-  const [expandedGroups, setExpandedGroups] = useState<{
-    [key: string]: boolean;
-  }>({ viewingSources: true, mediaLibrary: true });
-
-  // 获取管理员配置
-  // showLoading 用于控制是否在请求期间显示整体加载骨架。
-  const fetchConfig = useCallback(async (showLoading = false) => {
+  // 第一次讀不到要整頁說明；之後儲存完重讀失敗，畫面上還有舊的，跳提示就好
+  const fetchConfig = useCallback(async () => {
     try {
-      if (showLoading) {
-        setLoading(true);
-      }
-
       const response = await fetch(`/api/admin/config`);
-
-      if (!response.ok) {
-        const data = (await response.json()) as any;
-        throw new Error(`获取配置失败: ${data.error}`);
+      if (response.status === 401 || response.status === 403) {
+        setFailed('denied');
+        return;
       }
-
+      if (!response.ok) throw new Error();
       const data = (await response.json()) as AdminConfigResult;
       setConfig(data.Config);
       setRole(data.Role);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '获取配置失败';
-      // 只在首次加载时设置错误状态，避免弹窗和错误页面同时显示
-      if (showLoading) {
-        setError(msg);
-      } else {
-        showError(msg, showAlert);
-      }
-    } finally {
-      if (showLoading) {
-        setLoading(false);
-      }
+      setFailed(null);
+    } catch {
+      setFailed('error');
+      toast('讀不到後台設定，等一下再重新整理', { bad: true });
     }
   }, []);
 
@@ -19420,1111 +19281,114 @@ function AdminPageClient() {
   }, [fetchConfig, fetchUsersV2, userPage]);
 
   useEffect(() => {
-    // 首次加载时显示骨架
-    fetchConfig(true);
-    // 若恢复的区块是用户管理，则补拉一次用户列表
-    if (activeKey === 'userConfig') {
-      fetchUsersV2();
-    }
-    // 仅在挂载时执行
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void fetchConfig();
   }, [fetchConfig]);
 
-  // PC 切换区块时，内容区滚动回顶部
+  // 進到「使用者」才讀名單；每次切換項目回到最上面
   useEffect(() => {
-    contentScrollRef.current?.scrollTo({ top: 0 });
-  }, [activeKey]);
+    document.body.scrollTop = 0;
+    if (active === 'user') void fetchUsersV2();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
-  // 切换标签展开状态
-  const toggleTab = (tabKey: string) => {
-    const wasExpanded = expandedTabs[tabKey];
-
-    setExpandedTabs((prev) => ({
-      ...prev,
-      [tabKey]: !prev[tabKey],
-    }));
-
-    // 当打开用户管理选项卡时，如果还没有加载用户列表，则加载
-    if (tabKey === 'userConfig' && !wasExpanded && !usersV2) {
-      fetchUsersV2();
-    }
-  };
-
-  // PC 左右布局：选中某个区块
-  const selectSection = (key: string) => {
-    setActiveKey(key);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('admin_active_section', key);
-    }
-    // 首次进入用户管理时懒加载用户列表
-    if (key === 'userConfig' && !usersV2) {
-      fetchUsersV2();
-    }
-  };
-
-  // PC 侧边栏：切换分组展开
-  const toggleGroup = (key: string) => {
-    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  // 新增: 重置配置处理函数
-  const handleResetConfig = () => {
-    setShowResetConfigModal(true);
-  };
-
-  const handleConfirmResetConfig = async () => {
-    await withLoading('resetConfig', async () => {
-      try {
-        const response = await fetch(`/api/admin/reset`);
-        if (!response.ok) {
-          throw new Error(`重置失败: ${response.status}`);
-        }
-        showSuccess('重置成功，请刷新页面！', showAlert);
-        await fetchConfig();
-        setShowResetConfigModal(false);
-      } catch (err) {
-        showError(err instanceof Error ? err.message : '重置失败', showAlert);
-        throw err;
-      }
-    });
-  };
-
-  // 新增: 重载配置处理函数
-  const handleReloadConfig = async () => {
-    await withLoading('reloadConfig', async () => {
-      try {
-        const response = await fetch(`/api/admin/reload`);
-        if (!response.ok) {
-          throw new Error(`重载失败: ${response.status}`);
-        }
-        showSuccess('重载成功，配置缓存已清除！', showAlert);
-        await fetchConfig();
-      } catch (err) {
-        showError(err instanceof Error ? err.message : '重载失败', showAlert);
-        throw err;
-      }
-    });
-  };
-
-  if (loading) {
+  if (failed === 'denied') {
     return (
-      <PageLayout title='後台' nav='off'>
-        <div className='px-2 sm:px-10 py-4 sm:py-8'>
-          <div className='max-w-[95%] mx-auto'>
-            <h1 className='text-2xl font-bold text-gray-900 dark:text-gray-100 mb-8'>
-              管理员设置
-            </h1>
-            <div className='space-y-4'>
-              {Array.from({ length: 3 }).map((_, index) => (
-                <div
-                  key={index}
-                  className='h-20 bg-gray-200 dark:bg-gray-700 rounded-lg animate-pulse'
-                />
-              ))}
-            </div>
-          </div>
-        </div>
+      <PageLayout title='後台' back='/'>
+        <Empty
+          icon={ShieldBan}
+          title='這個帳號不能進後台'
+          acts={
+            <>
+              <Btn kind='p' href='/login'>
+                換帳號登入
+              </Btn>
+              <Btn href='/'>回首頁</Btn>
+            </>
+          }
+        >
+          只有站長和管理員可以。請站長把你設為管理員，或換一個帳號登入。
+        </Empty>
       </PageLayout>
     );
   }
 
-  if (error) {
-    // 显示无权限提示页面
-    return (
-      <PageLayout title='後台' nav='off'>
-        <div className='min-h-screen flex items-center justify-center px-4'>
-          <div className='max-w-md w-full'>
-            <div className='bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center'>
-              <div className='mb-6'>
-                <div className='mx-auto w-16 h-16 bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center'>
-                  <AlertCircle className='w-8 h-8 text-red-600 dark:text-red-400' />
-                </div>
-              </div>
-              <h2 className='text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4'>
-                无权限访问
-              </h2>
-              <p className='text-gray-600 dark:text-gray-400 mb-6'>{error}</p>
-              <div className='space-y-3'>
-                <button
-                  onClick={() => (window.location.href = '/')}
-                  className='w-full px-6 py-3 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white rounded-lg font-medium transition-colors'
-                >
-                  返回首页
-                </button>
-                <button
-                  onClick={() => (window.location.href = '/login')}
-                  className='w-full px-6 py-3 bg-gray-600 hover:bg-gray-700 dark:bg-gray-600 dark:hover:bg-gray-700 text-white rounded-lg font-medium transition-colors'
-                >
-                  重新登录
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </PageLayout>
-    );
-  }
-
-  // 管理面板区块导航配置（PC 侧边栏与移动端手风琴共用同一份数据）
-  type AdminNavItem = {
-    key: string;
-    title: string;
-    icon: React.ReactNode;
-    ownerOnly?: boolean;
-    render?: () => React.ReactNode;
-    children?: AdminNavItem[];
-  };
-
-  const navIconClass = 'text-gray-600 dark:text-gray-400';
-  const navItems: AdminNavItem[] = [
-    {
-      key: 'viewingSources',
-      title: '观影源配置',
-      icon: <Video size={20} className={navIconClass} />,
-      children: [
-        {
-          key: 'configFile',
-          title: '配置文件',
-          ownerOnly: true,
-          icon: <FileText size={20} className={navIconClass} />,
-          render: () => (
-            <ConfigFileComponent config={config} refreshConfig={fetchConfig} />
-          ),
-        },
-        {
-          key: 'videoSource',
-          title: '视频源配置',
-          icon: <Video size={20} className={navIconClass} />,
-          render: () => (
-            <VideoSourceConfig config={config} refreshConfig={fetchConfig} />
-          ),
-        },
-        {
-          key: 'sourceScriptLab',
-          title: '视频源脚本',
-          icon: <Bot size={20} className={navIconClass} />,
-          render: () => <VideoSourceScriptLab />,
-        },
-        {
-          key: 'tvboxBridge',
-          title: 'TVBox 桥接',
-          icon: <Server size={20} className={navIconClass} />,
-          render: () => (
-            <TVBoxBridgeAdminComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
-        },
-        {
-          key: 'liveSource',
-          title: '电视直播源配置',
-          icon: <Tv size={20} className={navIconClass} />,
-          render: () => (
-            <LiveSourceConfig config={config} refreshConfig={fetchConfig} />
-          ),
-        },
-      ],
-    },
-    {
-      key: 'siteConfig',
-      title: '站点配置',
-      icon: <Settings size={20} className={navIconClass} />,
-      render: () => (
-        <SiteConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'registrationConfig',
-      title: '注册配置',
-      icon: <UserPlus size={20} className={navIconClass} />,
-      render: () => (
-        <RegistrationConfigComponent
-          config={config}
-          refreshConfig={fetchConfig}
-        />
-      ),
-    },
-    {
-      key: 'themeConfig',
-      title: '个性化配置',
-      icon: <Palette size={20} className={navIconClass} />,
-      render: () => (
-        <ThemeConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'userConfig',
-      title: '用户管理',
-      icon: <Users size={20} className={navIconClass} />,
-      render: () => (
-        <UserConfig
-          config={config}
-          role={role}
-          refreshConfig={refreshConfigAndUsers}
-          usersV2={usersV2}
-          userPage={userPage}
-          userTotalPages={userTotalPages}
-          userTotal={userTotal}
-          fetchUsersV2={fetchUsersV2}
-          userListLoading={userListLoading}
-          userSearch={userSearch}
-          setUserSearch={setUserSearch}
-        />
-      ),
-    },
-    {
-      key: 'musicConfig',
-      title: '音乐配置',
-      icon: (
-        <svg
-          width='20'
-          height='20'
-          viewBox='0 0 24 24'
-          fill='none'
-          stroke='currentColor'
-          strokeWidth='2'
-          strokeLinecap='round'
-          strokeLinejoin='round'
-          className={navIconClass}
-        >
-          <path d='M9 18V5l12-2v13' />
-          <circle cx='6' cy='18' r='3' />
-          <circle cx='18' cy='16' r='3' />
-        </svg>
-      ),
-      render: () => (
-        <MusicConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'suwayomiConfig',
-      title: '漫画配置',
-      icon: <BookOpen size={20} className={navIconClass} />,
-      render: () => (
-        <SuwayomiConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'opdsConfig',
-      title: '电子书配置',
-      icon: <BookMarked size={20} className={navIconClass} />,
-      render: () => (
-        <OPDSConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'webLive',
-      title: '网络直播配置',
-      icon: <Globe size={20} className={navIconClass} />,
-      render: () => (
-        <WebLiveConfig config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'mediaLibrary',
-      title: '私人影库',
-      icon: (
-        <Database size={20} className='text-yellow-700 dark:text-yellow-400' />
-      ),
-      children: [
-        {
-          key: 'openListConfig',
-          title: 'Openlist配置',
-          icon: <FolderOpen size={20} className={navIconClass} />,
-          render: () => (
-            <OpenListConfigComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
-        },
-        {
-          key: 'embyConfig',
-          title: 'Emby 媒体库',
-          icon: <FolderOpen size={20} className={navIconClass} />,
-          render: () => (
-            <EmbyConfigComponent config={config} refreshConfig={fetchConfig} />
-          ),
-        },
-        {
-          key: 'xiaoyaConfig',
-          title: '小雅配置',
-          icon: <FolderOpen size={20} className={navIconClass} />,
-          render: () => (
-            <XiaoyaConfigComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
-        },
-        {
-          key: 'movieRequests',
-          title: '求片管理',
-          icon: <Video size={20} className={navIconClass} />,
-          render: () => (
-            <MovieRequestsComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
-        },
-        {
-          key: 'animeSubscription',
-          title: '追番订阅',
-          icon: <Cat size={20} className={navIconClass} />,
-          render: () => (
-            <AnimeSubscriptionComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
-        },
-        {
-          key: 'netDiskConfig',
-          title: '网盘配置',
-          icon: <Cloud size={20} className={navIconClass} />,
-          render: () => (
-            <NetDiskConfigComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
-        },
-      ],
-    },
-    {
-      key: 'aiConfig',
-      title: 'AI设定',
-      icon: <Bot size={20} className={navIconClass} />,
-      render: () => (
-        <AIConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'emailConfig',
-      title: '邮件配置',
-      icon: <Mail size={20} className={navIconClass} />,
-      render: () => (
-        <EmailConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'telegramConfig',
-      title: 'Telegram Bot',
-      icon: <Send size={20} className={navIconClass} />,
-      render: () => (
-        <TelegramConfigComponent config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'categoryConfig',
-      title: '分类配置',
-      icon: <FolderOpen size={20} className={navIconClass} />,
-      render: () => (
-        <CategoryConfig config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'customAdFilter',
-      title: '自定义去广告',
-      icon: (
-        <svg
-          width='20'
-          height='20'
-          viewBox='0 0 24 24'
-          fill='none'
-          stroke='currentColor'
-          strokeWidth='2'
-          strokeLinecap='round'
-          strokeLinejoin='round'
-          className={navIconClass}
-        >
-          <path d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z' />
-          <path d='M8 12h8' />
-        </svg>
-      ),
-      render: () => (
-        <CustomAdFilterConfig config={config} refreshConfig={fetchConfig} />
-      ),
-    },
-    {
-      key: 'dataMigration',
-      title: '数据迁移',
-      ownerOnly: true,
-      icon: <Database size={20} className={navIconClass} />,
-      render: () => <DataMigration onRefreshConfig={refreshConfigAndUsers} />,
-    },
-  ];
-
-  const visibleNavItems = navItems
-    .filter((item) => !item.ownerOnly || role === 'owner')
-    .map((item) => ({
-      ...item,
-      children: item.children?.filter(
-        (child) => !child.ownerOnly || role === 'owner'
-      ),
-    }));
-
-  // 根据 key 查找区块（含分组子项）
-  const findNavItem = (key: string): AdminNavItem | undefined => {
-    for (const it of visibleNavItems) {
-      if (it.key === key) return it;
-      const child = it.children?.find((c) => c.key === key);
-      if (child) return child;
-    }
-    return undefined;
-  };
-
-  const viewingSourcesItem = visibleNavItems.find(
-    (item) => item.key === 'viewingSources'
-  );
-  const activeItem = findNavItem(activeKey);
-
-  return (
-    <PageLayout title='後台' nav='off'>
-      <div className='px-2 sm:px-10 py-4 sm:py-8'>
-        <div className='max-w-[95%] mx-auto'>
-          {/* 标题 + 重置配置按钮 */}
-          <div className='flex items-center gap-2 mb-8'>
-            <h1 className='text-2xl font-bold text-gray-900 dark:text-gray-100'>
-              管理员设置
-            </h1>
-            {config && role === 'owner' && (
-              <>
-                <button
-                  onClick={handleResetConfig}
-                  className={`px-3 py-1 text-xs rounded-md transition-colors ${buttonStyles.dangerSmall}`}
-                >
-                  重置配置
-                </button>
-                <button
-                  onClick={handleReloadConfig}
-                  className={`px-3 py-1 text-xs rounded-md transition-colors ${buttonStyles.primarySmall}`}
-                >
-                  重载配置
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* TMDB 未配置提示 */}
-          {config && !config.SiteConfig.TMDBApiKey && (
-            <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4'>
-              <div className='flex items-start gap-3'>
-                <div className='flex-shrink-0 mt-0.5'>
-                  <svg
-                    className='w-5 h-5 text-blue-600 dark:text-blue-400'
-                    fill='currentColor'
-                    viewBox='0 0 20 20'
-                  >
-                    <path
-                      fillRule='evenodd'
-                      d='M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z'
-                      clipRule='evenodd'
-                    />
-                  </svg>
-                </div>
-                <div className='flex-1'>
-                  <p className='text-sm font-medium text-blue-800 dark:text-blue-300'>
-                    未配置 TMDB API Key，配置后可获得更丰富的影视信息和推荐内容
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 视频源过多提示 */}
-          {config && (config.SourceConfig?.length ?? 0) > 50 && (
-            <div className='bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4 mb-4'>
-              <div className='flex items-start gap-3'>
-                <div className='flex-shrink-0 mt-0.5'>
-                  <svg
-                    className='w-5 h-5 text-amber-600 dark:text-amber-400'
-                    fill='currentColor'
-                    viewBox='0 0 20 20'
-                  >
-                    <path
-                      fillRule='evenodd'
-                      d='M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l6.518 11.591c.75 1.334-.213 2.99-1.742 2.99H3.48c-1.53 0-2.492-1.656-1.743-2.99L8.257 3.1zM11 13a1 1 0 10-2 0 1 1 0 002 0zm-1-6a1 1 0 00-1 1v3a1 1 0 102 0V8a1 1 0 00-1-1z'
-                      clipRule='evenodd'
-                    />
-                  </svg>
-                </div>
-                <div className='flex-1'>
-                  <p className='text-sm font-medium text-amber-800 dark:text-amber-300'>
-                    当前视频源数量较多，可能会拖慢搜索与优选速度，建议适当精简
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* PC：左右结构（侧边栏 + 内容区），两栏各自独立滚动 */}
-          <div className='hidden lg:flex gap-6 lg:h-[calc(100vh-7rem)]'>
-            {/* 侧边栏 */}
-            <nav className='w-56 shrink-0 h-full overflow-y-auto pr-1'>
-              <div className='space-y-1'>
-                {visibleNavItems.map((item) =>
-                  item.children ? (
-                    <div key={item.key}>
-                      <button
-                        onClick={() => toggleGroup(item.key)}
-                        className='w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors'
-                      >
-                        <span className='flex items-center gap-2 min-w-0'>
-                          {item.icon}
-                          <span className='truncate'>{item.title}</span>
-                        </span>
-                        {expandedGroups[item.key] ? (
-                          <ChevronUp size={16} />
-                        ) : (
-                          <ChevronDown size={16} />
-                        )}
-                      </button>
-                      {expandedGroups[item.key] && (
-                        <div className='mt-1 ml-3 pl-3 border-l border-gray-200 dark:border-gray-700 space-y-1'>
-                          {item.children.map((child) => (
-                            <button
-                              key={child.key}
-                              onClick={() => selectSection(child.key)}
-                              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                                activeKey === child.key
-                                  ? 'bg-green-500/10 text-green-600 dark:text-green-400 font-medium'
-                                  : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
-                              }`}
-                            >
-                              {child.icon}
-                              <span className='truncate'>{child.title}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <button
-                      key={item.key}
-                      onClick={() => selectSection(item.key)}
-                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                        activeKey === item.key
-                          ? 'bg-green-500/10 text-green-600 dark:text-green-400 font-medium'
-                          : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800'
-                      }`}
-                    >
-                      {item.icon}
-                      <span className='truncate'>{item.title}</span>
-                    </button>
-                  )
-                )}
-              </div>
-            </nav>
-
-            {/* 内容区（独立滚动） */}
-            <div
-              ref={contentScrollRef}
-              className='flex-1 min-w-0 h-full overflow-y-auto pr-1'
-            >
-              {activeItem?.render?.()}
-            </div>
-          </div>
-
-          {/* 移动端 / 窄屏：保留原有手风琴 */}
-          <div className='lg:hidden'>
-          {/* 观影源配置大类 */}
-          <CollapsibleTab
-            title='观影源配置'
-            icon={<Video size={20} className={navIconClass} />}
-            isExpanded={expandedTabs.viewingSources}
-            onToggle={() => toggleTab('viewingSources')}
-            contentClassName='px-0.5 md:px-6 py-4'
-          >
-            <div className='space-y-4'>
-              {viewingSourcesItem?.children?.map((item) => (
-                <CollapsibleTab
-                  key={item.key}
-                  title={item.title}
-                  icon={item.icon}
-                  isExpanded={expandedTabs[item.key]}
-                  onToggle={() => toggleTab(item.key)}
-                >
-                  {item.render?.()}
-                </CollapsibleTab>
-              ))}
-            </div>
-          </CollapsibleTab>
-
-          {/* 站点配置标签 */}
-          <CollapsibleTab
-            title='站点配置'
-            icon={
-              <Settings
-                size={20}
-                className='text-gray-600 dark:text-gray-400'
-              />
-            }
-            isExpanded={expandedTabs.siteConfig}
-            onToggle={() => toggleTab('siteConfig')}
-          >
-            <SiteConfigComponent config={config} refreshConfig={fetchConfig} />
-          </CollapsibleTab>
-
-          {/* 注册配置标签 */}
-          <CollapsibleTab
-            title='注册配置'
-            icon={
-              <UserPlus
-                size={20}
-                className='text-gray-600 dark:text-gray-400'
-              />
-            }
-            isExpanded={expandedTabs.registrationConfig}
-            onToggle={() => toggleTab('registrationConfig')}
-          >
-            <RegistrationConfigComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          </CollapsibleTab>
-
-          {/* 个性化配置标签 */}
-          <CollapsibleTab
-            title='个性化配置'
-            icon={
-              <Palette size={20} className='text-gray-600 dark:text-gray-400' />
-            }
-            isExpanded={expandedTabs.themeConfig}
-            onToggle={() => toggleTab('themeConfig')}
-          >
-            <ThemeConfigComponent config={config} refreshConfig={fetchConfig} />
-          </CollapsibleTab>
-
-          <div className='space-y-4'>
-            {/* 用户管理标签 */}
-            <CollapsibleTab
-              title='用户管理'
-              icon={
-                <Users size={20} className='text-gray-600 dark:text-gray-400' />
-              }
-              isExpanded={expandedTabs.userConfig}
-              onToggle={() => toggleTab('userConfig')}
-            >
-              <UserConfig
-                config={config}
-                role={role}
-                refreshConfig={refreshConfigAndUsers}
-                usersV2={usersV2}
-                userPage={userPage}
-                userTotalPages={userTotalPages}
-                userTotal={userTotal}
-                fetchUsersV2={fetchUsersV2}
-                userListLoading={userListLoading}
-                userSearch={userSearch}
-                setUserSearch={setUserSearch}
-              />
-            </CollapsibleTab>
-
-            <CollapsibleTab
-              title='音乐配置'
-              icon={
-                <svg
-                  width='20'
-                  height='20'
-                  viewBox='0 0 24 24'
-                  fill='none'
-                  stroke='currentColor'
-                  strokeWidth='2'
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  className='text-gray-600 dark:text-gray-400'
-                >
-                  <path d='M9 18V5l12-2v13' />
-                  <circle cx='6' cy='18' r='3' />
-                  <circle cx='18' cy='16' r='3' />
-                </svg>
-              }
-              isExpanded={expandedTabs.musicConfig}
-              onToggle={() => toggleTab('musicConfig')}
-            >
-              <MusicConfigComponent
-                config={config}
-                refreshConfig={fetchConfig}
-              />
-            </CollapsibleTab>
-
-            <CollapsibleTab
-              title='漫画配置'
-              icon={
-                <BookOpen
-                  size={20}
-                  className='text-gray-600 dark:text-gray-400'
-                />
-              }
-              isExpanded={expandedTabs.suwayomiConfig}
-              onToggle={() => toggleTab('suwayomiConfig')}
-            >
-              <SuwayomiConfigComponent
-                config={config}
-                refreshConfig={fetchConfig}
-              />
-            </CollapsibleTab>
-
-            <CollapsibleTab
-              title='电子书配置'
-              icon={
-                <BookMarked
-                  size={20}
-                  className='text-gray-600 dark:text-gray-400'
-                />
-              }
-              isExpanded={expandedTabs.opdsConfig}
-              onToggle={() => toggleTab('opdsConfig')}
-            >
-              <OPDSConfigComponent
-                config={config}
-                refreshConfig={fetchConfig}
-              />
-            </CollapsibleTab>
-
-            {/* 网络直播配置标签 */}
-            <CollapsibleTab
-              title='网络直播配置'
-              icon={
-                <Globe size={20} className='text-gray-600 dark:text-gray-400' />
-              }
-              isExpanded={expandedTabs.webLive}
-              onToggle={() => toggleTab('webLive')}
-            >
-              <WebLiveConfig config={config} refreshConfig={fetchConfig} />
-            </CollapsibleTab>
-
-            {/* 私人影库大类 */}
-            <CollapsibleTab
-              title='私人影库'
-              icon={
-                <Database
-                  size={20}
-                  className='text-yellow-700 dark:text-yellow-400'
-                />
-              }
-              isExpanded={expandedTabs.mediaLibrary}
-              onToggle={() => toggleTab('mediaLibrary')}
-              isParent={true}
-            >
-              <div className='space-y-4'>
-                {/* Openlist配置子标签 */}
-                <CollapsibleTab
-                  title='Openlist配置'
-                  icon={
-                    <FolderOpen
-                      size={20}
-                      className='text-gray-600 dark:text-gray-400'
-                    />
-                  }
-                  isExpanded={expandedTabs.openListConfig}
-                  onToggle={() => toggleTab('openListConfig')}
-                >
-                  <OpenListConfigComponent
-                    config={config}
-                    refreshConfig={fetchConfig}
-                  />
-                </CollapsibleTab>
-
-                {/* Emby 媒体库子标签 */}
-                <CollapsibleTab
-                  title='Emby 媒体库'
-                  icon={
-                    <FolderOpen
-                      size={20}
-                      className='text-gray-600 dark:text-gray-400'
-                    />
-                  }
-                  isExpanded={expandedTabs.embyConfig}
-                  onToggle={() => toggleTab('embyConfig')}
-                >
-                  <EmbyConfigComponent
-                    config={config}
-                    refreshConfig={fetchConfig}
-                  />
-                </CollapsibleTab>
-
-                {/* 小雅配置子标签 */}
-                <CollapsibleTab
-                  title='小雅配置'
-                  icon={
-                    <FolderOpen
-                      size={20}
-                      className='text-gray-600 dark:text-gray-400'
-                    />
-                  }
-                  isExpanded={expandedTabs.xiaoyaConfig}
-                  onToggle={() => toggleTab('xiaoyaConfig')}
-                >
-                  <XiaoyaConfigComponent
-                    config={config}
-                    refreshConfig={fetchConfig}
-                  />
-                </CollapsibleTab>
-                {/* 求片管理子标签 */}
-                <CollapsibleTab
-                  title='求片管理'
-                  icon={
-                    <Video
-                      size={20}
-                      className='text-gray-600 dark:text-gray-400'
-                    />
-                  }
-                  isExpanded={expandedTabs.movieRequests}
-                  onToggle={() => toggleTab('movieRequests')}
-                >
-                  <MovieRequestsComponent
-                    config={config}
-                    refreshConfig={fetchConfig}
-                  />
-                </CollapsibleTab>
-
-                {/* 追番订阅子标签 */}
-                <CollapsibleTab
-                  title='追番订阅'
-                  icon={
-                    <Cat
-                      size={20}
-                      className='text-gray-600 dark:text-gray-400'
-                    />
-                  }
-                  isExpanded={expandedTabs.animeSubscription}
-                  onToggle={() => toggleTab('animeSubscription')}
-                >
-                  <AnimeSubscriptionComponent
-                    config={config}
-                    refreshConfig={fetchConfig}
-                  />
-                </CollapsibleTab>
-
-                <CollapsibleTab
-                  title='网盘配置'
-                  icon={
-                    <Cloud
-                      size={20}
-                      className='text-gray-600 dark:text-gray-400'
-                    />
-                  }
-                  isExpanded={expandedTabs.netDiskConfig}
-                  onToggle={() => toggleTab('netDiskConfig')}
-                >
-                  <NetDiskConfigComponent
-                    config={config}
-                    refreshConfig={fetchConfig}
-                  />
-                </CollapsibleTab>
-              </div>
-            </CollapsibleTab>
-
-            {/* AI配置标签 */}
-            <CollapsibleTab
-              title='AI设定'
-              icon={
-                <Bot size={20} className='text-gray-600 dark:text-gray-400' />
-              }
-              isExpanded={expandedTabs.aiConfig}
-              onToggle={() => toggleTab('aiConfig')}
-            >
-              <AIConfigComponent config={config} refreshConfig={fetchConfig} />
-            </CollapsibleTab>
-
-            {/* 邮件配置标签 */}
-            <CollapsibleTab
-              title='邮件配置'
-              icon={
-                <Mail size={20} className='text-gray-600 dark:text-gray-400' />
-              }
-              isExpanded={expandedTabs.emailConfig}
-              onToggle={() => toggleTab('emailConfig')}
-            >
-              <EmailConfigComponent
-                config={config}
-                refreshConfig={fetchConfig}
-              />
-            </CollapsibleTab>
-
-            {/* Telegram Bot 配置标签 */}
-            <CollapsibleTab
-              title='Telegram Bot'
-              icon={
-                <Send size={20} className='text-gray-600 dark:text-gray-400' />
-              }
-              isExpanded={expandedTabs.telegramConfig}
-              onToggle={() => toggleTab('telegramConfig')}
-            >
-              <TelegramConfigComponent
-                config={config}
-                refreshConfig={fetchConfig}
-              />
-            </CollapsibleTab>
-
-            {/* 分类配置标签 */}
-            <CollapsibleTab
-              title='分类配置'
-              icon={
-                <FolderOpen
-                  size={20}
-                  className='text-gray-600 dark:text-gray-400'
-                />
-              }
-              isExpanded={expandedTabs.categoryConfig}
-              onToggle={() => toggleTab('categoryConfig')}
-            >
-              <CategoryConfig config={config} refreshConfig={fetchConfig} />
-            </CollapsibleTab>
-
-            {/* 自定义去广告标签 */}
-            <CollapsibleTab
-              title='自定义去广告'
-              icon={
-                <svg
-                  width='20'
-                  height='20'
-                  viewBox='0 0 24 24'
-                  fill='none'
-                  stroke='currentColor'
-                  strokeWidth='2'
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  className='text-gray-600 dark:text-gray-400'
-                >
-                  <path d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z' />
-                  <path d='M8 12h8' />
-                </svg>
-              }
-              isExpanded={expandedTabs.customAdFilter}
-              onToggle={() => toggleTab('customAdFilter')}
-            >
-              <CustomAdFilterConfig
-                config={config}
-                refreshConfig={fetchConfig}
-              />
-            </CollapsibleTab>
-
-            {/* 数据迁移标签 - 仅站长可见 */}
-            {role === 'owner' && (
-              <CollapsibleTab
-                title='数据迁移'
-                icon={
-                  <Database
-                    size={20}
-                    className='text-gray-600 dark:text-gray-400'
-                  />
-                }
-                isExpanded={expandedTabs.dataMigration}
-                onToggle={() => toggleTab('dataMigration')}
-              >
-                <DataMigration onRefreshConfig={refreshConfigAndUsers} />
-              </CollapsibleTab>
-            )}
-          </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 通用弹窗组件 */}
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        timer={alertModal.timer}
-        showConfirm={alertModal.showConfirm}
+  const owner = role === 'owner';
+  const shared = { config, refreshConfig: fetchConfig };
+  const sections: Record<string, () => React.ReactNode> = {
+    home: () => <AdminList owner={owner} />,
+    file: () => owner && <ConfigFileComponent {...shared} />,
+    video: () => <VideoSourceConfig {...shared} />,
+    script: () => <VideoSourceScriptLab />,
+    tvbox: () => <TVBoxBridgeAdminComponent {...shared} />,
+    live: () => <LiveSourceConfig {...shared} />,
+    site: () => <SiteConfigComponent {...shared} />,
+    reg: () => <RegistrationConfigComponent {...shared} />,
+    theme: () => <ThemeConfigComponent {...shared} />,
+    user: () => (
+      <UserConfig
+        config={config}
+        role={role}
+        refreshConfig={refreshConfigAndUsers}
+        usersV2={usersV2}
+        userPage={userPage}
+        userTotalPages={userTotalPages}
+        userTotal={userTotal}
+        fetchUsersV2={fetchUsersV2}
+        userListLoading={userListLoading}
+        userSearch={userSearch}
+        setUserSearch={setUserSearch}
       />
+    ),
+    music: () => <MusicConfigComponent {...shared} />,
+    manga: () => <SuwayomiConfigComponent {...shared} />,
+    books: () => <OPDSConfigComponent {...shared} />,
+    weblive: () => <WebLiveConfig {...shared} />,
+    openlist: () => <OpenListConfigComponent {...shared} />,
+    emby: () => <EmbyConfigComponent {...shared} />,
+    xiaoya: () => <XiaoyaConfigComponent {...shared} />,
+    request: () => <MovieRequestsComponent {...shared} />,
+    anime: () => <AnimeSubscriptionComponent {...shared} />,
+    pan: () => <NetDiskConfigComponent {...shared} />,
+    ai: () => <AIConfigComponent {...shared} />,
+    mail: () => <EmailConfigComponent {...shared} />,
+    tg: () => <TelegramConfigComponent {...shared} />,
+    cat: () => <CategoryConfig {...shared} />,
+    ad: () => <CustomAdFilterConfig {...shared} />,
+    data: () =>
+      owner && <DataMigration onRefreshConfig={refreshConfigAndUsers} />,
+  };
 
-      {/* 重置配置确认弹窗 */}
-      {showResetConfigModal &&
-        createPortal(
-          <div
-            className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
-            onClick={() => setShowResetConfigModal(false)}
-          >
-            <div
-              className='bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-2xl w-full'
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className='p-6'>
-                <div className='flex items-center justify-between mb-6'>
-                  <h3 className='text-xl font-semibold text-gray-900 dark:text-gray-100'>
-                    确认重置配置
-                  </h3>
-                  <button
-                    onClick={() => setShowResetConfigModal(false)}
-                    className='text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors'
-                  >
-                    <svg
-                      className='w-6 h-6'
-                      fill='none'
-                      stroke='currentColor'
-                      viewBox='0 0 24 24'
-                    >
-                      <path
-                        strokeLinecap='round'
-                        strokeLinejoin='round'
-                        strokeWidth={2}
-                        d='M6 18L18 6M6 6l12 12'
-                      />
-                    </svg>
-                  </button>
-                </div>
-
-                <div className='mb-6'>
-                  <div className='bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-4'>
-                    <div className='flex items-center space-x-2 mb-2'>
-                      <svg
-                        className='w-5 h-5 text-yellow-600 dark:text-yellow-400'
-                        fill='none'
-                        stroke='currentColor'
-                        viewBox='0 0 24 24'
-                      >
-                        <path
-                          strokeLinecap='round'
-                          strokeLinejoin='round'
-                          strokeWidth={2}
-                          d='M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-                        />
-                      </svg>
-                      <span className='text-sm font-medium text-yellow-800 dark:text-yellow-300'>
-                        ⚠️ 危险操作警告
-                      </span>
-                    </div>
-                    <p className='text-sm text-yellow-700 dark:text-yellow-400'>
-                      此操作将重置用户封禁和管理员设置、自定义视频源，站点配置将重置为默认值，是否继续？
-                    </p>
-                  </div>
-                </div>
-
-                {/* 操作按钮 */}
-                <div className='flex justify-end space-x-3'>
-                  <button
-                    onClick={() => setShowResetConfigModal(false)}
-                    className={`px-6 py-2.5 text-sm font-medium ${buttonStyles.secondary}`}
-                  >
-                    取消
-                  </button>
-                  <button
-                    onClick={handleConfirmResetConfig}
-                    disabled={isLoading('resetConfig')}
-                    className={`px-6 py-2.5 text-sm font-medium ${
-                      isLoading('resetConfig')
-                        ? buttonStyles.disabled
-                        : buttonStyles.danger
-                    }`}
-                  >
-                    {isLoading('resetConfig') ? '重置中...' : '确认重置'}
-                  </button>
-                </div>
+  let body: React.ReactNode = (sections[active] ?? sections.home)();
+  if (!config) {
+    body =
+      failed === 'error' ? (
+        <Empty
+          icon={WifiOff}
+          title='讀不到後台設定'
+          acts={
+            <Btn kind='p' onClick={() => void fetchConfig()}>
+              再試一次
+            </Btn>
+          }
+        >
+          可能是網路斷了，或網站正在重新啟動。
+        </Empty>
+      ) : (
+        <>
+          <p className='ui-dim' role='status'>
+            正在讀取後台設定
+          </p>
+          <div className='ui-list ui-aa-sk' aria-hidden>
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className='ui-li'>
+                <i />
               </div>
-            </div>
-          </div>,
-          document.body
-        )}
-    </PageLayout>
-  );
+            ))}
+          </div>
+        </>
+      );
+  }
+  return <AdminFrame owner={owner}>{body}</AdminFrame>;
 }
 
 export default function AdminPage() {

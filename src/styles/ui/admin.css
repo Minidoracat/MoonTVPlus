@@ -726,17 +726,6 @@
   font-weight: 400;
   overflow-wrap: anywhere;
 }
-.ui-ab-un .ui-dlg-f {
-  flex-wrap: wrap;
-}
-.ui-ab-un .ui-btn {
-  flex: 1 1 auto;
-  padding-inline: 12px;
-}
-.ui-ab-un .ui-btn.ui-p {
-  flex-basis: 100%;
-  order: -1;
-}
 .ui-ab-r {
   display: flex;
   align-items: center;

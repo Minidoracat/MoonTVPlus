@@ -91,18 +91,22 @@ interface Question {
   /** 寫清楚會發生什麼，不寫「確定」。例：刪除這 3 筆 */
   yes: string;
   no?: string;
+  /** 第三個選擇，例：不儲存，離開 */
+  other?: string;
   /** 做了就回不來的動作 */
   danger?: boolean;
 }
+type Answer = boolean | 'other';
 
 function Dialog({
   title,
   text,
   yes,
   no = '取消',
+  other,
   danger,
   onAnswer,
-}: Question & { onAnswer: (yes: boolean) => void }) {
+}: Question & { onAnswer: (answer: Answer) => void }) {
   const layer = useRef<HTMLDivElement>(null);
   const id = useId();
   const cancel = () => onAnswer(false);
@@ -112,7 +116,7 @@ function Dialog({
     <div ref={layer} className='ui ui-layer'>
       <div className='ui-scrim' onClick={cancel} />
       <div
-        className='ui-dlg'
+        className={clsx('ui-dlg', other && 'ui-dlg-3')}
         role='alertdialog'
         aria-modal
         aria-labelledby={id}
@@ -122,6 +126,7 @@ function Dialog({
         {text && <p id={`${id}-text`}>{text}</p>}
         <div className='ui-dlg-f'>
           <Btn onClick={cancel}>{no}</Btn>
+          {other && <Btn onClick={() => onAnswer('other')}>{other}</Btn>}
           <Btn kind={danger ? 'd' : 'p'} onClick={() => onAnswer(true)}>
             {yes}
           </Btn>
@@ -142,8 +147,9 @@ interface ToastOptions {
 type ToastState = ToastOptions & { text: string; key: number };
 
 let showToast: (toast: ToastState | null) => void = () => undefined;
-let askQuestion: ((question: Question, answer: (yes: boolean) => void) => void) | null =
-  null;
+let askQuestion:
+  | ((question: Question, answer: (answer: Answer) => void) => void)
+  | null = null;
 let toastKey = 0;
 
 /**
@@ -153,19 +159,23 @@ let toastKey = 0;
 export const toast = (text: string, options: ToastOptions = {}) =>
   showToast({ ...options, text, key: ++toastKey });
 
-/** 做了就回不來的動作先問。回傳 true 是要做 */
-export const confirmBox = (question: Question) =>
-  new Promise<boolean>((resolve) => {
+/** 三個選擇的問題：true 是 yes、false 是 no、'other' 是第三個 */
+export const askBox = (question: Question) =>
+  new Promise<Answer>((resolve) => {
     if (askQuestion) askQuestion(question, resolve);
     else resolve(window.confirm(question.title));
   });
+
+/** 做了就回不來的動作先問。回傳 true 是要做 */
+export const confirmBox = async (question: Omit<Question, 'other'>) =>
+  (await askBox(question)) === true;
 
 /** 提示和確認視窗畫在這裡，根版面放一個就好 */
 export function UiHost() {
   const pathname = usePathname();
   const [current, setCurrent] = useState<ToastState | null>(null);
   const [question, setQuestion] = useState<
-    (Question & { onAnswer: (yes: boolean) => void }) | null
+    (Question & { onAnswer: (answer: Answer) => void }) | null
   >(null);
 
   useEffect(() => {

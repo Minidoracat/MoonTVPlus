@@ -34,13 +34,10 @@ import { fixKey, useTitleFix } from '@/hooks/useTitleFix';
 import CardMenu from '@/components/detail/CardMenu';
 import { type Extra, ExtraPanel } from '@/components/detail/extras';
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import { Act, Bar, Btn, Pic, Rate } from '@/components/ui';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 
 export interface VideoCardProps {
   id?: string;

@@ -17,7 +17,6 @@ interface AIChatPanelProps {
   onStreamingChange?: (isStreaming: boolean) => void;
   /** 電腦上靠右放，不擋影片 */
   useDrawer?: boolean;
-  drawerWidth?: string;
 }
 
 /** 問這部片。關掉面板回答還會繼續寫，再打開就看得到 */

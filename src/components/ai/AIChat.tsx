@@ -32,12 +32,9 @@ import type { AIChat } from '@/hooks/useAIChat';
 import { useFollowBottom } from '@/hooks/useFollowBottom';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import { Act, Btn, confirmBox, Li, List, Note, Pic } from '@/components/ui';
 
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 
 export const ABOUT = ['劇情在講什麼', '大家評價如何', '有沒有續集'];
 

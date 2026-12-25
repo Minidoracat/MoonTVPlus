@@ -116,7 +116,6 @@ interface DetailPanelProps {
   playLabel?: string;
   /** 靠右邊的窄欄，播放頁用 */
   useDrawer?: boolean;
-  drawerWidth?: string;
   /** 點某一集時要帶的來源和線路；沒給就用上面的 source、sourceId */
   target?: PlayTarget;
   isAnime?: boolean;

@@ -166,7 +166,6 @@ import DoubanComments from '@/components/DoubanComments';
 import DownloadEpisodeSelector from '@/components/DownloadEpisodeSelector';
 import EpisodeSelector, { type PlayTab } from '@/components/EpisodeSelector';
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import PageLayout from '@/components/PageLayout';
 import PansouSearch from '@/components/PansouSearch';
 import AboutTab from '@/components/play/AboutTab';
@@ -214,12 +213,8 @@ import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
 import { useDownload } from '@/contexts/DownloadContext';
 
-const AIChatPanel = dynamic(() => import('@/components/AIChatPanel'), {
-  loading: LazyPanelFallback,
-});
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
+const AIChatPanel = dynamic(() => import('@/components/AIChatPanel'));
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 
 // 扩展 HTMLVideoElement 类型以支持 hls 属性
 declare global {
@@ -10790,6 +10785,7 @@ function PlayPageClient() {
             }
             sourceId={detail.id}
             source={detail.source}
+            useDrawer
           />
         </LazyPanelBoundary>
       )}

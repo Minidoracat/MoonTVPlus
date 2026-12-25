@@ -18,7 +18,6 @@ import { fontVariables } from './fonts';
 import ActivityLogger from '../components/ActivityLogger';
 import { StartupCacheCleanup } from '../components/DanmakuCacheCleanup';
 import { DownloadBubble } from '../components/DownloadBubble';
-import { DownloadPanel } from '../components/DownloadPanel';
 import { MusicHost } from '../components/music/MusicHost';
 import RouteScrollReset from '../components/RouteScrollReset';
 import { RootJobs } from '../components/shell/RootJobs';
@@ -534,7 +533,6 @@ export default async function RootLayout({
                 {children}
                 <ChatFloatingWindow />
                 <DownloadBubble />
-                <DownloadPanel />
               </DownloadProvider>
               <RootJobs />
               <MusicHost />

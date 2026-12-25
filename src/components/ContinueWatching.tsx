@@ -14,13 +14,10 @@ import {
 import type { SavedRecord } from '@/hooks/useMine';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import LazyPanelFallback from '@/components/LazyPanelFallback';
 import { Act, Bar, Btn, Pic, Rail, Resume, Sec } from '@/components/ui';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
-const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
-  loading: LazyPanelFallback,
-});
+const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 
 /** 最上面那一塊還在讀的時候 */
 export function HeroSkel() {

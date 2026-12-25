@@ -8,9 +8,13 @@ const DROP = /^(script|style|noscript|iframe|object|video|audio|title)$/;
 
 function isImageUrl(src: string) {
   try {
-    // 照瀏覽器的規則解析過再比，「java\nscript:」這種寫法才騙不過
-    const { href } = new URL(src, document.baseURI);
-    return /^(https?:|data:image\/)/i.test(href);
+    // 照瀏覽器的規則解析過再比，「java\nscript:」、「image/../」這種寫法才騙不過
+    const { href, host, pathname } = new URL(src, document.baseURI);
+    return (
+      /^(https?:|data:image\/)/i.test(href) &&
+      // 圖一顯示就會用讀者的身分送出去，本站只收抓圖的那支。不比協定：瀏覽器會把 http 的圖改用 https 抓
+      (host !== window.location.host || pathname === '/api/books/image')
+    );
   } catch {
     return false;
   }

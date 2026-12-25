@@ -623,6 +623,16 @@ html:not(.dark) .ui-bk-r[data-paper='dark'] .ui-page {
 .ui-bk-toc .ui-fold {
   background: none;
 }
+/* 連載常有上千章：看得到的才排版。沒排的靠最小高度撐著，另外給高度會多算內距、捲錯位置 */
+.ui-bk-toc .ui-ep {
+  content-visibility: auto;
+}
+/* 上百章的章號放得下，不會折成兩行 */
+.ui-bk-toc .ui-n {
+  width: auto;
+  min-width: 26px;
+  white-space: nowrap;
+}
 .ui-bk-ps {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

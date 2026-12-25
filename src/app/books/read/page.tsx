@@ -488,7 +488,6 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
   const [chapterRatio, setChapterRatio] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const restoredChapterPositionRef = useRef(false);
-  const chapterSaveTimerRef = useRef<number | null>(null);
   const pendingChapterRestoreRatioRef = useRef<number | null>(null);
   /** 往回翻到上一章時停在那一章的最後一頁 */
   const landAtEndRef = useRef(false);
@@ -496,7 +495,6 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     typeof getChapterScrollMetrics
   > | null>(null);
   const currentIndexRef = useRef(0);
-  const lastChapterSavedAtRef = useRef(0);
   const lastChapterSavedLocatorValueRef = useRef(
     manifest.lastRecord?.locator?.value || ''
   );
@@ -575,22 +573,16 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
       const record = buildChapterReadRecord(item, index);
       if (record.locator.value === lastChapterSavedLocatorValueRef.current)
         return;
-      lastChapterSavedLocatorValueRef.current = record.locator.value;
-      lastChapterSavedAtRef.current = Date.now();
-      void saveBookReadRecord(record.sourceId, record.bookId, record);
+      const { value } = record.locator;
+      lastChapterSavedLocatorValueRef.current = value;
+      saveBookReadRecord(record.sourceId, record.bookId, record).catch(() => {
+        // 斷網沒存成就當作沒存過，下一次定時存的時候補上
+        if (lastChapterSavedLocatorValueRef.current === value)
+          lastChapterSavedLocatorValueRef.current = '';
+      });
     },
     [buildChapterReadRecord, chapters]
   );
-
-  const scheduleChapterProgressSave = useCallback(() => {
-    if (chapterSaveTimerRef.current) return;
-    const elapsed = Date.now() - lastChapterSavedAtRef.current;
-    const delay = Math.max(0, CHAPTER_SAVE_INTERVAL_MS - elapsed);
-    chapterSaveTimerRef.current = window.setTimeout(() => {
-      chapterSaveTimerRef.current = null;
-      persistChapterProgress();
-    }, delay);
-  }, [persistChapterProgress]);
 
   useEffect(() => {
     if (!manifest.chaptersUrl && !manifest.book.id) return;
@@ -601,7 +593,6 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     setCurrentIndex(0);
     restoredChapterPositionRef.current = false;
     pendingChapterRestoreRatioRef.current = null;
-    lastChapterSavedAtRef.current = 0;
     lastChapterSavedLocatorValueRef.current =
       manifest.lastRecord?.locator?.value || '';
     setFailed(false);
@@ -815,7 +806,6 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
       setChapterRatio(
         metrics.maxScrollTop ? metrics.scrollTop / metrics.maxScrollTop : 0
       );
-      scheduleChapterProgressSave();
     };
     node.addEventListener('scroll', handleScroll, {
       passive: true,
@@ -826,27 +816,20 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     return () => {
       node.removeEventListener('scroll', handleScroll);
       document.body.removeEventListener('scroll', handleScroll);
-      if (chapterSaveTimerRef.current) {
-        window.clearTimeout(chapterSaveTimerRef.current);
-        chapterSaveTimerRef.current = null;
-      }
       persistChapterProgress();
     };
-  }, [
-    chapter,
-    currentChapterHref,
-    persistChapterProgress,
-    scheduleChapterProgressSave,
-  ]);
+  }, [chapter, currentChapterHref, persistChapterProgress]);
 
   useEffect(() => {
     const flush = () => persistChapterProgress();
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') flush();
     };
+    const timer = window.setInterval(flush, CHAPTER_SAVE_INTERVAL_MS);
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      window.clearInterval(timer);
       flush();
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1352,8 +1335,9 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
         ...record,
         saveTime: Date.now(),
       });
-      pendingRecordRef.current = { ...record, saveTime: Date.now() };
-      pendingRecordDirtyRef.current = false;
+      // 存的時候又翻了頁，那一筆還沒存
+      if (pendingRecordRef.current === record)
+        pendingRecordDirtyRef.current = false;
     } catch {
       // ignore
     } finally {
@@ -1812,7 +1796,11 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
       page ? [viewer, page] : [viewer],
       isAtEnd,
       () => {
-        if (around.next) openHref(around.next);
+        // 剛換章就綁上來時畫面還沒更新，around 還是上一章的
+        const next = bookRef.current?.spine
+          ?.get(lastLocationRef.current?.start?.index)
+          ?.next?.()?.href;
+        if (next) openHref(next);
       }
     );
     scrollListenerCleanupRef.current = () => {
@@ -1820,7 +1808,7 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
       metrics.removeScrollListener(handleScroll);
       stopWatching();
     };
-  }, [around.next, openHref, persistScrolledPosition]);
+  }, [openHref, persistScrolledPosition]);
 
   useEffect(() => {
     bindScrolledIframeListenerRef.current = bindScrolledIframeListener;

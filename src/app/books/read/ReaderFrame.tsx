@@ -129,16 +129,6 @@ export function ReaderFrame({
   const menu = reading?.ui.panel === 'menu';
   useLayer(menu, () => reading?.ui.setPanel(null), true);
 
-  const leave = () => {
-    // 工具列也佔一筆瀏覽紀錄，等它退掉再返回，不然只會把工具列收起來
-    if (window.history.state?.uiLayer) {
-      reading?.ui.setPanel(null);
-      window.setTimeout(leave, 30);
-      return;
-    }
-    goBack(router, backHref);
-  };
-
   const { ui, tts } = reading ?? {};
   const flow = settings?.mode === 'scrolled';
   const buttons = reading && (
@@ -183,7 +173,7 @@ export function ReaderFrame({
       }
     >
       <header className='ui-bk-top'>
-        <Btn kind='q' icon={ArrowLeft} onClick={leave}>
+        <Btn kind='q' icon={ArrowLeft} onClick={() => goBack(router, backHref)}>
           返回
         </Btn>
         <div>

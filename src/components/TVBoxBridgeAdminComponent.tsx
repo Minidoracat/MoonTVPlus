@@ -13,7 +13,7 @@ import {
 } from '@/lib/tvbox-bridge.shared';
 
 import { AdminHead } from './admin/frame';
-import { FormSheet, postAdmin, Secret } from './admin/source-kit';
+import { FormSheet, postAdmin, Secret } from './admin/kit';
 import TVBoxBridgeDeployDialog from './TVBoxBridgeDeployDialog';
 import {
   Area,

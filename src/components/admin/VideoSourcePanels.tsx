@@ -23,7 +23,8 @@ import {
   toast,
 } from '@/components/ui';
 
-import { FormSheet, Grip, SortArea, SortRow } from './source-kit';
+import { FormSheet } from './kit';
+import { Grip, SortArea, SortRow } from './rows';
 
 type VideoSource = AdminConfig['SourceConfig'][number];
 

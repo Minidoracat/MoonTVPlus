@@ -3,8 +3,9 @@
 import { Check, Download, FolderOpen, RefreshCw, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { when } from './account/notice';
 import { AdminHead } from './admin/frame';
-import { Secret, whenText } from './admin/source-kit';
+import { Secret } from './admin/kit';
 import { Bar, Btn, Field, Kv, List, Note, Sheet, Sw, toast } from './ui';
 
 const CONTENTS = [
@@ -339,7 +340,7 @@ const DataMigration = ({
           <Kv
             rows={[
               ['使用者', `${result.importedUsers} 個`],
-              ['備份時間', whenText(Date.parse(result.timestamp))],
+              ['備份時間', when(result.timestamp)],
               ['網站版本', result.serverVersion],
               [
                 '漫畫',

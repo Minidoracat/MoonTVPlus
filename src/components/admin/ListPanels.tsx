@@ -1,13 +1,13 @@
 'use client';
 
 import { Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import type { AdminConfig } from '@/lib/admin.types';
 
-import { Btn, Field, Opts, Sheet } from '@/components/ui';
+import { Btn, Field, Opts } from '@/components/ui';
 
-import { FormSheet, PickOne } from './source-kit';
+import { FormSheet, Pick } from './kit';
 
 type LiveSource = NonNullable<AdminConfig['LiveConfig']>[number];
 type WebLive = NonNullable<AdminConfig['WebLiveConfig']>[number];
@@ -176,7 +176,7 @@ export function WebLiveSheet({
           hint='在網站上顯示的名字'
           onChange={(event) => setName(event.target.value)}
         />
-        <PickOne
+        <Pick
           label='哪個平台'
           value={platform}
           options={WEB_LIVE_PLATFORMS}
@@ -192,60 +192,6 @@ export function WebLiveSheet({
         />
       </div>
     </FormSheet>
-  );
-}
-
-/** 開放前要先看完的說明，等 10 秒才按得下去 */
-export function AgreeSheet({
-  what,
-  onAgree,
-  onClose,
-}: {
-  /** 要開放的功能，例：網路直播 */
-  what: string;
-  onAgree: () => Promise<unknown>;
-  onClose: () => void;
-}) {
-  const [left, setLeft] = useState(10);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!left) return undefined;
-    const timer = window.setTimeout(() => setLeft(left - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [left]);
-
-  return (
-    <Sheet
-      open
-      onClose={onClose}
-      className='ui-ab-dlg'
-      title={`開放${what}前，先看完這份說明`}
-      foot={
-        <>
-          <Btn onClick={onClose}>先不要</Btn>
-          <Btn
-            kind='p'
-            busy={busy}
-            disabled={left > 0}
-            onClick={async () => {
-              setBusy(true);
-              await onAgree();
-              onClose();
-            }}
-          >
-            {left > 0 ? `再等 ${left} 秒` : `開放${what}`}
-          </Btn>
-        </>
-      }
-    >
-      <ul className='ui-ab-ul'>
-        <li>
-          只供自己學習和研究使用，不要放到公開網路上，也不要拿去做違法的事。
-        </li>
-        <li>使用後的法律責任由你自己承擔，和開發者無關。</li>
-        <li>按下開放，代表你看懂了，也願意承擔風險。</li>
-      </ul>
-    </Sheet>
   );
 }
 
@@ -282,7 +228,7 @@ export function CategorySheet({
           hint='在網站上顯示的名字'
           onChange={(event) => setName(event.target.value)}
         />
-        <PickOne
+        <Pick
           label='類型'
           value={type}
           options={CATEGORY_TYPES}

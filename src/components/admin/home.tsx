@@ -249,7 +249,7 @@ export function AdminHome({
                 : '沒有人在等求片。影片來源還沒檢查過。'}
             </Note>
           ) : (
-            <List className={loading ? 'ui-aa-sk' : undefined}>
+            <List>
               {todo.map(({ bad, ...item }) => (
                 <Li
                   key={item.href}
@@ -272,9 +272,15 @@ export function AdminHome({
                 />
               ))}
               {loading && (
-                <div className='ui-li' role='status'>
-                  <span className='ui-vh'>正在看有沒有其他要處理的事</span>
-                  <i aria-hidden />
+                <div
+                  className='ui-li ui-sk'
+                  role='status'
+                  aria-label='正在看有沒有其他要處理的事'
+                >
+                  <span className='ui-li-t ui-tx'>
+                    <i />
+                    <i />
+                  </span>
                 </div>
               )}
             </List>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { SourceCheck, SourceState } from '@/lib/source-check';
 
-import { postAdmin } from './source-kit';
+import { postAdmin } from './kit';
 
 const STATES: Record<string, SourceState> = {
   valid: 'ok',

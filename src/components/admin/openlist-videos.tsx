@@ -16,15 +16,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { AdminConfig } from '@/lib/admin.types';
 
-import {
-  Detail,
-  More,
-  reason,
-  RowsSkel,
-  sendJson,
-  useTask,
-  whenText,
-} from '@/components/admin/service';
+import { when } from '@/components/account/notice';
+import { RowsSkel } from '@/components/account/RowsSkel';
 import CorrectDialog from '@/components/CorrectDialog';
 import {
   Badge,
@@ -38,6 +31,8 @@ import {
 } from '@/components/ui';
 
 import { AdminHead } from './frame';
+import { Detail, reason, sendJson, useTask } from './kit';
+import { More } from './rows';
 
 interface Video {
   id: string;
@@ -257,7 +252,7 @@ export default function OpenListVideos({
                 </>
               )}
               上次掃描是
-              <span className='ui-num'>{whenText(saved.LastRefreshTime)}</span>
+              <span className='ui-num'>{when(saved.LastRefreshTime)}</span>
             </>
           ) : (
             '還沒有掃描過'
@@ -384,7 +379,7 @@ export default function OpenListVideos({
                       cells: [
                         <>
                           {video.title}
-                          <small className='ui-ab-u'>
+                          <small className='ui-aa-s'>
                             {video.failed ? (
                               video.folder
                             ) : (

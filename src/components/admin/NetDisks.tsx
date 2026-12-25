@@ -12,7 +12,7 @@ import type { AdminConfig } from '@/lib/admin.types';
 
 import { Btn, Field, Fold, Li, List, Sw } from '@/components/ui';
 
-import { PickOne, Secret } from './source-kit';
+import { Pick, Secret } from './kit';
 
 type NetDiskConfig = NonNullable<AdminConfig['NetDiskConfig']>;
 export type DiskKey = keyof NetDiskConfig;
@@ -210,7 +210,6 @@ export function DiskFold({
               <Secret
                 key={field.key}
                 {...shared}
-                placeholder='還沒填'
                 onChange={(value) => onChange({ [field.key]: value })}
               />
             ) : (
@@ -230,7 +229,7 @@ export function DiskFold({
         {disk.tip && <p className='ui-dim'>{disk.tip}</p>}
         {disk.key === 'Quark' && (
           <>
-            <PickOne
+            <Pick
               label='播放時先用'
               value={String(draft.PlayMode)}
               options={[

@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, no-console, @typescript-eslint/no-non-null-assertion,react-hooks/exhaustive-deps,@typescript-eslint/no-empty-function */
-
 'use client';
 
 import {
@@ -77,6 +75,8 @@ import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { MovieRequest } from '@/lib/types';
 import { getWebSearchProvider } from '@/lib/web-search-config';
 
+import { when } from '@/components/account/notice';
+import { RowsSkel } from '@/components/account/RowsSkel';
 import { ConfigFileForm } from '@/components/admin/file';
 import {
   AdminFrame,
@@ -84,9 +84,28 @@ import {
   useAdminSection,
 } from '@/components/admin/frame';
 import { AdminHome } from '@/components/admin/home';
-import { reason } from '@/components/admin/kit';
 import {
-  AgreeSheet,
+  Agree,
+  Cols,
+  copyText,
+  Detail,
+  HOST_HINT,
+  okToSave,
+  Pick,
+  postAdmin,
+  reason,
+  Secret,
+  sendJson,
+  Steps,
+  TestRow,
+  Unit,
+  useChecks,
+  useDraft,
+  useEditing,
+  useTask,
+  useTest,
+} from '@/components/admin/kit';
+import {
   CATEGORY_TYPES,
   CategorySheet,
   LIVE_MODES,
@@ -108,37 +127,15 @@ import {
   RegistrationForm,
 } from '@/components/admin/registration';
 import {
-  Agree,
-  Cols,
-  Detail,
-  HOST_HINT,
-  More,
-  okToSave,
-  Pick,
-  Row,
-  RowsSkel,
-  Secret,
-  sendJson,
-  Steps,
-  TestRow,
-  Unit,
-  useChecks,
-  useDraft,
-  useEditing,
-  useTask,
-  useTest,
-  whenText,
-} from '@/components/admin/service';
-import { type SiteSettings, SiteForm } from '@/components/admin/site';
-import {
   Grip,
-  postAdmin,
-  RowMenu,
+  More,
+  Row,
   RowSw,
   SortTbl,
   useAdminRows,
   useOrder,
-} from '@/components/admin/source-kit';
+} from '@/components/admin/rows';
+import { type SiteSettings, SiteForm } from '@/components/admin/site';
 import { type ThemeSettings, ThemeForm } from '@/components/admin/theme';
 import { type AdminUser, UsersPage } from '@/components/admin/users';
 import { useSourceCheck } from '@/components/admin/useSourceCheck';
@@ -1433,7 +1430,7 @@ const EmbyConfigComponent = ({
                           <Badge kind='on'>預設</Badge>
                         </>
                       )}
-                      <small className='ui-ab-u'>
+                      <small className='ui-aa-s'>
                         {item.ServerURL.replace(/^https?:\/\//, '')}
                       </small>
                     </>,
@@ -1805,7 +1802,7 @@ const VideoSourceConfig = ({
   const bad = inState('bad');
   const empty = inState('empty');
   const off = inState('off');
-  const checkedAt = check?.checkedAt ? whenText(check.checkedAt) : '';
+  const checkedAt = check?.checkedAt ? when(check.checkedAt) : '';
 
   // 有問題的排最前面；檢查中先照舊的結果排，列才不會一直跳
   const rank = (source: DataSource) =>
@@ -2483,30 +2480,34 @@ const CategoryConfig = ({
             )
           }
         />,
-        <RowMenu key='more' name={name}>
-          <button
-            type='button'
-            disabled={index === 0}
-            onClick={() => move(index, index - 1)}
-          >
-            <ArrowUp className='ui-ic' aria-hidden />
-            往上移
-          </button>
-          <button
-            type='button'
-            disabled={index === sorted.length - 1}
-            onClick={() => move(index, index + 1)}
-          >
-            <ArrowDown className='ui-ic' aria-hidden />
-            往下移
-          </button>
-          {category.from !== 'config' && (
-            <button type='button' onClick={() => remove(category, name)}>
-              <Trash2 className='ui-ic' aria-hidden />
-              刪除…
-            </button>
-          )}
-        </RowMenu>,
+        <More
+          key='more'
+          name={name}
+          items={[
+            {
+              icon: ArrowUp,
+              label: '往上移',
+              disabled: index === 0,
+              onClick: () => move(index, index - 1),
+            },
+            {
+              icon: ArrowDown,
+              label: '往下移',
+              disabled: index === sorted.length - 1,
+              onClick: () => move(index, index + 1),
+            },
+            ...(category.from === 'config'
+              ? []
+              : [
+                  {
+                    icon: Trash2,
+                    label: '刪除…',
+                    danger: true,
+                    onClick: () => void remove(category, name),
+                  },
+                ]),
+          ]}
+        />,
       ],
     };
   };
@@ -2845,20 +2846,7 @@ const VideoSourceScriptLab = () => {
           </Note>
         </div>
       )}
-      {!data && !failed && (
-        <>
-          <p className='ui-dim' role='status'>
-            正在讀取腳本
-          </p>
-          <div className='ui-list ui-aa-sk' aria-hidden>
-            {[0, 1, 2, 3].map((index) => (
-              <div key={index} className='ui-li'>
-                <i />
-              </div>
-            ))}
-          </div>
-        </>
-      )}
+      {!data && !failed && <RowsSkel count={4} />}
       {empty && (
         <Empty
           icon={FileCode}
@@ -2909,7 +2897,7 @@ const VideoSourceScriptLab = () => {
             <List>
               <Sw
                 name='啟用這支腳本'
-                sub={`上次更新 ${whenText(current.updatedAt)}\u3000撥了就生效`}
+                sub={`上次更新 ${when(current.updatedAt)}\u3000撥了就生效`}
                 checked={current.enabled}
                 disabled={busy === 'toggle'}
                 onChange={() =>
@@ -3138,7 +3126,7 @@ const ConfigFileComponent = ({
         if (!configContent) throw new Error('這個網址沒有內容');
         return configContent;
       }}
-      onSave={async (settings, lastCheck) => {
+      onSave={async (settings, lastCheck, settle) => {
         try {
           await sendJson('/api/admin/config_file', {
             configFile: settings.content,
@@ -3147,6 +3135,7 @@ const ConfigFileComponent = ({
             lastCheckTime: lastCheck || new Date().toISOString(),
             proxy: settings.proxy,
           });
+          settle();
           await refreshConfig();
           toast('設定檔存好了');
         } catch (error) {
@@ -3196,7 +3185,7 @@ const ThemeConfigComponent = ({
   return (
     <ThemeForm
       saved={saved}
-      onSave={async ({ login, register, home, ...settings }) => {
+      onSave={async ({ login, register, home, ...settings }, settle) => {
         try {
           await sendJson('/api/admin/theme', {
             ...settings,
@@ -3204,6 +3193,7 @@ const ThemeConfigComponent = ({
             registerBackgroundImage: splitLines(register.join('\n')).join('\n'),
             homeBackgroundImage: splitLines(home.join('\n')).join('\n'),
           });
+          settle();
           await refreshConfig();
           toast('外觀存好了，正在重新整理');
           // 配色在根版面直接寫進頁面，重新整理才會換
@@ -3280,9 +3270,10 @@ const SiteConfigComponent = ({
   return (
     <SiteForm
       saved={saved}
-      onSave={async (settings) => {
+      onSave={async (settings, settle) => {
         try {
           await sendJson('/api/admin/site', settings);
+          settle();
           await refreshConfig();
           toast('存好了，重新整理後整個網站才會換成新的設定', {
             act: '重新整理',
@@ -3333,13 +3324,14 @@ const RegistrationConfigComponent = ({
     <RegistrationForm
       saved={saved}
       groups={config?.UserConfig.Tags ?? []}
-      onSave={async (settings) => {
+      onSave={async (settings, settle) => {
         try {
           await sendJson('/api/admin/site', {
             ...config?.SiteConfig,
             ...settings,
             RegistrationInviteCode: settings.RegistrationInviteCode.trim(),
           });
+          settle();
           await refreshConfig();
           toast('註冊設定存好了');
         } catch (error) {
@@ -3508,7 +3500,7 @@ const CustomAdFilterConfig = ({
             <div className='ui-ab-ver'>
               <small>
                 {version
-                  ? `現在用的是 ${whenText(version)} 存的版本`
+                  ? `現在用的是 ${when(version)} 存的版本`
                   : '現在用的是預設的程式'}
               </small>
               <Btn
@@ -4029,7 +4021,7 @@ const OPDSConfigComponent = ({
                     cells: [
                       <>
                         {item.name}
-                        <small className='ui-ab-u'>
+                        <small className='ui-aa-s'>
                           {item.url.replace(/^https?:\/\//, '')}
                         </small>
                       </>,
@@ -4179,7 +4171,7 @@ const OPDSConfigComponent = ({
                     name={item.name}
                     sub={
                       <>
-                        <span className='ui-ab-u'>
+                        <span className='ui-aa-s'>
                           {item.url.replace(/^https?:\/\//, '')}
                         </span>
                         {item.lastError ? (
@@ -4199,7 +4191,7 @@ const OPDSConfigComponent = ({
                             {item.lastSuccessAt && (
                               <>
                                 {'　'}
-                                {whenText(item.lastSuccessAt)} 更新
+                                {when(item.lastSuccessAt)} 更新
                               </>
                             )}
                           </>
@@ -4675,14 +4667,6 @@ const TelegramConfigComponent = ({
       return { title: '傳出去了', sub: '到 Telegram 看看有沒有收到' };
     });
 
-  const copyWebhook = async () => {
-    try {
-      await navigator.clipboard.writeText(`${webhook}${webhookSecret}`);
-      toast('已經複製');
-    } catch {
-      toast('沒有複製成功，瀏覽器不讓這個網站複製', { bad: true });
-    }
-  };
 
   const hookButton = (
     <Btn sm busy={hook.busy} onClick={() => void handleSetWebhook()}>
@@ -4825,7 +4809,7 @@ const TelegramConfigComponent = ({
             sm
             icon={Copy}
             disabled={!webhookSecret}
-            onClick={() => void copyWebhook()}
+            onClick={() => void copyText(`${webhook}${webhookSecret}`)}
           >
             複製
           </Btn>
@@ -5344,7 +5328,7 @@ const MovieRequestsComponent = ({
                     </span>,
                     item.requestedBy.join('、'),
                     <span key='when' className='ui-num'>
-                      {whenText(item.createdAt)}
+                      {when(item.createdAt)}
                     </span>,
                     <>
                       {item.status === 'pending' && (
@@ -6499,13 +6483,12 @@ const WebLiveConfig = ({
           </Empty>
         )}
       </div>
-      {agreeing && (
-        <AgreeSheet
-          what='網路直播'
-          onAgree={() => call({ action: 'toggleEnabled', enabled: true })}
-          onClose={() => setAgreeing(false)}
-        />
-      )}
+      <Agree
+        name='網路直播'
+        open={agreeing}
+        onClose={() => setAgreeing(false)}
+        onAgree={() => call({ action: 'toggleEnabled', enabled: true })}
+      />
       {(adding || editing) && (
         <WebLiveSheet
           room={editing ?? undefined}
@@ -6718,18 +6701,7 @@ function AdminPageClient() {
           可能是網路斷了，或網站正在重新啟動。
         </Empty>
       ) : (
-        <>
-          <p className='ui-dim' role='status'>
-            正在讀取後台設定
-          </p>
-          <div className='ui-list ui-aa-sk' aria-hidden>
-            {Array.from({ length: 6 }, (_, index) => (
-              <div key={index} className='ui-li'>
-                <i />
-              </div>
-            ))}
-          </div>
-        </>
+        <RowsSkel count={6} />
       );
   }
   const titles: Record<string, string> = {

@@ -68,34 +68,9 @@
 .ui-tbl .ui-sel > span {
   display: none;
 }
-.ui-aa-area textarea {
-  width: 100%;
-  padding: 12px;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-ctl);
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 1rem;
-  line-height: 1.6;
-  resize: vertical;
-}
-.ui-aa-area textarea:focus {
-  outline: 3px solid var(--accentText);
-  outline-offset: 1px;
-}
-.ui-aa-area .ui-mono,
 .ui-aa-pre-t {
-  font-family: Consolas, Menlo, monospace;
-  font-size: 0.875rem;
-  line-height: 1.65;
+  font: 0.875rem/1.65 ui-monospace, Menlo, Consolas, monospace;
   tab-size: 2;
-}
-.ui-aa-area .ui-mono {
-  white-space: pre;
-  overflow: auto;
-}
-.ui-aa-pre-t {
   margin: 0;
   padding: 12px;
   overflow: auto;
@@ -110,6 +85,7 @@
 .ui-aa-s {
   display: block;
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .ui-aa-u {
   overflow-wrap: anywhere;
@@ -340,16 +316,6 @@
   height: 34px;
   font-size: 0.9375rem;
 }
-.ui-aa-sk .ui-li i {
-  display: block;
-  width: 60%;
-  height: 14px;
-  border-radius: 5px;
-  background: var(--surface2);
-}
-.ui-aa-sk .ui-li:nth-child(even) i {
-  width: 40%;
-}
 .ui-aa-st {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -486,12 +452,6 @@
   .ui-tbl td[data-l=''] .ui-aa-grip {
     margin-right: auto;
   }
-  /* 勾選框看起來 20px，按得到的範圍是 44px */
-  .ui-aa-users td.ui-ck input::before {
-    content: '';
-    position: absolute;
-    inset: -12px;
-  }
 }
 
 .ui-ab-b > * + * {
@@ -518,7 +478,7 @@
   border-top: 1px solid var(--line);
 }
 .ui-ab-f,
-.ui-ab-ps > div {
+.ui-ab-ps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
@@ -563,33 +523,10 @@
   font: 0.875rem/1.5 ui-monospace, Menlo, Consolas, monospace;
   overflow-wrap: anywhere;
 }
-.ui-ab-eye {
-  margin-right: -8px;
-  color: var(--accentText);
-}
-.ui-ab-eye .ui-ic {
-  color: inherit !important;
-}
-.ui-ab-ta {
-  width: 100%;
-  padding: 11px 12px;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-ctl);
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  resize: vertical;
-}
-.ui-ab-ta::placeholder {
-  color: var(--ink2);
-  opacity: 1;
-}
 .ui-ab-code {
-  font: 0.875rem/1.65 ui-monospace, Menlo, Consolas, monospace;
   tab-size: 2;
   white-space: pre;
   overflow: auto;
-  min-height: 320px;
   max-height: 60vh;
 }
 .ui-fd textarea.ui-ab-code,
@@ -627,26 +564,8 @@
   padding: 0;
   margin-bottom: 6px;
 }
-.ui-ab-ps > div {
-  display: none;
+.ui-ab-ps {
   margin-top: 14px;
-}
-.ui-ab-pk:has(> .ui-ab-sg > label:nth-child(1) > input:checked)
-  > .ui-ab-ps
-  > div:nth-child(1):not(:empty),
-.ui-ab-pk:has(> .ui-ab-sg > label:nth-child(2) > input:checked)
-  > .ui-ab-ps
-  > div:nth-child(2):not(:empty),
-.ui-ab-pk:has(> .ui-ab-sg > label:nth-child(3) > input:checked)
-  > .ui-ab-ps
-  > div:nth-child(3):not(:empty),
-.ui-ab-pk:has(> .ui-ab-sg > label:nth-child(4) > input:checked)
-  > .ui-ab-ps
-  > div:nth-child(4):not(:empty),
-.ui-ab-pk:has(> .ui-ab-sg > label:nth-child(5) > input:checked)
-  > .ui-ab-ps
-  > div:nth-child(5):not(:empty) {
-  display: grid;
 }
 .ui-ab-sg {
   display: flex;
@@ -763,16 +682,6 @@
 .ui-ab-tb .ui-tbl-w {
   overflow: visible;
 }
-.ui-ab-sw {
-  position: relative;
-  display: inline-flex;
-  min-height: 40px;
-}
-.ui-ab-u {
-  display: block;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
 .ui-ab-r {
   display: flex;
   align-items: center;
@@ -799,16 +708,6 @@
 .ui-ab-pf .ui-fd,
 .ui-ab-pf.ui-one .ui-sel {
   grid-column: 1/-1;
-}
-.ui-ab-pf .ui-sel b + .ui-ic {
-  margin-left: auto;
-}
-.ui-ab-sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
 }
 .ui-ab-ver {
   display: flex;
@@ -986,10 +885,6 @@
 .ui-dlg .ui-kv {
   margin-top: 8px;
 }
-/* Tailwind forms 會在點過的勾選框外面加藍框，鍵盤焦點已經有自己的外框 */
-:is(.ui-ab-tb, .ui-mg-at) .ui-ck input:focus {
-  box-shadow: none;
-}
 .ui-ab-net .ui-kv :is(dt, dd) {
   flex: 1 1 0;
   overflow-wrap: anywhere;
@@ -1003,15 +898,6 @@
   }
   .ui-ab-tb .ui-tbl tr:has(.ui-ab-mo[open]) {
     z-index: 16;
-  }
-  /* 勾選框看起來 20px，按得到的範圍要有 44px */
-  :is(.ui-ab-tb, .ui-mg-at) td.ui-ck input {
-    position: relative;
-  }
-  :is(.ui-ab-tb, .ui-mg-at) td.ui-ck input::after {
-    content: '';
-    position: absolute;
-    inset: -12px;
   }
 }
 @media (min-width: 900px) {

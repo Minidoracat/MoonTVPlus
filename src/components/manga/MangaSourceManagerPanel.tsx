@@ -16,14 +16,11 @@ import '@/styles/ui/manga.css';
 
 import { type MangaSourceEgress, isAdultMangaSource } from '@/lib/manga.types';
 
+import { when } from '@/components/account/notice';
+import { RowsSkel } from '@/components/account/RowsSkel';
 import { AdminHead } from '@/components/admin/frame';
-import {
-  reason,
-  RowsSkel,
-  RowSw,
-  sendJson,
-  whenText,
-} from '@/components/admin/service';
+import { reason, sendJson } from '@/components/admin/kit';
+import { RowSw } from '@/components/admin/rows';
 import {
   Badge,
   Btn,
@@ -350,7 +347,7 @@ export default function MangaSourceManagerPanel() {
         </>,
         <RowSw
           key='on'
-          name={name}
+          label={`開放${name}`}
           checked={source.enabled}
           disabled={busyIds.has(id) || bulk === 'switch'}
           onChange={(enabled) => void toggle(source, enabled)}
@@ -399,7 +396,7 @@ export default function MangaSourceManagerPanel() {
               <span className='ui-mg-nb'>開關撥了就生效</span>
               {'　'}
               <span className='ui-mg-nb'>
-                {probedAt ? `${whenText(probedAt)} 測過` : '還沒有全部測過'}
+                {probedAt ? `${when(probedAt)} 測過` : '還沒有全部測過'}
               </span>
             </>
           )
@@ -586,7 +583,7 @@ export default function MangaSourceManagerPanel() {
               {route.egress.updatedAt && (
                 <>
                   {'　'}
-                  {whenText(route.egress.updatedAt)} 更新
+                  {when(route.egress.updatedAt)} 更新
                 </>
               )}
             </>

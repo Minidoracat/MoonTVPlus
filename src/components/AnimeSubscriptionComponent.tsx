@@ -26,12 +26,10 @@ import {
 } from '@/lib/anime-filter-presets';
 import { getOpenListSources, MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
 
+import { when } from '@/components/account/notice';
 import { AdminHead } from '@/components/admin/frame';
 import {
-  More,
   Pick,
-  Row,
-  RowSw,
   sendJson,
   TestRow,
   Unit,
@@ -39,8 +37,8 @@ import {
   useEditing,
   useTask,
   useTest,
-  whenText,
-} from '@/components/admin/service';
+} from '@/components/admin/kit';
+import { More, Row, RowSw } from '@/components/admin/rows';
 import OpenListPathInput from '@/components/OpenListPathInput';
 import {
   Badge,
@@ -352,7 +350,7 @@ export default function AnimeSubscriptionComponent({
                   cells: [
                     <>
                       <span translate='no'>{sub.title}</span>
-                      <small className='ui-ab-u'>
+                      <small className='ui-aa-s'>
                         {SITES.find(({ value }) => value === sub.source)
                           ?.label ?? sub.source}
                         {sub.onePerEpisode && '　每集只抓一次'}
@@ -368,13 +366,13 @@ export default function AnimeSubscriptionComponent({
                     <span key='time' role='status'>
                       <span className='ui-num'>
                         {sub.lastCheckTime
-                          ? whenText(sub.lastCheckTime)
+                          ? when(sub.lastCheckTime)
                           : '還沒檢查過'}
                       </span>
                       {result && (
                         <small
                           className={
-                            result.ok ? 'ui-ab-u ui-ok' : 'ui-ab-u ui-bad-t'
+                            result.ok ? 'ui-aa-s ui-ok' : 'ui-aa-s ui-bad-t'
                           }
                         >
                           {result.ok
@@ -385,8 +383,7 @@ export default function AnimeSubscriptionComponent({
                     </span>,
                     <RowSw
                       key='on'
-                      name={sub.title}
-                      verb='開啟'
+                      label={`開啟${sub.title}`}
                       checked={sub.enabled !== (busy === `on-${sub.id}`)}
                       disabled={!!busy}
                       onChange={() => void toggle(sub)}
@@ -442,7 +439,7 @@ export default function AnimeSubscriptionComponent({
           title={form.id ? '編輯訂閱' : '新增訂閱'}
           sub={
             editingSub?.lastCheckTime
-              ? `上次檢查：${whenText(editingSub.lastCheckTime)}`
+              ? `上次檢查：${when(editingSub.lastCheckTime)}`
               : undefined
           }
           foot={

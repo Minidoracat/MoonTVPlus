@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react';
 import type { AdminConfig } from '@/lib/admin.types';
 
 import {
+  Area,
   Btn,
   Field,
   List,
@@ -114,20 +115,15 @@ function Colors({ draft, set }: PartProps) {
             </p>
           </>
         ) : (
-          <div className='ui-fd ui-aa-area'>
-            <label className='ui-fd-l' htmlFor='theme-css'>
-              自己寫 CSS
-            </label>
-            <textarea
-              id='theme-css'
-              className='ui-mono'
-              rows={14}
-              spellCheck={false}
-              placeholder={':root {\n  --accent: teal;\n}'}
-              value={draft.customCSS}
-              onChange={(event) => set({ customCSS: event.target.value })}
-            />
-          </div>
+          <Area
+            label='自己寫 CSS'
+            className='ui-ab-code'
+            rows={14}
+            spellCheck={false}
+            placeholder={':root {\n  --accent: teal;\n}'}
+            value={draft.customCSS}
+            onChange={(event) => set({ customCSS: event.target.value })}
+          />
         )}
       </div>
     </>
@@ -395,12 +391,12 @@ export function ThemeForm({
   onSave,
 }: {
   saved: ThemeSettings;
-  onSave: (settings: ThemeSettings) => Promise<void>;
+  onSave: (settings: ThemeSettings, settle: () => void) => Promise<void>;
 }) {
   const p = useSearchParams().get('p');
   const { Body, wide, value } =
     PARTS.find((part) => part.value === p) ?? PARTS[0];
-  const { draft, set, changes, reset } = useDraft(saved, value);
+  const { draft, set, changes, reset, settle } = useDraft(saved, value);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     for (const { key, name } of PLACES) {
@@ -419,7 +415,7 @@ export function ThemeForm({
       return;
     }
     setBusy(true);
-    await onSave(draft);
+    await onSave(draft, settle);
     setBusy(false);
   };
   return (

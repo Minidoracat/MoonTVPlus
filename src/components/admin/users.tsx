@@ -5,12 +5,9 @@ import {
   ChevronRight,
   KeyRound,
   ListVideo,
-  Monitor,
   MonitorSmartphone,
   Plus,
   Search,
-  Smartphone,
-  Tablet,
   Trash2,
   UserPlus,
   Users as UsersIcon,
@@ -24,7 +21,9 @@ import {
   ALL_FEATURE_PERMISSION_KEYS,
 } from '@/lib/feature-permissions';
 
+import { iconOf, nameOf } from '@/components/account/devices';
 import { when } from '@/components/account/notice';
+import { RowsSkel } from '@/components/account/RowsSkel';
 import {
   Avatar,
   Badge,
@@ -53,9 +52,9 @@ import {
   Secret,
   SelField,
   sendJson,
-  Tog,
   useDraft,
 } from './kit';
+import { RowSw } from './rows';
 
 export interface AdminUser {
   username: string;
@@ -159,19 +158,6 @@ interface Device {
   expiresAt: number;
   isCurrent?: boolean;
 }
-
-/** 伺服器記的是「Chrome on Windows」，改成系統在前、瀏覽器在後；認不出的部分拿掉 */
-const deviceName = (info = '') =>
-  info
-    .split(' on ')
-    .filter((part) => part && !part.startsWith('Unknown'))
-    .reverse()
-    .join('　') || '認不出的裝置';
-
-const deviceIcon = (info: string) => {
-  if (/tablet|ipad/i.test(info)) return Tablet;
-  return /mobile|iphone|ios|android/i.test(info) ? Smartphone : Monitor;
-};
 
 interface UserDevices {
   /** null：還沒讀到 */
@@ -281,12 +267,12 @@ function DevicesSheet({
       {devices && devices.length > 0 && (
         <List>
           {devices.map((device) => {
-            const name = deviceName(device.deviceInfo);
+            const name = nameOf(device.deviceInfo);
             return (
               <Li
                 key={device.tokenId}
                 plain
-                icon={deviceIcon(device.deviceInfo)}
+                icon={iconOf(device.deviceInfo)}
                 name={
                   <>
                     {name} {device.isCurrent && <Badge kind='on'>這台</Badge>}
@@ -389,7 +375,7 @@ function PasswordSheet({
           placeholder='輸入新密碼'
           hint={`換好後，${who}的裝置都會登出，要用新密碼重新登入`}
           value={password}
-          onChange={(event) => setPassword(event.target.value)}
+          onChange={setPassword}
         />
       </form>
     </Sheet>
@@ -553,8 +539,8 @@ function UserSheet({
       toast(`「${username}」的設定存好了`);
       onClose();
     } catch (error) {
-      // 可能前幾項已經存進去了，重讀才看得到現在是什麼
-      toast(`有些沒有存到：${reason(error)}。看一下現在的設定再改一次`, {
+      // 可能前幾項已經存進去了，重讀之後只剩沒存到的算「改過」
+      toast(`有些沒有存到：${reason(error)}。沒存到的還留著，可以再存一次`, {
         bad: true,
       });
     }
@@ -788,7 +774,7 @@ function NewUserSheet({
           label='密碼'
           placeholder='請對方登入後自己換掉'
           value={password}
-          onChange={(event) => setPassword(event.target.value)}
+          onChange={setPassword}
         />
         <SelField
           label='群組（選填）'
@@ -974,7 +960,7 @@ function UserList({
       return <span className='ui-dim ui-hide-m'>一定看得到</span>;
     }
     return manageable(user) ? (
-      <Tog
+      <RowSw
         label={`${user.username}可以看成人漫畫`}
         checked={Boolean(user.mangaAdult)}
         disabled={Boolean(busy)}
@@ -1002,20 +988,7 @@ function UserList({
       </Note>
     );
   } else if (!users) {
-    body = (
-      <>
-        <p className='ui-dim ui-vh' role='status'>
-          正在讀取使用者
-        </p>
-        <div className='ui-list ui-aa-sk' aria-hidden>
-          {Array.from({ length: 4 }, (_, index) => (
-            <div key={index} className='ui-li'>
-              <i />
-            </div>
-          ))}
-        </div>
-      </>
-    );
+    body = <RowsSkel count={4} />;
   } else if (!users.length) {
     body = (
       <Empty

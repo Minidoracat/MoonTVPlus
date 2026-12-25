@@ -37,9 +37,13 @@ export function ConfigFileForm({
   lastCheck: string;
   /** 回傳抓到的內容，抓不到就丟出原因 */
   onFetch: (url: string, proxy: string) => Promise<string>;
-  onSave: (settings: ConfigFileSettings, lastCheck: string) => Promise<void>;
+  onSave: (
+    settings: ConfigFileSettings,
+    lastCheck: string,
+    settle: () => void
+  ) => Promise<void>;
 }) {
-  const { draft, set, changes, reset } = useDraft(saved);
+  const { draft, set, changes, reset, settle } = useDraft(saved);
   const f = bind(draft, set);
   const [checkedAt, setCheckedAt] = useState(lastCheck);
   useEffect(() => setCheckedAt(lastCheck), [lastCheck]);
@@ -148,7 +152,7 @@ export function ConfigFileForm({
       return;
     }
     setBusy('save');
-    await onSave(draft, checkedAt);
+    await onSave(draft, checkedAt, settle);
     setBusy(null);
   };
 
@@ -226,17 +230,19 @@ export function ConfigFileForm({
                 </Note>
               </div>
             )}
-            <div className='ui-aa-area'>
-              <textarea
-                ref={editor}
-                className='ui-mono'
-                rows={18}
-                spellCheck={false}
-                aria-label='設定檔內容'
-                placeholder={'{\n  "api_site": {}\n}'}
-                value={draft.content}
-                onChange={(event) => set({ content: event.target.value })}
-              />
+            <div className='ui-fd'>
+              <div className='ui-fd-b'>
+                <textarea
+                  ref={editor}
+                  className='ui-ab-code'
+                  rows={18}
+                  spellCheck={false}
+                  aria-label='設定檔內容'
+                  placeholder={'{\n  "api_site": {}\n}'}
+                  value={draft.content}
+                  onChange={(event) => set({ content: event.target.value })}
+                />
+              </div>
             </div>
             {check.ok && (
               <p className='ui-aa-tip' role='status'>

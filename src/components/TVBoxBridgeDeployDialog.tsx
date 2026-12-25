@@ -2,7 +2,8 @@
 
 import { Copy } from 'lucide-react';
 
-import { Btn, Fold, Kv, List, Sheet, toast } from './ui';
+import { copyText } from './admin/kit';
+import { Btn, Fold, Kv, List, Sheet } from './ui';
 
 const dockerRunExample = `docker run -d \\
   --name tvbox-bridge \\
@@ -34,18 +35,7 @@ const Code = ({ children, copy }: { children: string; copy: string }) => (
       {children}
     </pre>
     <div className='ui-acts'>
-      <Btn
-        icon={Copy}
-        onClick={() =>
-          // 沒有 https 的網站，瀏覽器不給複製
-          navigator.clipboard
-            ? navigator.clipboard.writeText(children).then(
-                () => toast('已經複製'),
-                () => toast('沒有複製成功，請自己選起來複製', { bad: true })
-              )
-            : toast('這個瀏覽器不讓網頁複製，請自己選起來複製', { bad: true })
-        }
-      >
+      <Btn icon={Copy} onClick={() => void copyText(children)}>
         {copy}
       </Btn>
     </div>

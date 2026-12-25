@@ -59,7 +59,10 @@ import {
   speedKBps,
   watchedState,
 } from '@/lib/play-panel';
-import { appendSpecialSourceParam } from '@/lib/special-source.client';
+import {
+  appendSpecialSourceParam,
+  searchHref,
+} from '@/lib/special-source.client';
 import type { SearchResult, SourceVideoInfo } from '@/lib/types';
 import { getVideoResolutionFromM3u8 } from '@/lib/utils';
 
@@ -263,27 +266,7 @@ function DuanjuPlayClient() {
   const yearParam = searchParams.get('year') || '';
   const fileNameParam = searchParams.get('fileName') || '';
   const episodeParam = searchParams.get('episode');
-
-  // 观影室状态下不进入短剧竖屏沉浸播放页（/duanju/play 不支持房间同步），
-  // 直接入口（持久化记录/外部链接等）统一转回普通播放页。
-  useEffect(() => {
-    if (!watchRoomContext?.currentRoom) return;
-    const params = new URLSearchParams();
-    if (sourceParam) params.set('source', sourceParam);
-    if (idParam) params.set('id', idParam);
-    if (titleParam) params.set('title', titleParam);
-    if (yearParam) params.set('year', yearParam);
-    if (fileNameParam) params.set('fileName', fileNameParam);
-    router.replace(`/play?${params.toString()}`);
-  }, [
-    watchRoomContext?.currentRoom,
-    router,
-    sourceParam,
-    idParam,
-    titleParam,
-    yearParam,
-    fileNameParam,
-  ]);
+  const specialParam = searchParams.get('special') || '';
 
   const [detail, setDetail] = useState<SearchResult | null>(null);
   const [episodeIndex, setEpisodeIndex] = useState(0);
@@ -1062,21 +1045,47 @@ function DuanjuPlayClient() {
         ? String(episodeIndexRef.current)
         : episodeParam;
       if (ep) p.set('episode', ep);
+      if (specialParam) p.set('special', specialParam);
       // 用取代的，按返回才會回到進來的那一頁，不會一個一個退回換過的來源
       router.replace(`/duanju/play?${p.toString()}`);
     },
-    [router, saveCurrentProgress, episodeParam]
+    [router, saveCurrentProgress, episodeParam, specialParam]
   );
 
-  const playerParams = new URLSearchParams(
-    Object.entries({
-      source: sourceParam,
-      id: idParam,
-      title: titleParam,
-      year: yearParam,
-      fileName: fileNameParam,
-    }).filter(([, value]) => value)
+  /** 同一部、同一集在一般播放頁的網址。那一頁的集數從 1 算，這一頁從 0 算 */
+  const playerHref = useCallback(
+    (index: number | string | null) => {
+      const params = new URLSearchParams(
+        Object.entries({
+          source: sourceParam,
+          id: idParam,
+          title: titleParam,
+          year: yearParam,
+          fileName: fileNameParam,
+          episode: index === null || index === '' ? '' : `${Number(index) + 1}`,
+          special: specialParam,
+        }).filter(([, value]) => value)
+      );
+      return `/play?${params}`;
+    },
+    [sourceParam, idParam, titleParam, yearParam, fileNameParam, specialParam]
   );
+
+  // 观影室状态下不进入短剧竖屏沉浸播放页（/duanju/play 不支持房间同步），
+  // 直接入口（持久化记录/外部链接等）统一转回普通播放页。
+  useEffect(() => {
+    if (!watchRoomContext?.currentRoom) return;
+    saveCurrentProgress();
+    router.replace(
+      playerHref(detailRef.current ? episodeIndexRef.current : episodeParam)
+    );
+  }, [
+    watchRoomContext?.currentRoom,
+    router,
+    playerHref,
+    saveCurrentProgress,
+    episodeParam,
+  ]);
 
   /* ---------- 下载 ---------- */
   const handleDownload = useCallback(
@@ -1485,7 +1494,7 @@ function DuanjuPlayClient() {
               {titleParam && (
                 <Btn
                   icon={Search}
-                  href={`/search?q=${encodeURIComponent(titleParam)}`}
+                  href={searchHref(titleParam)}
                 >
                   用片名搜尋
                 </Btn>
@@ -1822,7 +1831,8 @@ function DuanjuPlayClient() {
           closePanel();
           toggleClean();
         }}
-        playerHref={`/play?${playerParams}`}
+        playerHref={playerHref(detail ? episodeIndex : episodeParam)}
+        onPlayer={saveCurrentProgress}
       />
       <AboutSheet
         open={panel === 'about'}

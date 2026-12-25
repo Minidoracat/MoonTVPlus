@@ -4,6 +4,7 @@ import { useRef } from 'react';
 
 import { Act, Li, Pic } from '@/components/ui';
 
+import { queue } from '@/app/live/channels';
 import { useSeen } from '@/app/live/shared';
 
 /** 站長在後台加的直播房間 */
@@ -57,12 +58,19 @@ export interface RoomStream extends RoomInfo {
   originalUrl?: string;
 }
 
-/** 問平台要直播畫面和房間資料。沒開播會丟出 off，其他失敗丟出 error */
+/** 伺服器說沒開播時的錯誤訊息 */
+const OFF = '直播未开启';
+
+/** fetchRoom 丟出來的是不是「還沒開播」；斷網、伺服器壞掉都不算 */
+export const isOff = (error: unknown) =>
+  error instanceof Error && error.message === OFF;
+
+/** 問平台要直播畫面和房間資料，要不到就丟出錯誤 */
 export const fetchRoom = async (room: Room): Promise<RoomStream> => {
   const response = await fetch(`/api/web-live/stream?${query(room)}`);
   const data = await response.json();
   if (!response.ok) {
-    keepRoom(room, { off: data.error === '直播未开启' });
+    keepRoom(room, { off: data.error === OFF });
     throw new Error(data.error || `HTTP ${response.status}`);
   }
   keepRoom(room, data);
@@ -81,23 +89,14 @@ export const knownRoom = (room: Room) => {
 };
 
 // 一次最多問三間，不要一打開清單就同時打平台十幾次
-const lanes: Promise<unknown>[] = [
-  Promise.resolve(),
-  Promise.resolve(),
-  Promise.resolve(),
-];
-let turn = 0;
+const ask = queue(3);
 
-const loadRoom = (room: Room) => {
-  const lane = (turn += 1) % lanes.length;
-  const task = lanes[lane].then(async () => {
+const loadRoom = (room: Room) =>
+  ask(async () => {
     // 失敗也記著，5 分鐘內不重問；卡片就只寫名稱和平台
     if (!knownRoom(room)) await fetchRoom(room).catch(() => undefined);
     return knownRoom(room) ?? {};
   });
-  lanes[lane] = task.catch(() => undefined);
-  return task;
-};
 
 const useRoom = (ref: React.RefObject<HTMLElement>, room: Room) =>
   useSeen(

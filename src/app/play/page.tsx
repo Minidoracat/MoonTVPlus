@@ -98,6 +98,7 @@ import {
   EPISODE_TITLE_CORRECTION_EVENT,
   getEpisodeTitleCorrection,
 } from '@/lib/episode-title-correction';
+import { dropHidden } from '@/lib/hide-rules';
 import {
   createAdFilteringHlsLoader,
   loadCustomAdFilterCode,
@@ -126,7 +127,7 @@ import {
   recommendationCacheKeys,
   setRecommendationCache,
 } from '@/lib/recommendations/cache';
-import { appendSpecialSourceParam, isSpecialSourceContext } from '@/lib/special-source.client';
+import { appendSpecialSourceParam, isSpecialSourceContext, searchHref } from '@/lib/special-source.client';
 import {
   convertSubtitleFileToVttObjectUrl,
   CUSTOM_SUBTITLE_ACCEPT,
@@ -171,6 +172,7 @@ import PansouSearch from '@/components/PansouSearch';
 import AboutTab from '@/components/play/AboutTab';
 import { clock } from '@/components/play/clock';
 import MoreSheet from '@/components/play/MoreSheet';
+import { findNextSource } from '@/components/play/next-source';
 import PlayerBar, {
   BAR_CONTROL,
   OVER_LAYER,
@@ -987,16 +989,15 @@ function PlayPageClient() {
   /** 上次看到第幾秒，問要不要從那裡接著看 */
   const [resumeAt, setResumeAt] = useState<number | null>(null);
 
-  // 监听集数变化，移除已显示的跳转按钮
   useEffect(() => {
-    setResumeAt(null);
-
     // 用户主动切集/自动下一集时不再弹“上次播放到 xx”。
     // 首次进入页面仍保留检查能力，用于展示继续播放提示。
     if (suppressPlayRecordJumpOnNextEpisodeChangeRef.current) {
       playRecordJumpInitialCheckRef.current = false;
       playRecordJumpDismissedRef.current = true;
       suppressPlayRecordJumpOnNextEpisodeChangeRef.current = false;
+      // 這一集播不出來的來源，別集可能可以
+      failedSourcesRef.current.clear();
       return;
     }
 
@@ -1201,34 +1202,10 @@ function PlayPageClient() {
           // 转换弹幕格式
           let danmakuData = await convertDanmakuFormat(cachedData.comments);
 
-          // 手动应用过滤规则
-          const filterConfig = danmakuFilterConfigRef.current;
-          if (filterConfig && filterConfig.rules.length > 0) {
-            const originalCount = danmakuData.length;
-            danmakuData = danmakuData.filter((danmu) => {
-              for (const rule of filterConfig.rules) {
-                if (!rule.enabled) continue;
-                try {
-                  if (rule.type === 'normal') {
-                    if (danmu.text.includes(rule.keyword)) {
-                      return false;
-                    }
-                  } else if (rule.type === 'regex') {
-                    if (new RegExp(rule.keyword).test(danmu.text)) {
-                      return false;
-                    }
-                  }
-                } catch (e) {
-                  console.error('弹幕过滤规则错误:', e);
-                }
-              }
-              return true;
-            });
-            const filteredCount = originalCount - danmakuData.length;
-            if (filteredCount > 0) {
-              console.log(`弹幕过滤: 原始 ${originalCount} 条，过滤 ${filteredCount} 条，剩余 ${danmakuData.length} 条`);
-            }
-          }
+          danmakuData = await dropHidden(
+            danmakuData,
+            danmakuFilterConfigRef.current?.rules
+          );
 
           // 应用弹幕数量限制
           const maxCount = typeof window !== 'undefined' ? parseInt(localStorage.getItem('danmakuMaxCount') || '5000', 10) : 0;
@@ -2433,6 +2410,10 @@ function PlayPageClient() {
   const pickSourceRef = useRef<((picked: SearchResult) => void) | null>(null);
   /** 換好來源、真的開始播時要說的話 */
   const switchedToastRef = useRef('');
+  /** 這一輪試過不行的來源，「換下一個」不再換過去；播得出來就重新算 */
+  const failedSourcesRef = useRef(new Set<string>());
+  /** 正在換清晰度時，影片讀不出來就叫它 */
+  const qualityFailedRef = useRef<(() => void) | null>(null);
   // 保存优选时的测速结果，避免EpisodeSelector重复测速
   const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
     Map<string, SourceVideoInfo>
@@ -2493,6 +2474,11 @@ function PlayPageClient() {
   const saveIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const lastSaveTimeRef = useRef<number>(0);
   const lastSavedPlayRecordKeyRef = useRef<string | null>(null);
+  /** 換集後影片還沒換過來，播放器上的秒數是上一集的，這時不能存 */
+  const mediaReadyRef = useRef(false);
+  useEffect(() => {
+    mediaReadyRef.current = false;
+  }, [currentEpisodeIndex, videoUrl]);
 
   // 下集预缓存相关
   const nextEpisodePreCacheTriggeredRef = useRef<boolean>(false);
@@ -6534,6 +6520,7 @@ function PlayPageClient() {
       // 换源失败只影响播放器；保留详情、URL 和换源面板，并重试失败的目标源。
       console.error('换源失败:', err);
       isSourceChangingRef.current = false;
+      failedSourcesRef.current.add(buildSourceTestKey(newSource, newId));
       videoErrorRetryRef.current = () =>
         handleSourceChange(newSource, newId, newTitle, newLine);
       setIsVideoLoading(false);
@@ -6695,7 +6682,7 @@ function PlayPageClient() {
   // 集数切换
   // ---------------------------------------------------------------------------
   const saveCurrentEpisodeLocalProgressOnly = () => {
-    if (!artPlayerRef.current) {
+    if (!artPlayerRef.current || !mediaReadyRef.current) {
       return;
     }
 
@@ -6990,38 +6977,10 @@ function PlayPageClient() {
       // 转换弹幕格式
       let danmakuData = await convertDanmakuFormat(comments);
 
-      // 手动应用过滤规则（因为缓存的弹幕不会经过播放器的 filter 函数）
-      const filterConfig = danmakuFilterConfigRef.current;
-      if (filterConfig && filterConfig.rules.length > 0) {
-        const originalCount = danmakuData.length;
-        danmakuData = danmakuData.filter((danmu) => {
-          for (const rule of filterConfig.rules) {
-            // 跳过未启用的规则
-            if (!rule.enabled) continue;
-
-            try {
-              if (rule.type === 'normal') {
-                // 普通模式：字符串包含匹配
-                if (danmu.text.includes(rule.keyword)) {
-                  return false;
-                }
-              } else if (rule.type === 'regex') {
-                // 正则模式：正则表达式匹配
-                if (new RegExp(rule.keyword).test(danmu.text)) {
-                  return false;
-                }
-              }
-            } catch (e) {
-              console.error('弹幕过滤规则错误:', e);
-            }
-          }
-          return true;
-        });
-        const filteredCount = originalCount - danmakuData.length;
-        if (filteredCount > 0) {
-          console.log(`弹幕过滤: 原始 ${originalCount} 条，过滤 ${filteredCount} 条，剩余 ${danmakuData.length} 条`);
-        }
-      }
+      danmakuData = await dropHidden(
+        danmakuData,
+        danmakuFilterConfigRef.current?.rules
+      );
 
       // 应用弹幕数量限制
       const maxCount = typeof window !== 'undefined' ? parseInt(localStorage.getItem('danmakuMaxCount') || '5000', 10) : 0;
@@ -7231,25 +7190,10 @@ function PlayPageClient() {
       // 转换弹幕格式
       let danmakuData = await convertDanmakuFormat(comments);
 
-      // 应用过滤规则
-      const filterConfig = danmakuFilterConfigRef.current;
-      if (filterConfig && filterConfig.rules.length > 0) {
-        danmakuData = danmakuData.filter((danmu) => {
-          for (const rule of filterConfig.rules) {
-            if (!rule.enabled) continue;
-            try {
-              if (rule.type === 'normal') {
-                if (danmu.text.includes(rule.keyword)) return false;
-              } else if (rule.type === 'regex') {
-                if (new RegExp(rule.keyword).test(danmu.text)) return false;
-              }
-            } catch (e) {
-              console.error('弹幕过滤规则错误:', e);
-            }
-          }
-          return true;
-        });
-      }
+      danmakuData = await dropHidden(
+        danmakuData,
+        danmakuFilterConfigRef.current?.rules
+      );
 
       // 应用弹幕数量限制
       const maxCount = typeof window !== 'undefined' ? parseInt(localStorage.getItem('danmakuMaxCount') || '5000', 10) : 0;
@@ -7542,6 +7486,7 @@ function PlayPageClient() {
   const saveCurrentPlayProgress = async () => {
     if (
       !artPlayerRef.current ||
+      !mediaReadyRef.current ||
       !currentSourceRef.current ||
       !currentIdRef.current ||
       !videoTitleRef.current ||
@@ -8439,9 +8384,9 @@ function PlayPageClient() {
               fontSize: danmakuSettingsRef.current.fontSize,
               color: '#FFFFFF',
               mode: 0,
-              modes: danmakuSettingsRef.current.modes ?? [0, 1, 2],
+              modes: danmakuSettingsRef.current.modes,
               margin: [danmakuSettingsRef.current.marginTop, danmakuSettingsRef.current.marginBottom],
-              antiOverlap: danmakuSettingsRef.current.antiOverlap ?? true,
+              antiOverlap: danmakuSettingsRef.current.antiOverlap,
               synchronousPlayback: danmakuSettingsRef.current.synchronousPlayback,
               emitter: false,
               heatmap: false, // 禁用 artplayer 自带热力图，使用自定义热力图
@@ -8449,33 +8394,6 @@ function PlayPageClient() {
               theme: 'dark',
               // 根据保存的显示状态设置初始可见性
               visible: danmakuDisplayStateRef.current,
-              filter: (danmu: any) => {
-                // 应用过滤规则
-                const filterConfig = danmakuFilterConfigRef.current;
-                if (filterConfig && filterConfig.rules.length > 0) {
-                  for (const rule of filterConfig.rules) {
-                    // 跳过未启用的规则
-                    if (!rule.enabled) continue;
-
-                    try {
-                      if (rule.type === 'normal') {
-                        // 普通模式：字符串包含匹配
-                        if (danmu.text.includes(rule.keyword)) {
-                          return false;
-                        }
-                      } else if (rule.type === 'regex') {
-                        // 正则模式：正则表达式匹配
-                        if (new RegExp(rule.keyword).test(danmu.text)) {
-                          return false;
-                        }
-                      }
-                    } catch (e) {
-                      console.error('弹幕过滤规则错误:', e);
-                    }
-                  }
-                }
-                return true;
-              },
             }),
           ],
           icons: {
@@ -9126,6 +9044,10 @@ function PlayPageClient() {
           });
         }
 
+        artPlayerRef.current.on('video:loadedmetadata', () => {
+          mediaReadyRef.current = true;
+        });
+
         // 监听视频可播放事件，这时恢复播放进度更可靠
         artPlayerRef.current.on('video:canplay', () => {
           let restoredResumeTime = false;
@@ -9224,6 +9146,7 @@ function PlayPageClient() {
             setIsVideoLoading(false);
             setVideoError(null);
             setCorsFailedUrl(null);
+            failedSourcesRef.current.clear();
             if (switchedToastRef.current) {
               toast(switchedToastRef.current);
               switchedToastRef.current = '';
@@ -9640,6 +9563,16 @@ function PlayPageClient() {
     if (artPlayerRef.current) artPlayerRef.current.fullscreenWeb = false;
   });
 
+  // 換了集、來源、線路，或播放器重建過，上次看到的秒數和換到一半的清晰度都不算了
+  useEffect(() => {
+    setResumeAt(null);
+    qualityFailedRef.current = null;
+  }, [currentEpisodeIndex, videoUrl, playerArt]);
+
+  useEffect(() => {
+    if (videoError) qualityFailedRef.current?.();
+  }, [videoError]);
+
   const inRoom = playSync.isInRoom;
   const room = watchRoomContext?.currentRoom;
   /** 跟著房主看：不能換集、換來源、改倍速 */
@@ -9681,7 +9614,7 @@ function PlayPageClient() {
     .filter(Boolean)
     .join('\n\n');
 
-  const findAgain = `/search?q=${encodeURIComponent(searchTitle || title)}`;
+  const findAgain = searchHref(searchTitle || title);
 
   // 指定的來源拿不到，其他的也找完了還是沒有
   const nothing =
@@ -9696,24 +9629,6 @@ function PlayPageClient() {
     (error === 'source' ||
       Boolean(videoError) ||
       Boolean(detail && !detail.episodes?.length));
-
-  const nextSource = () => {
-    const at = availableSources.findIndex(
-      (source) => source.source === currentSource && source.id === currentId
-    );
-    const others = [
-      ...availableSources.slice(at + 1),
-      ...availableSources.slice(0, Math.max(at, 0)),
-    ].filter(
-      (source) =>
-        !precomputedVideoInfo.get(buildSourceTestKey(source.source, source.id))
-          ?.hasError
-    );
-    return (
-      others.find((source) => source.episodes?.length > currentEpisodeIndex) ??
-      others[0]
-    );
-  };
 
   const retry = () => {
     if (error === 'source') {
@@ -9799,7 +9714,16 @@ function PlayPageClient() {
       </PlayerNotice>
     );
   } else if (broken) {
-    const next = guest ? undefined : nextSource();
+    const next = guest
+      ? undefined
+      : findNextSource({
+          sources: availableSources,
+          source: currentSource,
+          id: currentId,
+          episodeIndex: currentEpisodeIndex,
+          tests: precomputedVideoInfo,
+          failed: failedSourcesRef.current,
+        });
     const searching = sourceSearchLoading || backgroundSourcesLoading;
     const at = artPlayerRef.current?.currentTime || resumeTimeRef.current || 0;
     const reason =
@@ -9825,9 +9749,13 @@ function PlayPageClient() {
               <Btn
                 kind='p'
                 icon={Replace}
-                onClick={() =>
-                  handleSourceChange(next.source, next.id, next.title)
-                }
+                onClick={() => {
+                  const { item, line } = next;
+                  failedSourcesRef.current.add(
+                    buildSourceTestKey(currentSource, currentId)
+                  );
+                  handleSourceChange(item.source, item.id, item.title, line);
+                }}
               >
                 換下一個來源
               </Btn>
@@ -9899,6 +9827,49 @@ function PlayPageClient() {
       modes: next.modes,
       antiOverlap: next.antiOverlap,
     });
+    // 外掛靠這幾個標記藏彈幕，但只有剛建立時會寫
+    const flags = artPlayerRef.current?.template.$player.dataset;
+    ([0, 1, 2] as const).forEach((mode) => {
+      if (flags) flags[`danmukuMode${mode}`] = `${next.modes.includes(mode)}`;
+    });
+  };
+
+  /** 換不過去就回到原本的清晰度和秒數；回傳有沒有換成功 */
+  const changeQuality = async (url: string) => {
+    const art = artPlayerRef.current;
+    if (!art) return false;
+    const { playing, currentTime } = art;
+    const from = art.option.url;
+    const stopped = new Promise<'hls'>((resolve) => {
+      qualityFailedRef.current = () => resolve('hls');
+    });
+    const mine = qualityFailedRef.current;
+    const failed = await Promise.race([
+      art.switchQuality(url).then(
+        () => null,
+        () => 'file' as const
+      ),
+      stopped,
+    ]);
+    // 等的時候又換了集、來源或別的清晰度，這次就不用管了
+    if (qualityFailedRef.current !== mine) return true;
+    qualityFailedRef.current = null;
+    if (!failed) return true;
+    if (failed === 'hls') {
+      setVideoError(null);
+      art.url = from;
+    } else {
+      // 播放器一秒後會自己用這個網址重新連
+      art.option.url = from;
+    }
+    // 還沒讀到影片時設的是「從哪裡開始」；不先設，重新連的時候會被當成播不出來
+    art.video.currentTime = currentTime;
+    art.once('video:loadedmetadata', () => {
+      art.currentTime = currentTime;
+      if (playing) art.play().catch(() => undefined);
+    });
+    toast('這個清晰度播不出來，換回原本的了', { bad: true });
+    return false;
   };
   const changeDanmakuRules = (config: DanmakuFilterConfig) => {
     setDanmakuFilterConfig(config);
@@ -10107,6 +10078,7 @@ function PlayPageClient() {
       {videoTitle && enableAIComments && <AIComments movieName={videoTitle} />}
       {!isWide && videoTitle && (
         <SmartRecommendations
+          title='看完這部可以看'
           doubanId={videoDoubanId || undefined}
           videoTitle={videoTitle}
         />
@@ -10217,7 +10189,7 @@ function PlayPageClient() {
                       </Btn>
                     ) : (
                       <>
-                        <Btn kind='p' icon={Search} href='/search'>
+                        <Btn kind='p' icon={Search} href={searchHref('')}>
                           找影片
                         </Btn>
                         <Btn href='/'>回首頁</Btn>
@@ -10299,15 +10271,13 @@ function PlayPageClient() {
                   {favorited ? '已收藏' : '收藏'}
                 </Tool>
               )}
-              {!inRoom && (
-                <Tool
-                  icon={Download}
-                  disabled={!videoUrl}
-                  onClick={() => setPanel('download')}
-                >
-                  下載
-                </Tool>
-              )}
+              <Tool
+                icon={Download}
+                disabled={!videoUrl}
+                onClick={() => setPanel('download')}
+              >
+                下載
+              </Tool>
               {watchRoomContext?.isEnabled && (
                 <Tool
                   icon={Users}
@@ -10340,7 +10310,7 @@ function PlayPageClient() {
                 />
                 <RoomTools>
                   {!guest && (
-                    <Tool icon={Film} href='/search'>
+                    <Tool icon={Film} href={searchHref('')}>
                       換片
                     </Tool>
                   )}
@@ -10496,6 +10466,7 @@ function PlayPageClient() {
 
       {isWide && !blank && !isDirectPlay && videoTitle && (
         <SmartRecommendations
+          title='看完這部可以看'
           doubanId={videoDoubanId || undefined}
           videoTitle={videoTitle}
         />
@@ -10634,6 +10605,9 @@ function PlayPageClient() {
         }}
       />
       <EpisodesSheet
+        source={currentSource}
+        id={currentId}
+        contentKey={episodeProgressContentKey || undefined}
         open={panel === 'episodes'}
         onClose={closePanel}
         onPick={(episode) => handleEpisodeChange(episode - 1)}
@@ -10672,6 +10646,7 @@ function PlayPageClient() {
             localStorage.setItem(QUICK_FORWARD_STORAGE_KEY, String(seconds));
           }}
           qualities={videoQualities}
+          onQuality={changeQuality}
           sharpen={{
             supported: webGPUSupported,
             on: anime4kEnabled,

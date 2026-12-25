@@ -1,13 +1,29 @@
+import { type CompletedTask, downloadDB } from './download-db';
 import {
   type Samples,
   dayText,
   exportName,
   groupByVideo,
   leftText,
+  markRemoved,
+  purgeRemoved,
   secondsLeft,
   sizeText,
+  undoRemoved,
   videoName,
 } from './downloads';
+import { deleteIndexedDBVideoCacheByEpisode } from './indexeddb-video-cache';
+
+jest.mock('./download-db', () => ({
+  downloadDB: {
+    getCompletedTasks: jest.fn(),
+    deleteCompletedTasks: jest.fn(),
+    readDownloadDir: jest.fn(),
+  },
+}));
+jest.mock('./indexeddb-video-cache', () => ({
+  deleteIndexedDBVideoCacheByEpisode: jest.fn(),
+}));
 
 describe('下載', () => {
   it('從下載名稱拿回片名，不切掉片名裡的數字', () => {
@@ -71,5 +87,73 @@ describe('下載', () => {
     const task = { title: 'A/B: C_第2集', episodeIndex: 1 };
     expect(exportName(task, used)).toBe('A_B_ C_第2集.ts');
     expect(exportName(task, used)).toBe('A_B_ C_第2集_2.ts');
+  });
+});
+
+describe('刪除下載', () => {
+  const db = jest.mocked(downloadDB);
+  const removeCache = jest.mocked(deleteIndexedDBVideoCacheByEpisode);
+  let rows: CompletedTask[];
+  const add = (id: string, downloadMode: 'indexeddb' | 'filesystem') =>
+    rows.push({
+      id,
+      title: id,
+      source: 's',
+      videoId: 'v',
+      episodeIndex: rows.length,
+      completedAt: 0,
+      downloadMode,
+    });
+  const left = () => rows.map((row) => row.id);
+
+  beforeEach(() => {
+    localStorage.clear();
+    rows = [];
+    db.getCompletedTasks.mockImplementation(async () => [...rows]);
+    db.deleteCompletedTasks.mockImplementation(async (ids) => {
+      rows = rows.filter((row) => !ids.includes(row.id));
+    });
+    removeCache.mockReset();
+  });
+
+  it('連刪兩批時只刪指定的那一批，另一批還能復原', async () => {
+    for (const id of ['a1', 'a2', 'b1']) add(id, 'indexeddb');
+    markRemoved(['a1', 'a2']);
+    markRemoved(['b1']);
+    expect(await purgeRemoved(['a1', 'a2'])).toEqual({ gone: 2, left: [] });
+    expect(left()).toEqual(['b1']);
+    undoRemoved(['b1']);
+    expect(await purgeRemoved()).toEqual({ gone: 0, left: [] });
+    expect(left()).toEqual(['b1']);
+  });
+
+  it('刪到一半按復原，還沒輪到的不刪', async () => {
+    for (const id of ['a1', 'a2']) add(id, 'indexeddb');
+    markRemoved(['a1', 'a2']);
+    removeCache.mockImplementationOnce(async () => undoRemoved(['a1', 'a2']));
+    expect(await purgeRemoved()).toEqual({ gone: 1, left: [] });
+    expect(left()).toEqual(['a2']);
+  });
+
+  it('沒有資料夾權限時不詢問，留著下次再刪，不擋別的', async () => {
+    add('f1', 'filesystem');
+    add('b1', 'indexeddb');
+    const requestPermission = jest.fn();
+    const queryPermission = jest.fn().mockResolvedValue('prompt');
+    const removeEntry = jest.fn();
+    const folder = { getDirectoryHandle: async () => ({ removeEntry }) };
+    db.readDownloadDir.mockResolvedValue({
+      queryPermission,
+      requestPermission,
+      getDirectoryHandle: async () => folder,
+    } as unknown as FileSystemDirectoryHandle);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    markRemoved(['f1', 'b1']);
+    expect(await purgeRemoved()).toEqual({ gone: 1, left: ['f1'] });
+    expect(requestPermission).not.toHaveBeenCalled();
+    queryPermission.mockResolvedValue('granted');
+    expect(await purgeRemoved()).toEqual({ gone: 1, left: [] });
+    expect(removeEntry).toHaveBeenCalledWith('ep1', { recursive: true });
+    expect(left()).toEqual([]);
   });
 });

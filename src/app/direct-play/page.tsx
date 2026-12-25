@@ -70,7 +70,7 @@ function DirectPlay() {
             {problem === 'none' ? (
               <Note
                 kind='bad'
-                title='裡面沒有網址'
+                title='裡面沒有完整的網址'
                 acts={
                   <Btn href={`/search?q=${encodeURIComponent(text.trim())}`}>
                     用這些字搜尋

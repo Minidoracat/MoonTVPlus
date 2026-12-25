@@ -11,6 +11,7 @@ import {
   Search,
   Settings,
   Trash2,
+  Undo2,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type MouseEvent, useCallback, useEffect, useState } from 'react';
@@ -44,6 +45,7 @@ import {
   Kv,
   Li,
   List,
+  Note,
   ScrollRow,
   Sec,
   Sheet,
@@ -75,31 +77,34 @@ interface Downloaded {
   /** 讀到之前是 null */
   files: CompletedTask[] | null;
   failed: boolean;
+  /** 按了刪除、檔案卻還刪不掉的有幾集 */
+  stuck: number;
   load: () => Promise<void>;
   remove: (ids: string[]) => void;
+  /** 再刪一次刪不掉的。要在按下去的當下叫，才問得到資料夾的權限 */
+  finish: () => Promise<void>;
+  /** 刪不掉的放回清單 */
+  putBack: () => void;
 }
 
-/** 下載好的清單。刪除的先藏起來，離開這一頁才真的刪檔 */
+/** 下載好的清單。刪除的先藏起來，不能復原了才真的刪檔 */
 export const useDownloaded = (): Downloaded => {
   const { savedCount } = useDownload();
   const [files, setFiles] = useState<CompletedTask[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [purged, setPurged] = useState(false);
   const [removed, setRemoved] = useState<string[]>([]);
+  const [stuck, setStuck] = useState<string[]>([]);
 
   useEffect(() => {
-    const purge = async () => {
-      const kept = await purgeRemoved().catch(() => 0);
-      if (kept) {
-        toast(
-          `有 ${kept} 集沒有刪掉，瀏覽器沒有讓這個網站改那個資料夾。再刪一次，跳出詢問時選「允許」`,
-          { bad: true }
-        );
-      }
-    };
-    // 上次關掉分頁時還沒刪完的
-    void purge().then(() => setPurged(true));
-    return () => void purge();
+    // 上次關掉分頁時還沒刪完的。重開後存在資料夾的沒有權限，要等人按一下才刪得掉
+    void purgeRemoved()
+      .then(({ left }) => {
+        setRemoved(left);
+        setStuck(left);
+      })
+      .catch((error) => console.error('清掉上次刪除的失敗:', error))
+      .finally(() => setPurged(true));
   }, []);
 
   const load = useCallback(async () => {
@@ -115,23 +120,52 @@ export const useDownloaded = (): Downloaded => {
     if (purged) void load();
   }, [purged, load, savedCount]);
 
+  const restore = (ids: string[]) => {
+    undoRemoved(ids);
+    setRemoved((all) => all.filter((id) => !ids.includes(id)));
+  };
+
   const remove = (ids: string[]) => {
     markRemoved(ids);
-    setRemoved([...removed, ...ids]);
+    setRemoved((all) => [...all, ...ids]);
     toast(`已刪除 ${ids.length} 集`, {
       act: '復原',
-      onAct: () => {
-        undoRemoved(ids);
-        setRemoved((all) => all.filter((id) => !ids.includes(id)));
-      },
+      onAct: () => restore(ids),
+      // 提示不見就不能復原了（換頁、關掉、又刪了別的），只刪這一批；復原過的不會刪到
+      onClose: () =>
+        void purgeRemoved(ids).then(({ left }) =>
+          setStuck((all) => [...all, ...left])
+        ),
     });
+  };
+
+  const finish = async () => {
+    try {
+      await openDownloadDir();
+      const { gone, left } = await purgeRemoved(stuck);
+      setStuck(left);
+      if (left.length) {
+        toast(
+          `還有 ${left.length} 集刪不掉，可能有別的程式正在用那些檔案。關掉它再試一次`,
+          { bad: true }
+        );
+      } else toast(`${gone} 集的檔案刪掉了`);
+    } catch (error) {
+      toast((error as Error).message, { bad: true });
+    }
   };
 
   return {
     files: files?.filter((file) => !removed.includes(file.id)) ?? null,
     failed,
+    stuck: files?.filter((file) => stuck.includes(file.id)).length ?? 0,
     load,
     remove,
+    finish,
+    putBack: () => {
+      restore(stuck);
+      setStuck([]);
+    },
   };
 };
 
@@ -257,6 +291,41 @@ function LogSheet({
         )}
       </div>
     </Sheet>
+  );
+}
+
+/** 上次刪了、檔案還在資料夾裡的 */
+function Unfinished({
+  downloaded: { stuck, finish, putBack },
+}: {
+  downloaded: Downloaded;
+}) {
+  const [busy, setBusy] = useState(false);
+  if (!stuck) return null;
+  return (
+    <Note
+      kind='warn'
+      title={nums(`有 ${stuck} 集還沒刪完`)}
+      acts={
+        <>
+          <Btn
+            icon={Trash2}
+            busy={busy}
+            onClick={() => {
+              setBusy(true);
+              void finish().finally(() => setBusy(false));
+            }}
+          >
+            刪掉檔案
+          </Btn>
+          <Btn kind='q' icon={Undo2} disabled={busy} onClick={putBack}>
+            放回清單
+          </Btn>
+        </>
+      }
+    >
+      檔案還在你選的電腦資料夾裡。網頁關掉再打開後，要你按一下才能刪；跳出詢問時選「允許」。
+    </Note>
   );
 }
 
@@ -452,13 +521,14 @@ function EpisodeText({ file, shelf }: { file: CompletedTask; shelf: Shelf }) {
 export default function DeviceTab({
   shelf,
   editing,
-  downloaded: { files, failed, load, remove },
+  downloaded,
 }: {
   shelf: Shelf;
   editing: boolean;
   downloaded: Downloaded;
 }) {
   const router = useRouter();
+  const { files, failed, load, remove } = downloaded;
   const { tasks, restored, startTask, pauseTask, cancelTask } = useDownload();
   const left = useLeft();
   const [moreId, setMoreId] = useState('');
@@ -550,6 +620,7 @@ export default function DeviceTab({
   if (!failed && !doing.length && !files?.length) {
     return (
       <>
+        <Unfinished downloaded={downloaded} />
         <div className='ui-fb-n ui-w'>
           <Empty
             icon={Download}
@@ -589,6 +660,7 @@ export default function DeviceTab({
 
   return (
     <>
+      <Unfinished downloaded={downloaded} />
       <div className='ui-fb-2'>
         {doing.length > 0 && (
           <Sec

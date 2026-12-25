@@ -54,6 +54,8 @@ export interface AIChat {
   messages: ChatMessage[];
   streaming: boolean;
   ask: (question: string) => void;
+  /** 停在這裡：寫好的留著，馬上可以問下一題 */
+  stop: () => void;
   retry: () => void;
   clear: () => void;
 }
@@ -70,12 +72,13 @@ export function useAIChat(
     { role: 'assistant', content: welcome },
   ]);
   const [streaming, setStreaming] = useState(false);
-  const request = useRef<AbortController | null>(null);
+  /** 結束正在回答的那一題，要給原因 */
+  const request = useRef<((reason: string) => void) | null>(null);
 
   useEffect(() => {
     const saved = load(key);
     if (saved) setMessages(saved);
-    return () => request.current?.abort();
+    return () => request.current?.('left');
   }, [key]);
 
   useEffect(() => {
@@ -86,22 +89,23 @@ export function useAIChat(
     const text = question.trim();
     if (!text || streaming) return;
     const abort = new AbortController();
-    request.current = abort;
-    let timedOut = false;
+    let ended = '';
+    const end = (reason: string) => {
+      ended = reason;
+      abort.abort();
+    };
+    request.current = end;
     let timer = 0;
     const waitUpTo = (ms: number) => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        timedOut = true;
-        abort.abort();
-      }, ms);
+      timer = window.setTimeout(() => end('timeout'), ms);
     };
 
     const asked: ChatMessage[] = [...before, { role: 'user', content: text }];
     let answer: ChatMessage = { role: 'assistant', content: '' };
     const show = (change: Partial<ChatMessage>) => {
       answer = { ...answer, ...change };
-      if (request.current === abort) setMessages([...asked, answer]);
+      if (request.current === end) setMessages([...asked, answer]);
     };
     const compressed = (summary: string) =>
       show({
@@ -197,19 +201,20 @@ export function useAIChat(
       let reason = (error as Error).message;
       // fetch 斷線一律丟 TypeError
       if (error instanceof TypeError) reason = 'network';
-      if (abort.signal.aborted) reason = timedOut ? 'timeout' : 'left';
+      if (ended) reason = ended;
       show({ error: true, reason, retryMessage: text });
     }
     window.clearTimeout(timer);
     // 對話被清掉了，這份回答不要再存回去
-    if (request.current !== abort) return;
-    if (answer.toolCalls?.some((call) => call.ok === undefined)) {
-      // 還沒回來的查詢當成沒查到
+    if (request.current !== end) return;
+    const calls = answer.toolCalls ?? [];
+    if (calls.some((call) => call.ok === undefined)) {
+      // 還沒回來的查詢當成沒查到；自己按停止的不是沒查到，拿掉就好
       show({
-        toolCalls: answer.toolCalls.map((call) => ({
-          ...call,
-          ok: call.ok ?? false,
-        })),
+        toolCalls:
+          ended === 'stopped'
+            ? calls.filter((call) => call.ok !== undefined)
+            : calls.map((call) => ({ ...call, ok: call.ok ?? false })),
       });
     }
     save(key, [...asked, answer]);
@@ -218,7 +223,7 @@ export function useAIChat(
   };
 
   const clear = () => {
-    request.current?.abort();
+    request.current?.('left');
     request.current = null;
     setStreaming(false);
     try {
@@ -234,6 +239,7 @@ export function useAIChat(
     messages,
     streaming,
     ask: (question) => void send(question, messages),
+    stop: () => request.current?.('stopped'),
     retry: () => {
       const { retryMessage } = messages[messages.length - 1];
       if (retryMessage) void send(retryMessage, messages.slice(0, -2));

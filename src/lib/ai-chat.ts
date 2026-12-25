@@ -14,7 +14,7 @@ export interface ChatMessage {
   error?: boolean;
   /** 沒答完時要重送的問題 */
   retryMessage?: string;
-  /** 沒答完的原因：timeout、network、left，或伺服器回的那句話 */
+  /** 沒答完的原因：stopped、timeout、network、left，或伺服器回的那句話 */
   reason?: string;
   toolCalls?: ToolCall[];
   /** 較早的對話被伺服器壓縮後的摘要，下一題要帶回去 */
@@ -86,6 +86,13 @@ export interface ChatProblem {
 
 /** 沒答完的原因，寫成發生什麼、可以怎麼做 */
 export const chatProblem = (reason = ''): ChatProblem => {
+  if (reason === 'stopped') {
+    return {
+      title: '已經停止回答',
+      text: '已經寫好的會留著。可以直接問下一題，或再問一次。',
+      retry: true,
+    };
+  }
   if (reason === 'network') {
     return {
       title: '這次沒有答完',
@@ -279,7 +286,17 @@ const linkBare = (line: string) =>
     }
   );
 
-export const FILM_HREF = '#film=';
+const FILM_HREF = '#film=';
+
+/** 片名連結裡的片名。AI 自己也寫得出這種連結，編碼壞掉的就當成不是 */
+export const filmIn = (href: string) => {
+  if (!href.startsWith(FILM_HREF)) return '';
+  try {
+    return decodeURIComponent(href.slice(FILM_HREF.length));
+  } catch {
+    return '';
+  }
+};
 
 /** 補上 react-markdown 沒有的：待辦清單、裸網址，還有片名連結（播放頁不要） */
 export const toMarkdown = (content: string, films: boolean) => {

@@ -63,13 +63,13 @@ describe('播放頁面板的計算', () => {
       name: '子夜归(普通话版)',
       year: '2025',
       kind: '电视剧',
-      from: 'tencent',
+      from: '騰訊',
     });
     expect(splitDanmakuTitle('夜航【动漫】from 360').name).toBe('夜航');
     expect(splitDanmakuTitle('夜航(N/A)【动漫】from 360').year).toBe('');
     expect(splitDanmakuTitle('夜航【qq】')).toMatchObject({
       name: '夜航',
-      from: 'qq',
+      from: '騰訊',
     });
   });
   it('來源：快的在前，沒有這一集的往後，連不上的最後', () => {

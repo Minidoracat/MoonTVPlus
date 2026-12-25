@@ -1,7 +1,7 @@
 'use client';
 
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   getDanmakuFilterConfig,
@@ -32,6 +32,9 @@ export default function DanmakuFilterSettings({
   );
   const [changed, setChanged] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 從提示按「儲存」時這個面板已經關了，不能把後來打開的面板關掉
+  const open = useRef(isOpen);
+  open.current = isOpen;
 
   const load = useCallback(async () => {
     setRules(null);
@@ -51,27 +54,21 @@ export default function DanmakuFilterSettings({
   const save = async () => {
     if (!Array.isArray(rules)) return;
     setSaving(true);
-    // 寫不進帳號時 db.client 只發通知、不丟錯，所以自己聽
-    let failed = false;
-    const onError = () => {
-      failed = true;
-    };
-    window.addEventListener('globalError', onError);
     try {
       await saveDanmakuFilterConfig({ rules });
-      onConfigUpdate?.({ rules });
     } catch {
-      failed = true;
+      toast('沒有存進帳號，請再按一次「儲存」', {
+        bad: true,
+        // 面板關掉以後，下面那顆「儲存」就按不到了
+        ...(!open.current && { act: '儲存', onAct: save }),
+      });
+      return;
     } finally {
-      window.removeEventListener('globalError', onError);
       setSaving(false);
     }
-    if (failed) {
-      toast('沒有存進帳號，請再按一次「儲存」', { bad: true });
-      return;
-    }
+    onConfigUpdate?.({ rules });
     toast('已經儲存');
-    onClose();
+    if (open.current) onClose();
   };
 
   const close = () => {

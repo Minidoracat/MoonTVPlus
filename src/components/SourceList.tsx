@@ -14,6 +14,7 @@ import {
 import { memo, useState } from 'react';
 
 import { speedKBps, speedWord } from '@/lib/play-panel';
+import { searchHref } from '@/lib/special-source.client';
 import type { SearchResult, SourceVideoInfo } from '@/lib/types';
 
 import { Wait } from '@/components/EpisodeCells';
@@ -144,7 +145,7 @@ export default memo(function SourceList({
   const [detail, setDetail] = useState(false);
   const playing = failed ? undefined : rows.find((row) => row.current);
   const others = rows.filter((row) => row !== playing);
-  const findUrl = `/search?q=${encodeURIComponent(videoTitle || '')}`;
+  const findUrl = searchHref(videoTitle || '');
 
   const retry = onRetrySearch && (
     <Btn icon={RefreshCw} onClick={onRetrySearch}>

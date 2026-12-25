@@ -1,8 +1,9 @@
 'use client';
 
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import {
   getEpisodeFilterConfig,
   saveEpisodeFilterConfig,
@@ -60,11 +61,16 @@ export default function EpisodeFilterSettings({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState(false);
+  // 從提示按「儲存」時這個面板已經關了，不能把後來打開的面板關掉
+  const open = useRef(isOpen);
+  open.current = isOpen;
 
   const load = useCallback(async () => {
     setFailed(false);
     setChanged(false);
     try {
+      // 還沒有規則時也要載轉換表，加第一個字詞就要算得出會藏起幾集
+      await loadTraditionalToSimplifiedConverter();
       const config = await getEpisodeFilterConfig();
       setDraft({ ...view, config: normalizeEpisodeFilterConfig(config) });
     } catch {
@@ -102,7 +108,7 @@ export default function EpisodeFilterSettings({
     onConfigUpdate?.(draft.config);
     onView({ mode: draft.mode, rawNames: draft.rawNames });
     toast('已經儲存');
-    onClose();
+    if (open.current) onClose();
   };
 
   const close = () => {

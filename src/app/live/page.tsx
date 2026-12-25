@@ -40,10 +40,13 @@ import { Btn, Empty, Sec, Tabs, toast } from '@/components/ui';
 
 import {
   type ChannelItem,
+  type Guide,
   type LineTest,
   type LiveChannel,
   type LiveSource,
   clock,
+  fetchGuide,
+  HOUR,
   lineName,
   logoUrl,
   mergeChannels,
@@ -181,16 +184,7 @@ function LivePageClient() {
   const [liveAutoSpeedTest, setLiveAutoSpeedTest] = useState(false);
 
   // 节目单信息
-  const [epgData, setEpgData] = useState<{
-    tvgId: string;
-    source: string;
-    epgUrl: string;
-    programs: Array<{
-      start: string;
-      end: string;
-      title: string;
-    }>;
-  } | null>(null);
+  const [epgData, setEpgData] = useState<Guide | null>(null);
 
   // EPG 数据加载状态
   const [isEpgLoading, setIsEpgLoading] = useState(false);
@@ -387,6 +381,10 @@ function LivePageClient() {
   const autoTestedGroupRef = useRef<string>('');
   // 当前测速会话的中断控制器：自动/手动测速共用，切换分组或直播源时统一中断
   const testAbortRef = useRef<AbortController | null>(null);
+  // 這一台沒有畫面時試別台用的；換台或離開頁面就中斷
+  const probeAbortRef = useRef<AbortController | null>(null);
+  // 離開頁面了：還沒讀完的頻道晚回來，不能再去改網址
+  const goneRef = useRef(false);
   // 正在测速的线路 key（同步锁，避免自动/手动在同一帧内重复测同一条线路）
   const inFlightKeysRef = useRef<Set<string>>(new Set());
   // lineTestResults 的同步镜像：handleTestLines 内部逻辑据此判断「已完成/在测」
@@ -462,6 +460,7 @@ function LivePageClient() {
       }
 
       const result = response.ok ? await response.json() : { success: true };
+      if (goneRef.current) return;
       if (!result.success) {
         throw new Error(result.error || '获取频道列表失败');
       }
@@ -615,6 +614,7 @@ function LivePageClient() {
 
       setCurrentSource(source);
       await fetchChannels(source, wanted);
+      if (goneRef.current) return;
 
       // 更新URL参数 - 切换直播源时清除频道id，因为新的直播源会有不同的频道列表
       const newSearchParams = new URLSearchParams(searchParams.toString());
@@ -633,35 +633,26 @@ function LivePageClient() {
     }
   };
 
-  // 获取节目单信息的辅助函数
+  // 获取节目单信息的辅助函数。同一台再問一次時，原本的先留著，問不到也不動
   const fetchEpgData = async (channel: LiveChannel, source: LiveSource) => {
     const key = `${source.key}:${channel.id}`;
+    const keep = epgForRef.current === key && Boolean(epgData);
     epgForRef.current = key;
-    setEpgData(null);
+    if (!keep) setEpgData(null);
     setEpgFailed(false);
     if (!channel.tvgId) {
       setIsEpgLoading(false);
       return;
     }
-    setIsEpgLoading(true);
+    setIsEpgLoading(!keep);
     try {
-      const response = await fetch(
-        `/api/live/epg?${new URLSearchParams({
-          source: source.key,
-          tvgId: channel.tvgId,
-        })}`
-      );
-      const result = response.ok ? await response.json() : null;
+      const guide = await fetchGuide(source.key, channel.tvgId);
       if (epgForRef.current !== key) return;
-      if (!result?.success) throw new Error(`HTTP ${response.status}`);
       // 清洗EPG数据，去除重叠的节目
-      setEpgData({
-        ...result.data,
-        programs: cleanEpgData(result.data.programs),
-      });
+      setEpgData({ ...guide, programs: cleanEpgData(guide.programs) });
     } catch (error) {
       console.error('获取节目单信息失败:', error);
-      if (epgForRef.current === key) setEpgFailed(true);
+      if (epgForRef.current === key && !keep) setEpgFailed(true);
     } finally {
       if (epgForRef.current === key) setIsEpgLoading(false);
     }
@@ -1687,8 +1678,10 @@ function LivePageClient() {
     const others = allItems
       .filter((item) => !item.channels.some(({ id }) => id === channel.id))
       .slice(0, 2);
-    const results = await Promise.all(others.map((item) => testLiveLine(item.channels[0])));
-    if (currentChannelRef.current?.id !== channel.id) return;
+    const probe = new AbortController();
+    probeAbortRef.current = probe;
+    const results = await Promise.all(others.map((item) => testLiveLine(item.channels[0], probe.signal)));
+    if (probe.signal.aborted) return;
     if (results.every((result) => result.status === 'fail')) {
       setTrouble((prev) => prev && { ...prev, wide: true });
     }
@@ -2050,12 +2043,16 @@ function LivePageClient() {
     preload();
     return () => {
       cancelled = true;
+      probeAbortRef.current?.abort();
     };
   }, [libsReady, videoUrl, currentChannel, loading, attempt]);
 
   // 清理播放器资源
   useEffect(() => {
+    goneRef.current = false;
     return () => {
+      goneRef.current = true;
+      abortLiveTests();
       cleanupPlayer();
     };
   }, []);
@@ -2135,6 +2132,14 @@ function LivePageClient() {
   const now = useNow();
   const shows = useMemo(() => toShows(epgData?.programs ?? []), [epgData]);
   const current = showAt(shows, now);
+
+  // 整點重新問這一台的節目單，過了午夜才會換成新的一天
+  const hour = Math.floor(now / HOUR);
+  useEffect(() => {
+    if (currentChannel && currentSource) {
+      fetchEpgData(currentChannel, currentSource);
+    }
+  }, [hour]);
 
   if (loading) {
     return (
@@ -2276,7 +2281,7 @@ function LivePageClient() {
           </>
         }
       >
-        別台也試過了，一樣沒有畫面。
+        {allItems.length > 1 && '別台也試過了，一樣沒有畫面。'}
         {manySources ? '換一個來源通常就好了。' : '等一下再試。'}
       </Off>
     );

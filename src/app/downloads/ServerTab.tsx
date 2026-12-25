@@ -202,7 +202,7 @@ export default function ServerTab({ shelf }: { shelf: Shelf }) {
   return (
     <>
       <p className='ui-dim ui-fb-c'>
-        存在站上主機的，全家播放時都會用到。這一頁只有站長和管理員看得到。
+        存在站上主機的，只有站長和管理員播放時會用到，其他人還是從來源播。這一頁也只有他們看得到。
       </p>
       {failed && (
         <LoadFailed title='連不上站上主機' onRetry={() => void load()}>
@@ -322,7 +322,7 @@ export default function ServerTab({ shelf }: { shelf: Shelf }) {
                               items,
                               {
                                 title: `刪除整部「${name}」？`,
-                                text: `站上主機裡的 ${items.length} 集都會刪掉，全家就改回從來源播。`,
+                                text: `站上主機裡的 ${items.length} 集都會刪掉，以後就從來源播。`,
                                 yes: `刪除 ${items.length} 集`,
                               },
                               `已刪除「${name}」`
@@ -391,7 +391,7 @@ export default function ServerTab({ shelf }: { shelf: Shelf }) {
                         [more],
                         {
                           title: `刪除${info.episode || `「${info.name}」`}？`,
-                          text: '站上主機的檔案會刪掉，全家這一集就改回從來源播。',
+                          text: '站上主機的檔案會刪掉，這一集以後就從來源播。',
                           yes: `刪除${info.episode || '電影'}`,
                         },
                         `已刪除「${info.name}」${info.episode}`

@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import type { ComponentProps } from 'react';
 
+import { useEpisodeLook } from '@/hooks/useEpisodeLook';
+
 import EpisodeList from '@/components/EpisodeList';
 import { Li, List, Sheet, Sw } from '@/components/ui';
 
@@ -218,7 +220,29 @@ export function FullscreenSheet({
   );
 }
 
-const NOT_WATCHED = new Map<number, never>();
+interface EpisodesProps
+  extends Omit<
+    ComponentProps<typeof EpisodeList>,
+    'watched' | 'perPage' | 'list' | 'rawNames' | 'onSettings'
+  > {
+  source: string;
+  id: string;
+  /** 每集進度存在哪個鍵底下 */
+  contentKey?: string;
+}
+
+/** 面板打開才掛上來，所以每次都讀到最新的排法和進度 */
+function Episodes({ source, id, contentKey, ...episodes }: EpisodesProps) {
+  const { watched, list, rawNames } = useEpisodeLook({
+    source,
+    id,
+    contentKey,
+    ...episodes,
+  });
+  return (
+    <EpisodeList {...episodes} {...{ watched, list, rawNames }} perPage={50} />
+  );
+}
 
 /** 全螢幕裡換集，看不到右邊的選集 */
 export function EpisodesSheet({
@@ -226,19 +250,11 @@ export function EpisodesSheet({
   onClose,
   onPick,
   ...episodes
-}: SheetProps &
-  Omit<
-    ComponentProps<typeof EpisodeList>,
-    'watched' | 'perPage' | 'list' | 'rawNames' | 'onSettings'
-  >) {
+}: SheetProps & EpisodesProps) {
   return (
     <Sheet open={open} onClose={onClose} title='選集'>
-      <EpisodeList
+      <Episodes
         {...episodes}
-        watched={NOT_WATCHED}
-        perPage={50}
-        list={Boolean(episodes.names?.some((name) => name?.trim()))}
-        rawNames={false}
         onPick={(episode) => {
           onClose();
           onPick(episode);

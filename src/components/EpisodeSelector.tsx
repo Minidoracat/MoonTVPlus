@@ -14,18 +14,7 @@ import type {
   DanmakuEpisode,
   DanmakuSelection,
 } from '@/lib/danmaku/types';
-import {
-  generateStorageKey,
-  getCachedPlayRecordsSnapshot,
-} from '@/lib/db.client';
-import { loadAllLocalEpisodeProgressRecords } from '@/lib/episode-progress';
-import { isNetdiskSource } from '@/lib/netdisk/source';
-import {
-  type Watched,
-  compareSources,
-  speedKBps,
-  watchedState,
-} from '@/lib/play-panel';
+import { compareSources, speedKBps } from '@/lib/play-panel';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { probeTVBoxBridgePlaybackLines } from '@/lib/tvbox-bridge.client';
 import {
@@ -43,11 +32,10 @@ import type {
 } from '@/lib/types';
 import type { SpeedTestErrorType } from '@/lib/utils';
 import { getVideoResolutionFromM3u8, SpeedTestError } from '@/lib/utils';
+import { useEpisodeLook } from '@/hooks/useEpisodeLook';
 
 import DanmakuPanel, { type DanmakuControls } from '@/components/DanmakuPanel';
-import EpisodeFilterSettings, {
-  type EpisodeView,
-} from '@/components/EpisodeFilterSettings';
+import EpisodeFilterSettings from '@/components/EpisodeFilterSettings';
 import EpisodeList from '@/components/EpisodeList';
 import EpisodeTitleCorrectDialog from '@/components/EpisodeTitleCorrectDialog';
 import SourceList, { type SourceRow } from '@/components/SourceList';
@@ -229,7 +217,6 @@ export default function EpisodeSelector({
   const [initialTestingCompleted, setInitialTestingCompleted] = useState(false);
   // 标记是否正在进行全部重测
   const [isRetestingAll, setIsRetestingAll] = useState(false);
-  const [watched, setWatched] = useState<Map<number, Watched>>(new Map());
 
   // 使用 ref 来避免闭包问题
   const videoInfoMapRef = useRef<Map<string, VideoInfo>>(videoInfoMap);
@@ -239,63 +226,7 @@ export default function EpisodeSelector({
     videoInfoMapRef.current = videoInfoMap;
   }, [videoInfoMap]);
 
-  useEffect(() => {
-    if (
-      typeof window === 'undefined' ||
-      !currentSource ||
-      !currentId ||
-      !episodeProgressContentKey
-    ) {
-      setWatched(new Map());
-      return;
-    }
-
-    const seen = new Map<number, Watched>();
-
-    try {
-      const records = getCachedPlayRecordsSnapshot();
-      const record = records[generateStorageKey(currentSource, currentId)];
-      const state =
-        record?.index > 0 && watchedState(record.play_time, record.total_time);
-      if (state) seen.set(record.index, state);
-    } catch (error) {
-      console.warn('[EpisodeSelector] Failed to read cached play records:', error);
-    }
-
-    try {
-      const episodeRecords = loadAllLocalEpisodeProgressRecords(
-        episodeProgressContentKey
-      );
-
-      for (const [episodeIndex, record] of Object.entries(episodeRecords)) {
-        const state = watchedState(
-          Number(record?.playTime),
-          Number(record?.totalTime)
-        );
-        const episodeNumber = Number(episodeIndex) + 1;
-        if (state && episodeNumber >= 1 && episodeNumber <= totalEpisodes) {
-          seen.set(episodeNumber, state);
-        }
-      }
-    } catch (error) {
-      console.warn('[EpisodeSelector] Failed to read local episode progress:', error);
-    }
-
-    setWatched(seen);
-  }, [currentSource, currentId, episodeProgressContentKey, totalEpisodes, value]);
-
   const [correcting, setCorrecting] = useState(false);
-  const [view, setView] = useState<EpisodeView>({
-    mode: 'list',
-    rawNames: false,
-  });
-  useEffect(() => {
-    setView({
-      mode: localStorage.getItem('episodeViewMode') === 'grid' ? 'grid' : 'list',
-      rawNames: localStorage.getItem('episodeShowRawNames') === 'true',
-    });
-  }, []);
-
   // 读取本地"优选和测速"开关，默认开启
   const [optimizationEnabled] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -1019,13 +950,16 @@ export default function EpisodeSelector({
   ]);
 
   const titles = episodes_titles?.length ? episodes_titles : NO_TITLES;
-  // 弹幕/TMDB 提供了分集名称时，选集才用列表形式展示
-  const hasNames = useMemo(
-    () => !!richEpisodeNames?.some((name) => name?.trim()),
-    [richEpisodeNames]
-  );
-  const isNetdisk = isNetdiskSource(currentSource);
-  const rawNames = isNetdisk && view.rawNames && titles.length > 0;
+  const { watched, view, saveView, hasNames, isNetdisk, list, rawNames } =
+    useEpisodeLook({
+      source: currentSource,
+      id: currentId,
+      contentKey: episodeProgressContentKey,
+      total: totalEpisodes,
+      current: value,
+      titles,
+      names: richEpisodeNames,
+    });
 
   /** 房員跟著房主看，選集和換來源看得到但不能按 */
   const guard = (body: ReactNode) =>
@@ -1081,7 +1015,7 @@ export default function EpisodeSelector({
                 watched={watched}
                 filter={episodeFilterConfig ?? undefined}
                 perPage={episodesPerPage}
-                list={rawNames || (hasNames && view.mode === 'list')}
+                list={list}
                 rawNames={rawNames}
                 onSettings={isRoomMember ? undefined : openSettings}
                 onPick={pickEpisode}
@@ -1127,11 +1061,7 @@ export default function EpisodeSelector({
         onClose={() => onSettings(false)}
         onConfigUpdate={onFilterConfigUpdate}
         view={view}
-        onView={(next) => {
-          setView(next);
-          localStorage.setItem('episodeViewMode', next.mode);
-          localStorage.setItem('episodeShowRawNames', String(next.rawNames));
-        }}
+        onView={saveView}
         titles={titles}
         hasNames={hasNames}
         isNetdisk={isNetdisk}

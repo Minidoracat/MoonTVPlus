@@ -15,6 +15,7 @@
  */
 
 import { clearAuthCookie,getAuthInfoFromBrowserCookie } from './auth';
+import { loadTraditionalToSimplifiedConverter } from './danmaku/traditional-to-simplified';
 import { normalizeEpisodeFilterConfig } from './episode-filter';
 import {
   MangaAdultView,
@@ -2875,24 +2876,13 @@ export async function getDanmakuFilterConfig(): Promise<DanmakuFilterConfig | nu
 
 /**
  * 保存弹幕过滤配置。
- * 数据库存储模式下使用乐观更新：先更新缓存，再异步同步到数据库。
+ * 存進帳號後才換掉本機那份；存失敗會丟錯，下次讀到的還是原本的規則。
  */
 export async function saveDanmakuFilterConfig(
   config: DanmakuFilterConfig
 ): Promise<void> {
-  // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
+  // 数据库存储模式（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
-    // 立即更新缓存
-    cacheManager.cacheDanmakuFilterConfig(config);
-
-    // 触发立即更新事件
-    window.dispatchEvent(
-      new CustomEvent('danmakuFilterConfigUpdated', {
-        detail: config,
-      })
-    );
-
-    // 异步同步到数据库
     try {
       await fetchWithAuth('/api/danmaku-filter', {
         method: 'POST',
@@ -2904,7 +2894,14 @@ export async function saveDanmakuFilterConfig(
     } catch (err) {
       console.error('保存弹幕过滤配置失败:', err);
       triggerGlobalError('保存弹幕过滤配置失败');
+      throw err;
     }
+    cacheManager.cacheDanmakuFilterConfig(config);
+    window.dispatchEvent(
+      new CustomEvent('danmakuFilterConfigUpdated', {
+        detail: config,
+      })
+    );
     return;
   }
 
@@ -3179,6 +3176,8 @@ export async function getEpisodeFilterConfig(): Promise<EpisodeFilterConfig | nu
   try {
     const raw = localStorage.getItem('moontv_episode_filter_config');
     if (!raw) return null;
+    // 規則要對得到繁體和簡體的標題，先把轉換表載好，拿到規則的人才能直接比對
+    await loadTraditionalToSimplifiedConverter();
     return normalizeEpisodeFilterConfig(JSON.parse(raw) as EpisodeFilterConfig);
   } catch (err) {
     console.error('读取集数过滤配置失败:', err);

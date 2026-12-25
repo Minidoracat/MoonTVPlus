@@ -31,7 +31,7 @@ interface DownloadContextType {
   tasks: M3U8DownloadTask[];
   /** 上次沒抓完的已經讀回來了 */
   restored: boolean;
-  /** 又存好了幾集；變了就重讀「下載好的」 */
+  /** 「下載好的」多了或少了幾集時加一；變了就重讀清單 */
   savedCount: number;
   addDownloadTask: (
     url: string,
@@ -96,7 +96,9 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
 
   const launchTask = async (
     currentDownloader: M3U8Downloader,
-    task: M3U8DownloadTask
+    task: M3U8DownloadTask,
+    /** 使用者自己按的，不是輪到它自動開始 */
+    pressed = false
   ) => {
     startingTaskIds.current.add(task.id);
     try {
@@ -106,6 +108,14 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
           throw new Error('找不到你選的下載資料夾，到「下載設定」重新選一次');
         }
         task.filesystemDirHandle = dirHandle;
+      }
+      if (pressed) {
+        // 空間滿了才來刪舊片的，要先真的刪掉，接著抓才有位子
+        const { gone } = await purgeRemoved();
+        if (gone) {
+          setSavedCount((count) => count + 1);
+          toast(`刪除的 ${gone} 集已經清掉，空出位子繼續下載`);
+        }
       }
       await stopping.current.get(task.id);
       // 暫停那一刻正在抓的分片，下載器不會再碰；沒抓到的也在這裡一起重來
@@ -495,7 +505,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     const task = downloader.getTask(taskId);
     if (!task || startingTaskIds.current.has(taskId)) return;
     if (freeSlots(downloader) > 0) {
-      launchTask(downloader, task);
+      launchTask(downloader, task, true);
       return;
     }
     task.status = 'ready';

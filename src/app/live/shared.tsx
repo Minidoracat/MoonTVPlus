@@ -321,6 +321,15 @@ function Choose<T extends string>({
   );
 }
 
+/** 有的頻道網址是站內轉送的相對路徑，外面的程式要完整網址。來源給的網址可能是壞的 */
+const toFull = (url: string) => {
+  try {
+    return new URL(url, window.location.href).href;
+  } catch {
+    return undefined;
+  }
+};
+
 /** 「更多」和它打開的面板。一次只開一張，關掉裡面那張就回到「更多」 */
 export function LiveMore({
   panel,
@@ -358,8 +367,7 @@ export function LiveMore({
   onFold: () => void;
 }) {
   const back = () => onPanel('more');
-  // 有的頻道網址是站內轉送的相對路徑，外面的程式要完整網址
-  const fullUrl = url && new URL(url, window.location.href).href;
+  const fullUrl = url && toFull(url);
   const row = (to: Panel, title: string, value: string, sub?: string) => (
     <Li
       name={title}
@@ -440,7 +448,7 @@ export function LiveMore({
               newTab
             />
           )}
-          {url && (
+          {fullUrl && (
             <Li
               icon={SquareArrowOutUpRight}
               name='用外部播放器開啟'
@@ -513,7 +521,8 @@ export function LiveMore({
         title='用外部播放器開啟'
         sub='要先裝好才打得開'
       >
-        {!webUrl && (
+        {/* 來源也可能給 rtsp:、javascript:，瀏覽器只開一般網址 */}
+        {!webUrl && fullUrl && /^https?:/.test(fullUrl) && (
           <>
             <List>
               <Li

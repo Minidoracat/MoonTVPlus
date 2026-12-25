@@ -115,6 +115,40 @@ export const speedWord = (kbps: number): '快' | '普通' | '慢' => {
   return kbps >= 512 ? '普通' : '慢';
 };
 
+/** 彈幕服務用代號寫來源。沒列到的（例如站長自己接的影片站）本來就是名稱，照原樣寫 */
+const DANMAKU_FROM: Record<string, string> = {
+  tencent: '騰訊',
+  qq: '騰訊',
+  iqiyi: '愛奇藝',
+  qiyi: '愛奇藝',
+  youku: '優酷',
+  imgo: '芒果 TV',
+  bilibili: '嗶哩嗶哩',
+  bilibili1: '嗶哩嗶哩',
+  migu: '咪咕',
+  sohu: '搜狐',
+  leshi: '樂視',
+  xigua: '西瓜',
+  maiduidui: '埋堆堆',
+  aiyifan: '愛壹帆',
+  hongguo: '紅果短劇',
+  renren: '人人',
+  hanjutv: '韓劇 TV',
+  dandan: '彈彈play',
+  bahamut: '巴哈姆特',
+  animeko: 'Animeko',
+  '360': '360 影視',
+  custom: '自訂來源',
+  local: '本機檔案',
+};
+
+/** 幾個來源合成一份時寫成 dandan&bahamut */
+const danmakuFrom = (codes: string) =>
+  codes
+    .split('&')
+    .map((code) => DANMAKU_FROM[code.trim().toLowerCase()] ?? code.trim())
+    .join('、');
+
 /**
  * 彈幕服務給的作品標題是「片名(2026)【电视剧】from tencent」，拆開才不會整串寫給人看。
  * 不是這個寫法的，【】裡的字就當成來源。
@@ -129,14 +163,14 @@ export const splitDanmakuTitle = (title: string) => {
       name: name.trim(),
       year: /^\d{4}$/.test(year) ? year : '',
       kind,
-      from: from.trim(),
+      from: danmakuFrom(from),
     };
   }
   return {
     name: stripDanmakuSource(title),
     year: '',
     kind: '',
-    from: title.match(/【([^】]+)】/)?.[1] ?? '',
+    from: danmakuFrom(title.match(/【([^】]+)】/)?.[1] ?? ''),
   };
 };
 

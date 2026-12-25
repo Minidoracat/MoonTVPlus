@@ -93,6 +93,36 @@ it('移除紀錄後復原，沒寫成功可以再試', async () => {
   });
 });
 
+it.each<[string, string, Partial<FilmInfo>, number]>([
+  // 國語、粵語各算一集的電影，定時檢查看到的也是 2
+  ['來源有幾集就存幾集', '/search', { type: 'movie', episodes: 2 }, 2],
+  ['不知道有幾集就存 0', '/search', { type: 'tv' }, 0],
+  [
+    '合成一張的存那個來源自己的集數',
+    '/under',
+    {
+      source: undefined,
+      type: 'tv',
+      episodes: 12,
+      sample: { source: 's', id: '9', source_name: '特殊站', vod_total: 6 },
+    },
+    6,
+  ],
+  [
+    '只有資料站編號的電影一律是 1，才會分到電影',
+    '/search',
+    { source: undefined, doubanId: 5, type: 'movie', episodes: 2 },
+    1,
+  ],
+])('%s', async (_, path, film, total) => {
+  await favorite(path, { title: '星海', source: 'a', id: '1', ...film });
+  expect(saveFavorite).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(String),
+    expect.objectContaining({ total_episodes: total })
+  );
+});
+
 it('一般入口照舊記在資料站', async () => {
   expect(await favorite('/search', merged)).toBe(true);
   expect(saveFavorite).toHaveBeenCalledWith(

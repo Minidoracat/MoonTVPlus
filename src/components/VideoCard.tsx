@@ -199,6 +199,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       doubanId,
       tmdbId: props.tmdb_id,
       isBangumi: props.isBangumi,
+      season: props.seasonNumber,
       cover: poster,
       episodes,
       sourceName: props.source_name,
@@ -437,8 +438,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
               isAnime={isAnime}
               releaseDate={upcoming ? releaseDate : undefined}
               year={year}
-              seasonNumber={props.seasonNumber}
+              seasonNumber={film.season}
               currentEpisode={currentEpisode}
+              episodes={episodes}
               cmsData={props.cmsData}
               sourceId={film.id}
               source={film.source}

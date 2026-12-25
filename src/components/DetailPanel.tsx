@@ -20,6 +20,7 @@ import {
   type TmdbHit,
   daysUntil,
   dayText,
+  filmRef,
   INFO_SOURCES,
   matchTmdb,
   spaced,
@@ -31,6 +32,7 @@ import {
   recordProgress,
   recordTarget,
 } from '@/lib/play-link';
+import { searchHref } from '@/lib/special-source.client';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import { type FilmInfo, removeRecord, useFilmMine } from '@/hooks/useFilmMine';
 import {
@@ -105,6 +107,8 @@ interface DetailPanelProps {
   year?: string;
   seasonNumber?: number;
   currentEpisode?: number;
+  /** 來源現在有幾集；不知道就不給 */
+  episodes?: number;
   cmsData?: Subject['cmsData'];
   sourceId?: string;
   source?: string;
@@ -191,7 +195,7 @@ function People({ people, newTab }: { people: Crew[]; newTab: boolean }) {
             name={name}
             role={role}
             src={photo}
-            href={`/search?mode=person&q=${encodeURIComponent(name)}`}
+            href={`${searchHref(name)}&mode=person`}
             newTab={newTab}
           />
         ))}
@@ -346,20 +350,23 @@ function Detail({
   );
   const videos = trailers.videos ?? [];
 
+  const hasSource = !!(film.source && film.id);
+  // 資料站寫的是全部會有幾集，不是來源現在有幾集
+  const sourceEpisodes =
+    film.episodes || (loaded?.site === 'cms' ? data?.episodesCount : undefined);
   // 收藏和紀錄認的是原本那部片，不受換過的資料影響
   const mine = useMemo<FilmInfo>(
     () => ({
       ...film,
-      type: film.type || tmdb?.type,
+      // 編號是在 TMDB 找到的，類型也要用那一筆的
+      type: (filmRef(film) && film.type) || kind,
       tmdbId: film.tmdbId ?? tmdb?.id,
       cover: film.cover || data?.poster,
-      episodes: film.episodes ?? data?.episodesCount,
+      episodes: sourceEpisodes || (hasSource ? undefined : data?.episodesCount),
     }),
-    [film, tmdb, data]
+    [film, kind, tmdb, data, sourceEpisodes, hasSource]
   );
   const { record, favorited, canFavorite, toggleFavorite } = useFilmMine(mine);
-
-  const hasSource = !!(film.source && film.id);
   const opens = releaseDate || data?.releaseDate;
   const days = daysUntil(opens);
   const soon = !hasSource && !record && days !== null && days > 0;
@@ -373,6 +380,11 @@ function Detail({
         year: film.year,
         type: film.type,
       };
+  // 上面那個來源現在有幾集
+  const available =
+    (record && !hasSource ? record.total_episodes : sourceEpisodes) ||
+    record?.total_episodes ||
+    0;
   const play = () => {
     // 還沒有來源的片，用上次看的那個來源接著看
     if (record && !hasSource) {
@@ -647,8 +659,12 @@ function Detail({
               home={home}
               current={onPlay ? record?.index : currentEpisode}
               record={onPlay ? record : undefined}
+              available={available}
               linkTo={playable ? linkTo : undefined}
-              onGo={onBeforePlay}
+              onGo={(href) => {
+                onBeforePlay?.();
+                goPlay(router, href);
+              }}
             />
           )}
           {isTv && !tmdb && (!done || searching) && (
@@ -772,6 +788,7 @@ export default function DetailPanel({
   type,
   year,
   seasonNumber,
+  episodes: count,
   cmsData,
   sourceId,
   source,
@@ -783,7 +800,7 @@ export default function DetailPanel({
 }: DetailPanelProps) {
   const anime = isBangumi ? bangumiId || doubanId : bangumiId;
   const douban = isBangumi || !doubanId ? undefined : doubanId;
-  const episodes = cmsData?.episodes?.length;
+  const episodes = count || cmsData?.episodes?.length;
   const query = target?.query;
   const film = useMemo<FilmInfo>(
     () => ({
@@ -795,6 +812,7 @@ export default function DetailPanel({
       doubanId: anime || douban,
       isBangumi: !!anime,
       tmdbId,
+      season: seasonNumber,
       cover: poster,
       episodes,
       sourceName,
@@ -810,6 +828,7 @@ export default function DetailPanel({
       anime,
       douban,
       tmdbId,
+      seasonNumber,
       poster,
       episodes,
       sourceName,
@@ -892,8 +911,9 @@ export default function DetailPanel({
           videoKey={videoKey}
           currentTitle={fix?.title || title}
           currentVideo={{
-            tmdbId: fix?.tmdbId ?? current?.tmdbId,
-            doubanId: String(fix?.doubanId || douban || '') || undefined,
+            // 換過片的只留換過的編號，原本那部的帶回來會把它蓋掉
+            tmdbId: fix ? fix.tmdbId : current?.tmdbId,
+            doubanId: String((fix ? fix.doubanId : douban) || '') || undefined,
             poster: subject.poster || current?.poster,
             releaseDate: fix?.releaseDate ?? current?.releaseDate,
             overview: fix?.overview ?? current?.intro,

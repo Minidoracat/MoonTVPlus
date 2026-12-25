@@ -138,8 +138,10 @@ export default function ContinueWatching({
             year={now.record.year}
             type={now.record.total_episodes > 1 ? 'tv' : 'movie'}
             currentEpisode={now.record.index}
+            episodes={now.record.total_episodes}
             source={now.target.source}
             sourceId={now.target.id}
+            sourceName={now.record.source_name}
             onPlay={() => goPlay(router, now.href)}
             playLabel='接著播'
           />

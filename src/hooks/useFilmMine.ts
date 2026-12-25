@@ -12,6 +12,7 @@ import {
   filmRef,
   findSaved,
   INFO_SOURCES,
+  isInfoSource,
   splitKey,
 } from '@/lib/film';
 import {
@@ -29,13 +30,14 @@ import { toast } from '@/components/ui';
 
 export interface FilmInfo extends Film {
   cover?: string;
-  /** 全部幾集；不知道就不給 */
+  /** 來源現在有幾集；沒有來源的是資料站寫的集數。不知道就不給 */
   episodes?: number;
   sourceName?: string;
   /** 搜尋時用的片名 */
   query?: string;
   /** 好幾個來源合成一張時，排在最前面的那一個 */
-  sample?: Pick<SearchResult, 'source' | 'id' | 'source_name'>;
+  sample?: Pick<SearchResult, 'source' | 'id' | 'source_name'> &
+    Partial<Pick<SearchResult, 'episodes' | 'vod_total'>>;
 }
 
 /** 收藏要記在哪個來源底下；沒有地方可以記就是 null */
@@ -44,11 +46,16 @@ const favoriteRef = (film: FilmInfo) => {
   // 特殊來源的片記在資料站底下，會跑到一般收藏裡
   if (isSpecialSourceContext() && !(film.source && film.id)) {
     return sample
-      ? { source: sample.source, id: sample.id, name: sample.source_name }
+      ? {
+          source: sample.source,
+          id: sample.id,
+          name: sample.source_name,
+          episodes: sample.episodes?.length || sample.vod_total,
+        }
       : null;
   }
   const ref = filmRef(film);
-  return ref && { ...ref, name: film.sourceName };
+  return ref && { ...ref, name: film.sourceName, episodes: film.episodes };
 };
 
 /** 把剛移除的放回去。沒寫成功要說，不然會以為已經放回去了 */
@@ -89,13 +96,17 @@ export const useFilmMine = (film: FilmInfo) => {
       }
       const ref = favoriteRef(film);
       if (!ref) return;
+      const movie = film.type === 'movie';
       await saveFavorite(ref.source, ref.id, {
         title: film.title,
         source_name: ref.name || INFO_SOURCES[ref.source] || ref.source,
         year: film.year || '',
         cover: film.cover || '',
-        // 0 是還不知道有幾集
-        total_episodes: film.type === 'movie' ? 1 : film.episodes ?? 0,
+        // 0 是還不知道。定時檢查拿這個數字比，寫錯會把原本就有的集數當成新的
+        total_episodes:
+          movie && isInfoSource(ref.source)
+            ? 1
+            : ref.episodes || (movie ? 1 : 0),
         save_time: Date.now(),
         search_title: film.query || film.title,
       });

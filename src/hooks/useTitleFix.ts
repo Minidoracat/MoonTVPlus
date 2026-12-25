@@ -25,10 +25,13 @@ const subscribe = (onChange: () => void) => {
   return () => window.removeEventListener(CHANGED, onChange);
 };
 
-/** 這部片的代號：來源_編號，什麼編號都沒有就用片名 */
+/** 這部片的代號：來源_編號。什麼編號都沒有就用片名，加上類型和年份才不會連同名的一起改 */
 export const fixKey = (film: Film) => {
+  const { title, type, year } = film;
   const ref = filmRef(film);
-  return ref ? `${ref.source}_${ref.id}` : `title_${film.title}`;
+  return ref
+    ? `${ref.source}_${ref.id}`
+    : ['title', title, type, year].filter(Boolean).join('_');
 };
 
 export const saveTitleFix = (videoKey: string, fix: TitleFix | null) => {

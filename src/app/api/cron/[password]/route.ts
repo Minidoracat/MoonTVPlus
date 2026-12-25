@@ -16,6 +16,7 @@ import {
 } from '@/lib/email.templates';
 import { hasFavoriteTitleChanged } from '@/lib/favorite-title';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
+import { isInfoSource, splitKey } from '@/lib/film';
 import {
   getLastGlobalLiveRefreshTime,
   getLiveRefreshIntervalHours,
@@ -539,7 +540,11 @@ async function refreshRecordAndFavorites() {
         let favorites = await db.getAllFavorites(user);
         favorites = Object.fromEntries(
           Object.entries(favorites).filter(
-            ([_, fav]) => fav.origin !== 'live' && !fav.is_invalid
+            // 只有資料站編號的收藏沒有來源可以查集數
+            ([key, fav]) =>
+              fav.origin !== 'live' &&
+              !fav.is_invalid &&
+              !isInfoSource(splitKey(key).source)
           )
         );
         const totalFavorites = Object.keys(favorites).length;
@@ -593,6 +598,11 @@ async function refreshRecordAndFavorites() {
               console.log(
                 `更新收藏: ${fav.title} (${fav.total_episodes} -> ${favEpisodeCount})`
               );
+              // 收藏時還不知道有幾集，這次只是補上，不是多了新的
+              if (!fav.total_episodes) {
+                processedFavorites++;
+                continue;
+              }
 
               // 创建通知
               const notification = {

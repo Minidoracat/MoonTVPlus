@@ -48,6 +48,7 @@ function EpisodeCard({
   state,
   progress,
   href,
+  missing,
   fold,
   onGo,
 }: {
@@ -55,15 +56,18 @@ function EpisodeCard({
   state: 'on' | 'seen' | '';
   progress: PlayRecord | undefined;
   href?: string;
+  /** 資料站有這一集，但來源還沒放上來 */
+  missing: boolean;
   /** 看過的在手機收進「都看完了」 */
   fold: boolean;
-  onGo?: () => void;
+  onGo?: (href: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const { episode_number: no, name, overview, still_path } = episode;
   const airs = (daysUntil(episode.air_date ?? '') ?? 0) > 0;
   let note = dayText(episode.air_date ?? '');
   if (airs) note += '播出';
+  else if (missing) note = '來源還沒有這一集';
   if (state === 'seen') note = '看完了';
   if (state === 'on') {
     note = progress
@@ -91,11 +95,16 @@ function EpisodeCard({
         fold && 'ui-only-d'
       )}
     >
-      {href && !airs ? (
+      {href && !airs && !missing ? (
         <Act
           className='ui-fa-ek'
           href={href}
-          onClick={onGo}
+          onClick={(event) => {
+            // Ctrl、⌘ 加點擊照瀏覽器的習慣開新分頁
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            onGo?.(href);
+          }}
           aria-current={state === 'on' || undefined}
         >
           {face}
@@ -123,6 +132,7 @@ export default function Episodes({
   home,
   current,
   record,
+  available,
   linkTo,
   onGo,
 }: {
@@ -130,9 +140,11 @@ export default function Episodes({
   home: number;
   current?: number;
   record?: PlayRecord;
+  /** 本來那一季，點下去要播的來源現在有幾集；0 是不知道 */
+  available: number;
   linkTo?: (season: number, episode: number) => string | undefined;
-  /** 離開這一頁去播放之前 */
-  onGo?: () => void;
+  /** 去播點到的那一集 */
+  onGo?: (href: string) => void;
 }) {
   const { seasons, selected, pick, episodes, failed, retry } = state;
   const [whole, setWhole] = useState(false);
@@ -200,6 +212,12 @@ export default function Episodes({
                 state={mark}
                 progress={record?.index === no ? record : undefined}
                 href={linkTo?.(selected as number, no)}
+                missing={
+                  !!linkTo &&
+                  selected === home &&
+                  available > 0 &&
+                  no > available
+                }
                 fold={fold && mark === 'seen'}
                 onGo={onGo}
               />

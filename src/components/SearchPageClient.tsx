@@ -119,6 +119,7 @@ type HitDetail = Pick<
   | 'type'
   | 'isAnime'
   | 'year'
+  | 'episodes'
   | 'cmsData'
   | 'source'
   | 'sourceId'
@@ -1205,6 +1206,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             type,
             isAnime,
             year,
+            episodes,
             cmsData,
             source: one?.source,
             sourceId: one?.id,

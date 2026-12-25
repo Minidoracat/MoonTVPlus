@@ -1,9 +1,8 @@
-import { filmRef, findSaved, matchTmdb } from './film';
+import { filmRef, findSaved, matchTmdb, savedFilm } from './film';
 
 const saved = [
-  { key: 'lib+a+1', title: '夜航燈塔', year: '2026', search_title: '' },
-  { key: 'douban+35', title: '海邊的鋼琴', year: '1998', search_title: '' },
-  { key: 'site+9', title: '另一個名字', year: '', search_title: '星海 列車' },
+  { key: 'lib+a+1', title: '夜航燈塔', year: '2026' },
+  { key: 'douban+35', title: '海邊的鋼琴', year: '1998' },
 ];
 
 it('在 TMDB 只認片名、類型、年份都對得上的', () => {
@@ -56,7 +55,71 @@ it('沒有來源的照片名找，翻拍的不算', () => {
   expect(findSaved(saved, { title: '海邊的鋼琴', year: '2024' })).toBe(
     undefined
   );
-  expect(findSaved(saved, { title: '星海列車', year: '2025' })?.key).toBe(
-    'site+9'
-  );
+});
+
+it.each([
+  ['疯狂动物城 国语版', '疯狂动物城', true],
+  ['疯狂动物城[国语配音](2016)', '疯狂动物城', true],
+  ['星海列車 HD中字', '星海列車', true],
+  ['星海列車 2016', '星海列車', true],
+  ['星海列車 第一季', '星海列車', true],
+  ['星海列車第2季 粵語', '星海列車 第二季', true],
+  ['柯南:貝克街的亡靈', '柯南：貝克街的亡靈', true],
+  // 搜「甲」去看的別部片，記下來的搜尋字也是「甲」
+  ['甲外傳', '甲', false],
+  ['甲（劇場版）', '甲', false],
+  ['甲 第二季', '甲', false],
+  ['甲 第十二季', '甲 第二季', false],
+  // 片名裡的數字不是年份
+  ['銀翼殺手 2049', '銀翼殺手', false],
+  ['2016 國語', '2017 國語', false],
+])('存著「%s」，找「%s」', (title, wanted, expected) => {
+  const item = { key: 'a+1', title, year: '2016', search_title: wanted };
+  expect(!!findSaved([item], { title: wanted, year: '2016' })).toBe(expected);
+});
+
+it('片名一字不差的那筆優先，不管誰比較新', () => {
+  const both = [
+    { key: 'a+1', title: '星海列車 國語版', year: '' },
+    { key: 'b+2', title: '星海列車', year: '' },
+  ];
+  expect(findSaved(both, { title: '星海列車' })?.key).toBe('b+2');
+});
+
+it('TMDB 的電影、劇集、每一季是不同的收藏，換回來還是同一部', () => {
+  const film = { title: '星海列車', tmdbId: 7, year: '2016' };
+  const movie = { ...film, type: 'movie' };
+  const tv = { ...film, type: 'tv' };
+  // 片單沒有另外給季數時，季數寫在片名裡
+  const second = { ...tv, title: '星海列車 第2季' };
+  const ids = [movie, tv, second, { ...tv, season: 3 }].map((item) => {
+    const { source, id } = filmRef(item) ?? {};
+    return `${source}+${id}`;
+  });
+  expect(ids).toEqual([
+    'tmdb+movie-7',
+    'tmdb+tv-7',
+    'tmdb+tv-7-2',
+    'tmdb+tv-7-3',
+  ]);
+  // 分不出是電影還是劇集時不給代號，免得認成另一部
+  expect(filmRef(film)).toBeNull();
+
+  const items = ids.map((key) => ({ ...film, key, total_episodes: 0 }));
+  items.forEach((item) => {
+    const back = savedFilm(item.key, item);
+    expect(findSaved(items, back)).toBe(item);
+    expect(
+      findSaved(
+        items.filter((other) => other !== item),
+        back
+      )
+    ).toBeUndefined();
+  });
+});
+
+it('同名同年但資料站編號不同的，是兩部片', () => {
+  const film = { title: '海邊的鋼琴', year: '1998' };
+  expect(findSaved(saved, { ...film, doubanId: 36 })).toBeUndefined();
+  expect(findSaved(saved, film)?.key).toBe('douban+35');
 });

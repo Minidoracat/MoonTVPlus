@@ -10749,6 +10749,7 @@ function PlayPageClient() {
             type={mediaType}
             year={detail.year}
             currentEpisode={currentEpisodeIndex + 1}
+            episodes={detail.episodes?.length}
             cmsData={
               fromTmdb || detail.douban_id
                 ? undefined
@@ -10760,6 +10761,7 @@ function PlayPageClient() {
             }
             sourceId={detail.id}
             source={detail.source}
+            sourceName={detail.source_name}
             useDrawer
           />
         </LazyPanelBoundary>

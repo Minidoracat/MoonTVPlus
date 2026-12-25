@@ -211,8 +211,10 @@ export default function RecordMenu({
             year={record.year}
             type={type}
             currentEpisode={record.index}
+            episodes={record.total_episodes}
             source={source}
             sourceId={id}
+            sourceName={record.source_name}
             onPlay={() => goPlay(router, href)}
             playLabel='接著播'
           />

@@ -5,7 +5,6 @@ import { Check, RotateCw, SearchX } from 'lucide-react';
 import {
   type FormEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useId,
   useRef,
@@ -102,9 +101,11 @@ function Finder({
   const [failed, setFailed] = useState(false);
   const [asked, setAsked] = useState({ query: start.searchTitle });
   const [picked, setPicked] = useState<TMDBResult | null>(null);
-  const [seasons, setSeasons] = useState<Season[] | null>(null);
+  /** 記著是哪一部的，改選別部時舊的馬上不算數 */
+  const [found, setFound] = useState<{ of: TMDBResult; list: Season[] }>();
   const [seasonFailed, setSeasonFailed] = useState(false);
-  const [season, setSeason] = useState<Season>();
+  const [seasonRound, setSeasonRound] = useState(0);
+  const [chosen, setChosen] = useState<Season>();
   const name = useId();
 
   useEffect(() => {
@@ -127,18 +128,18 @@ function Finder({
     };
   }, [asked]);
 
-  const loadSeasons = useCallback(() => {
+  useEffect(() => {
     let stopped = false;
-    setSeasons(null);
+    setFound(undefined);
     setSeasonFailed(false);
-    setSeason(undefined);
+    setChosen(undefined);
     if (picked?.media_type !== 'tv') return undefined;
     getJson(`/api/tmdb/seasons?tvId=${picked.id}`).then(
       ({ seasons: list = [] }: { seasons?: Season[] }) => {
         if (stopped) return;
         const wanted = wantedSeason ?? start.season ?? 1;
-        setSeasons(list);
-        setSeason(
+        setFound({ of: picked, list });
+        setChosen(
           list.find((item) => item.season_number === wanted) ?? list[0]
         );
       },
@@ -147,11 +148,13 @@ function Finder({
     return () => {
       stopped = true;
     };
-  }, [picked, start, wantedSeason]);
-  useEffect(loadSeasons, [loadSeasons]);
+  }, [picked, start, wantedSeason, seasonRound]);
+  const seasons = found && found.of === picked ? found.list : null;
+  const season = seasons?.find((item) => item === chosen);
+  const waiting = picked?.media_type === 'tv' && !seasons;
 
   const save = () => {
-    if (!picked) return;
+    if (!picked || waiting) return;
     let finalTitle = picked.title || picked.name || '';
     if (season && season.season_number > 1) finalTitle += ` ${season.name}`;
     onSave({
@@ -249,7 +252,6 @@ function Finder({
     );
   }
 
-  const waiting = picked?.media_type === 'tv' && !seasons;
   return (
     <Sheet
       open
@@ -285,7 +287,11 @@ function Finder({
               kind='bad'
               title='拿不到這部劇有哪幾季'
               acts={
-                <Btn sm icon={RotateCw} onClick={loadSeasons}>
+                <Btn
+                  sm
+                  icon={RotateCw}
+                  onClick={() => setSeasonRound((count) => count + 1)}
+                >
                   再試一次
                 </Btn>
               }
@@ -305,7 +311,7 @@ function Finder({
                 <Chip
                   key={item.season_number}
                   on={item === season}
-                  onClick={() => setSeason(item)}
+                  onClick={() => setChosen(item)}
                 >
                   <span className='ui-num'>{seasonText(item)}</span>
                 </Chip>
@@ -327,6 +333,7 @@ function Finder({
 function Manual({
   title,
   video = {},
+  site,
   busy,
   sub,
   onClose,
@@ -335,12 +342,15 @@ function Manual({
 }: {
   title: string;
   video?: CorrectDialogProps['currentVideo'];
+  site: boolean;
   busy: boolean;
   sub: ReactNode;
   onClose: () => void;
   onBack: () => void;
   onSave: (fix: TitleFix) => void;
 }) {
+  // 這台裝置有編號就照編號拿資料，要先攤開讓人看到，不然改了簡介不會變
+  const linked = !site && !!(video.tmdbId || video.doubanId);
   // 按鈕在表單外面，借裡面這顆送出，瀏覽器才會檢查每一格
   const send = useRef<HTMLButtonElement>(null);
   const [mediaType, setMediaType] = useState(video.mediaType ?? 'movie');
@@ -450,7 +460,15 @@ function Manual({
             defaultValue={video.overview}
           />
         </div>
-        <Fold title='填編號，讓資料自動更新' sub='知道編號才需要填'>
+        <Fold
+          title='填編號，讓資料自動更新'
+          sub={
+            linked
+              ? '有編號時，日期、評分和簡介照資料站的。要用自己填的，把編號清掉'
+              : '知道編號才需要填'
+          }
+          open={linked}
+        >
           <div className='ui-fa-form'>
             <Field
               name='tmdbId'
@@ -550,6 +568,7 @@ export default function CorrectDialog({
       {...common}
       title={manual.currentTitle}
       video={manual.currentVideo}
+      site={site}
       onBack={() => setManual(null)}
     />
   ) : (

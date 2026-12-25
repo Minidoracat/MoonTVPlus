@@ -1,3 +1,5 @@
+import { parseSeasonFromTitle } from './season-parser';
+
 /** 一部片。還沒有來源時只有資料站的編號，甚至只有片名 */
 export interface Film {
   title: string;
@@ -8,6 +10,8 @@ export interface Film {
   doubanId?: number;
   tmdbId?: number;
   isBangumi?: boolean;
+  /** 片單指定的那一季；沒給就看片名有沒有寫 */
+  season?: number;
 }
 
 interface FilmRef {
@@ -28,20 +32,33 @@ export const spaced = (name: string) => (/^\w/.test(name) ? ` ${name} ` : name);
 export const isInfoSource = (source?: string) =>
   !!source && source in INFO_SOURCES;
 
+/** 資料站的代號拆回編號；一般來源是 null */
+const infoIds = ({ source, id }: FilmRef): Partial<Film> | null => {
+  if (source === 'tmdb') {
+    const [type, no, season] = id.split('-');
+    return {
+      type,
+      tmdbId: Number(no),
+      season: season ? Number(season) : undefined,
+    };
+  }
+  return isInfoSource(source)
+    ? { doubanId: Number(id), isBangumi: source === 'bangumi' }
+    : null;
+};
+
 /** 把那種收藏換回打開詳情要用的編號；一般來源原樣留著 */
 export const savedFilm = (
   key: string,
   saved: { title: string; year: string; total_episodes: number }
 ): Film => {
-  const { source, id } = splitKey(key);
-  const film = {
+  const ref = splitKey(key);
+  return {
     title: saved.title,
     year: saved.year,
     type: saved.total_episodes === 1 ? 'movie' : 'tv',
+    ...(infoIds(ref) ?? ref),
   };
-  if (!isInfoSource(source)) return { ...film, source, id };
-  if (source === 'tmdb') return { ...film, tmdbId: Number(id) };
-  return { ...film, doubanId: Number(id), isBangumi: source === 'bangumi' };
 };
 
 /** 紀錄和收藏的 key 是「來源+代號」，代號裡可能也有加號 */
@@ -52,12 +69,18 @@ export const splitKey = (key: string): FilmRef => {
 
 /** 這部片在收藏、更正資料裡用的代號；什麼編號都沒有就是 null */
 export const filmRef = (film: Film): FilmRef | null => {
-  const { source, id, doubanId, tmdbId, isBangumi } = film;
+  const { source, id, doubanId, tmdbId, isBangumi, type } = film;
   if (source && id) return { source, id };
   if (doubanId) {
     return { source: isBangumi ? 'bangumi' : 'douban', id: String(doubanId) };
   }
-  return tmdbId ? { source: 'tmdb', id: String(tmdbId) } : null;
+  // TMDB 的電影和劇集各編各的號碼，每一季又共用一個，不寫清楚會認成別部
+  if (!tmdbId || (type !== 'movie' && type !== 'tv')) return null;
+  const season = type === 'tv' ? nameParts(film).season : undefined;
+  return {
+    source: 'tmdb',
+    id: [type, tmdbId, season].filter((part) => part !== undefined).join('-'),
+  };
 };
 
 /** 「12 月 28 日」，不是今年的才寫年份。資料站的日期後面可能還跟著地區 */
@@ -83,6 +106,34 @@ export const daysUntil = (date = '') => {
 
 const plain = (title = '') => title.replace(/\s+/g, '').toLowerCase();
 const yearOf = (year = '') => Number(year.match(/\d{4}/)?.[0]) || 0;
+
+const SEASON =
+  /\[?(?:第[一二三四五六七八九十\d]+[季部]|\bs(?:eason\s+)?\d{1,2}\b)\]?/i;
+/** 各個來源加在片名後面的配音、字幕、畫質。劇場版、真人版是別部，不能拿掉 */
+const VERSION =
+  /[\s([（【]*(?:[国國粤粵英日韩韓][语語]|普通[话話]|[双雙][语語]|原[声聲]|中[英文]|中字|字幕|配音|[高超]清|[蓝藍]光|[卫衛][视視]版|完整版|未[删刪][减減]|\b(?:hd|bd|dvd|tc|ts|4k|1080p|720p))+版?[\s)\]）】]*$/i;
+
+/** 片名拆成各個來源都一樣的那段、第幾季和年份 */
+const nameParts = ({ title, year, season }: Film) => {
+  const made =
+    yearOf(year) || yearOf(title.match(/[([（【]\d{4}[)\]）】]/)?.[0]);
+  let name = title.replace(
+    /第\s*([一二三四五六七八九十\d]+)\s*([季部])/,
+    '第$1$2'
+  );
+  const written = parseSeasonFromTitle(name).seasonNumber;
+  if (written !== null) name = name.replace(SEASON, ' ');
+  // 只拿掉這部片自己的年份，《銀翼殺手 2049》那種是片名
+  if (made) name = name.replace(String(made), ' ');
+  name = name.replace(/[([（【]\s*[)\]）】]/g, ' ');
+  while (VERSION.test(name)) name = name.replace(VERSION, '');
+  return {
+    // 各個來源的標點有全形也有半形
+    name: plain(name).replace(/\p{P}/gu, '') || plain(title),
+    season: season ?? written ?? undefined,
+    year: made,
+  };
+};
 
 export interface TmdbHit {
   id: number;
@@ -124,12 +175,14 @@ export const matchTmdb = <T extends TmdbHit>(
 };
 
 /**
- * 從紀錄或收藏裡找這部片。
+ * 從紀錄或收藏裡找這部片。刪除、取消收藏、接著看都照這裡找到的那一筆，
+ * 寧可找不到也不要認錯。
  * 有來源的只認同一個來源，使用者挑了別的來源就是想換；沒有來源的照片名找，
- * 年份差超過一年是翻拍。
+ * 年份差超過一年是翻拍，季數、類型或編號對不上的是別部。
+ * 搜尋時打的字不能當證據：搜「甲」去看「甲外傳」，記下來的也是「甲」。
  */
 export const findSaved = <
-  T extends { key: string; title: string; year: string; search_title?: string }
+  T extends { key: string; title: string; year: string }
 >(
   saved: T[] | null,
   film: Film
@@ -139,12 +192,25 @@ export const findSaved = <
   const same = saved?.find((item) => item.key === key);
   if (same || (film.source && !isInfoSource(film.source))) return same;
   const title = plain(film.title);
-  const year = yearOf(film.year);
-  return saved?.find((item) => {
-    if (plain(item.title) !== title && plain(item.search_title) !== title) {
+  const wanted = nameParts(film);
+  const found = saved?.filter((item) => {
+    // 收藏頁每一部都要找一次，先看第一個字，不用每筆都拆
+    if (item.title.trim()[0]?.toLowerCase() !== title[0]) return false;
+    const ids = infoIds(splitKey(item.key));
+    const other = nameParts({ ...item, season: ids?.season });
+    if (other.name !== wanted.name) return false;
+    if ((other.season ?? 1) !== (wanted.season ?? 1)) return false;
+    if (other.year && wanted.year && Math.abs(other.year - wanted.year) > 1) {
       return false;
     }
-    const other = yearOf(item.year);
-    return !year || !other || Math.abs(year - other) <= 1;
+    const differs = (mine?: string | number, theirs?: string | number) =>
+      !!mine && !!theirs && mine !== theirs;
+    return !(
+      differs(film.type, ids?.type) ||
+      differs(film.tmdbId, ids?.tmdbId) ||
+      (!film.isBangumi === !ids?.isBangumi &&
+        differs(film.doubanId, ids?.doubanId))
+    );
   });
+  return found?.find((item) => plain(item.title) === title) ?? found?.[0];
 };

@@ -22,7 +22,7 @@ import { type ReactNode, Suspense, useEffect, useState } from 'react';
 import '@/styles/ui/film.css';
 
 import { getDoubanCategories } from '@/lib/douban.client';
-import { findSaved, isInfoSource, splitKey } from '@/lib/film';
+import { findSaved, savedFilm, splitKey } from '@/lib/film';
 import { playHref, recordProgress, recordTarget } from '@/lib/play-link';
 import {
   appendSpecialSourceParam,
@@ -401,21 +401,15 @@ function Favorites({
   const channels = shown.filter((item) => item.origin === 'live');
 
   const card = (favorite: SavedFavorite) => {
-    const { key, title, year, cover, total_episodes: total } = favorite;
-    const { source, id } = splitKey(key);
-    const series = total !== 1;
-    const record = findSaved(records, { title, year, source, id });
+    const { key, title, cover, total_episodes: total } = favorite;
+    // 還沒有來源的片只有資料站的編號，播放時照片名去找
+    const film = savedFilm(key, favorite);
+    const series = film.type === 'tv';
+    const record = findSaved(records, film);
     let href = playHref(
       record
         ? recordTarget(record.key, record)
-        : {
-            title,
-            year,
-            type: series ? 'tv' : 'movie',
-            query: favorite.search_title,
-            // 還沒有來源的片照片名去找
-            ...(!isInfoSource(source) && { source, id }),
-          },
+        : { ...film, query: favorite.search_title },
       inRoom
     );
     let meta = '電影';

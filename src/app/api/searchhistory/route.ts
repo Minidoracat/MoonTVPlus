@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import { db } from '@/lib/db';
 
 export const runtime = 'nodejs';
@@ -81,7 +82,23 @@ export async function POST(request: NextRequest) {
 
     // 再次获取最新列表，确保客户端与服务端同步
     const history = await db.getSearchHistory(authInfo.username);
-    return NextResponse.json(history.slice(0, HISTORY_LIMIT), { status: 200 });
+    // 新的存好了，才拿掉同一個詞的另一種寫法（慶餘年／庆余年）。
+    // 只拿掉排在後面、比較早搜的：兩台同時搜時才不會互相刪掉
+    const simplify =
+      (await loadTraditionalToSimplifiedConverter()) ??
+      ((text: string) => text);
+    const plain = simplify(keyword);
+    const at = history.indexOf(keyword);
+    const older = history.filter(
+      (word, index) => at >= 0 && index > at && simplify(word) === plain
+    );
+    for (const word of older) {
+      await db.deleteSearchHistory(authInfo.username, word);
+    }
+    return NextResponse.json(
+      history.filter((word) => !older.includes(word)).slice(0, HISTORY_LIMIT),
+      { status: 200 }
+    );
   } catch (err) {
     console.error('添加搜索历史失败', err);
     return NextResponse.json(

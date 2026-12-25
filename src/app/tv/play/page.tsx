@@ -38,6 +38,7 @@ import {
   shouldBlockSuspiciousAutoNext,
 } from '@/lib/playback-auto-next';
 import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
+import { getTVSearchYear } from '@/lib/tv-search';
 import {
   mergeTVBoxBridgePlaybackSources,
   restoreTVBoxBridgePlaybackLine,
@@ -510,9 +511,10 @@ function TVPlayClient() {
     setButton('play');
     setSeek(null);
     // 自己選了集數，之後就照這一集記；原本看到哪裡的那筆留著
-    if (kept && detail) {
+    if (kept) {
       movingRef.current = null;
-      syncUrl(detail, null);
+      // 選的就是正在播的那一集：當成剛播出來，馬上記一筆、清掉網址
+      playedRef.current = false;
     }
     setKept(null);
     // 最後一集播到片尾、或選到正在看的那一集：不要從頭來
@@ -686,6 +688,9 @@ function TVPlayClient() {
     nextUrl.searchParams.set('source', item.source);
     nextUrl.searchParams.set('id', item.id);
     nextUrl.searchParams.set('title', title || item.title);
+    // 換成翻拍就是看那一部了，重新整理才會找到同一年的來源
+    if (isRemake(nextUrl.searchParams.get('year'), item.year))
+      nextUrl.searchParams.set('year', getTVSearchYear(item));
     const line = getActiveTVBoxBridgeLine(item)?.name;
     if (line) nextUrl.searchParams.set('line', line);
     else nextUrl.searchParams.delete('line');

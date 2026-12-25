@@ -16,6 +16,10 @@ import { parseTVBoxBridgeEpisodeCount } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 
 import { focusTV } from '@/components/tv/keys';
+import {
+  cacheTVSearchResults,
+  getCachedSearchResults,
+} from '@/components/tv/player/utils';
 import { namedLike, searchTV } from '@/components/tv/searchStream';
 import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
@@ -188,6 +192,8 @@ export default function TVSearchPage() {
           all = all.concat(
             other.all.filter((item) => !seen.has(sourceKey(item)))
           );
+          // 詳情頁用同一個字找來源，兩次找到的都要在裡面
+          if (getCachedSearchResults(query)) cacheTVSearchResults(query, all);
         } catch (reason) {
           // 第一次有找到東西，這次沒找成功也還有得看
           if (!all.length) throw reason;

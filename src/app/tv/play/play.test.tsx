@@ -205,7 +205,7 @@ it('換到集數少的來源又自己選別集，原本看到哪裡的那筆留�
   ]);
 });
 
-it('先播最後一集時又選了這一集，重新整理不會跳回原本那一集', async () => {
+it('先播最後一集時又選了這一集：馬上記下來，重新整理不會跳回原本那一集', async () => {
   window.history.replaceState({}, '', '/tv/play?source=a&id=7&title=長片');
   await open(65);
   await play(601);
@@ -214,10 +214,18 @@ it('先播最後一集時又選了這一集，重新整理不會跳回原本那�
   await play(30);
   await act(() => new Promise((done) => setTimeout(done, 350)));
   expect(window.location.search).toContain('index=39');
+  mockSearch = window.location.search.slice(1);
+  mockSave.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '選集' }));
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /第 3 集/ }));
   });
+  await act(async () => video?.onTime?.(31, 2700));
+  expect(mockSave.mock.calls[0]).toEqual([
+    'b',
+    '7',
+    expect.objectContaining({ index: 3, play_time: 31 }),
+  ]);
   await act(() => new Promise((done) => setTimeout(done, 350)));
   expect(window.location.search).not.toMatch(/index=|from=|[?&]t=/);
 });
@@ -252,6 +260,7 @@ it('原本的來源連不上，找到的是同名翻拍：從頭播，原本那�
   mockRecords = { 'gone+1': record };
   mockSource = { ...sourceOf(65), year: '2011' };
   mockSearch = 'source=gone&id=1&title=長片&year=1987';
+  window.history.replaceState({}, '', `/tv/play?${mockSearch}`);
   render(<TVPlayPage />);
   await act(() => new Promise((done) => setTimeout(done)));
   expect(screen.getByRole('alertdialog')).toHaveTextContent('2011 年的版本');
@@ -263,6 +272,9 @@ it('原本的來源連不上，找到的是同名翻拍：從頭播，原本那�
   await play(5);
   expect(mockMove).not.toHaveBeenCalled();
   expect(mockSave.mock.calls[0].slice(0, 2)).toEqual(['a', '7']);
+  // 重新整理要找得到同一年的來源
+  await act(() => new Promise((done) => setTimeout(done, 350)));
+  expect(window.location.search).toContain('year=2011');
 });
 
 it('詳情頁換了來源才進來，播出來也要把原本那筆搬過來', async () => {

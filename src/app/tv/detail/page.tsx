@@ -18,6 +18,7 @@ import {
   generateStorageKey,
   saveFavorite,
 } from '@/lib/db.client';
+import { isRemake } from '@/lib/film';
 import { goBack } from '@/lib/layers';
 import { recordProgress, resumeSpot } from '@/lib/play-link';
 import {
@@ -245,7 +246,11 @@ function TVDetail() {
       source: current.source,
       id: current.id,
       title: current.title,
-      year: asked.year || getTVSearchYear(current),
+      // 片單寫的年份對不上來源時，用來源的，播放頁才列得出其他來源
+      year:
+        asked.year && !isRemake(asked.year, current.year)
+          ? asked.year
+          : getTVSearchYear(current),
       stype: asked.stype || getTVSearchType(current),
     });
     if (asked.searchQuery) params.set('q', asked.searchQuery);

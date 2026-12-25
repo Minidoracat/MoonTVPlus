@@ -1051,8 +1051,17 @@ const keepDuanju = (record: PlayRecord, previous?: PlayRecord): PlayRecord =>
     ? { ...record, is_duanju: true }
     : record;
 
-/** 每一筆觀看紀錄最後要存成什麼，null 是搬走或刪掉了。連線不好、過幾秒才補寫時照這裡，不會寫回舊的 */
-const wantedRecords = new Map<string, PlayRecord | null>();
+/**
+ * 每一筆觀看紀錄最後要存成什麼：紀錄本身、搬到哪一筆了、null 是刪掉了。
+ * 連線不好、過幾秒才補寫時照這裡，不會寫回舊的。
+ */
+const wantedRecords = new Map<string, PlayRecord | string | null>();
+
+/** 連續換來源時，順著找到最後搬去的那一筆 */
+const lastMoved = (key: string): string => {
+  const wanted = wantedRecords.get(key);
+  return typeof wanted === 'string' ? lastMoved(wanted) : key;
+};
 
 /**
  * 保存播放记录。
@@ -1287,7 +1296,7 @@ export async function migratePlayRecord(
   record = keepDuanju(record, getCachedPlayRecordsSnapshotRaw()[fromKey]);
 
   if (STORAGE_TYPE !== 'localstorage') {
-    wantedRecords.set(fromKey, null).set(toKey, record);
+    wantedRecords.set(fromKey, toKey).set(toKey, record);
     const cachedRecords = {
       ...(cacheManager.getCachedPlayRecords() || {}),
     };
@@ -1303,19 +1312,20 @@ export async function migratePlayRecord(
     );
 
     const persistMove = async () => {
-      // 排隊或補做的時候可能又往下看了，寫最新的那一份；又搬走、刪掉了就不寫
-      const newest = wantedRecords.get(toKey);
+      // 排隊或補做的時候可能又往下看了、又換了來源：寫最後的那一份，刪掉了就不寫
+      const newestKey = lastMoved(toKey);
+      const newest = wantedRecords.get(newestKey);
       if (newest) {
         await fetchWithAuth('/api/playrecords', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ key: toKey, record: newest }),
+          body: JSON.stringify({ key: newestKey, record: newest }),
         });
       }
-      // 新的確定存好了才刪舊的；已經換回來的不能刪
-      if (!wantedRecords.get(fromKey)) {
+      // 新的確定存好了才刪舊的；已經換回來、又存過的不能刪
+      if (typeof wantedRecords.get(fromKey) === 'string') {
         await fetchWithAuth(
           `/api/playrecords?key=${encodeURIComponent(fromKey)}`,
           {
@@ -1386,6 +1396,8 @@ function setSpecialSearchHistoryLocal(history: string[]): void {
   } catch (err) {
     console.error('保存特殊源搜索历史失败:', err);
   }
+  // 存的時候已經離開這個入口，就不能讓一般搜尋頁看到
+  if (!isSpecialSourceContext()) return;
   window.dispatchEvent(
     new CustomEvent('searchHistoryUpdated', { detail: history })
   );
@@ -1512,7 +1524,6 @@ export async function addSearchHistory(keyword: string): Promise<void> {
     );
 
     // 异步同步到数据库
-    let saved: string[];
     try {
       const response = await fetchWithAuth('/api/searchhistory', {
         method: 'POST',
@@ -1521,19 +1532,18 @@ export async function addSearchHistory(keyword: string): Promise<void> {
         },
         body: JSON.stringify({ keyword: trimmed }),
       });
-      saved = await response.json();
+      const saved: string[] = await response.json();
+      const shown = cacheManager.getCachedSearchHistory() || [];
+      // 伺服器會拿掉另一種寫法，畫面跟著拿掉；等的時候又搜了別的，就等那一次的結果
+      if (shown[0] !== trimmed) return;
+      const kept = shown.filter((word) => saved.includes(word));
+      cacheManager.cacheSearchHistory(kept);
+      if (isSpecialSourceContext()) return;
+      window.dispatchEvent(
+        new CustomEvent('searchHistoryUpdated', { detail: kept })
+      );
     } catch (err) {
       await handleDatabaseOperationFailure('searchHistory', err);
-      return;
-    }
-    // 新的存好了才拿掉另一種寫法，照伺服器回的清單找：別台裝置搜的，這裡可能還沒有
-    const isSame = await sameWordAs(trimmed);
-    for (const word of saved) {
-      // 等的時候又搜了一次的，是現在最新的那個
-      const newest = cacheManager.getCachedSearchHistory()?.[0];
-      if (word !== trimmed && word !== newest && isSame(word)) {
-        await deleteSearchHistory(word);
-      }
     }
     return;
   }
@@ -1543,6 +1553,8 @@ export async function addSearchHistory(keyword: string): Promise<void> {
 
   try {
     const isSame = await sameWordAs(trimmed);
+    // 等字典的時候換到 /under 了：兩邊的紀錄不能混在一起，這個詞就不記
+    if (isSpecialSourceContext()) return;
     const history = await getSearchHistory();
     const newHistory = [trimmed, ...history.filter((k) => !isSame(k))];
     // 限制长度

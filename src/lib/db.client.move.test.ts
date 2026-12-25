@@ -92,3 +92,35 @@ test('換過去又馬上換回來，前一次最後的刪除不會刪掉剛搬�
   await settle();
   expect(Object.keys(saved)).toEqual(['a+1']);
 });
+
+test.each([
+  ['還是連不上，原本那筆留著', true, ['e+1']],
+  ['連上了，只剩最後那筆', false, ['h+1']],
+])('換了來源沒存成，又換一個，補做時%s', async (_, still, left) => {
+  jest.useFakeTimers();
+  Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
+  const { migratePlayRecord } = await import('./db.client');
+  const saved: Record<string, PlayRecord> = { 'e+1': record };
+  let broken = true;
+  global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') {
+      if (broken) throw new Error('斷線');
+      const body = JSON.parse(`${options.body}`);
+      saved[body.key] = body.record;
+    } else if (options?.method === 'DELETE') {
+      delete saved[new URL(url, 'http://x').searchParams.get('key') ?? ''];
+    }
+    return { ok: true, status: 200, json: async () => saved } as Response;
+  }) as typeof fetch;
+
+  await migratePlayRecord('e', '1', 'g', '1', record);
+  await settle();
+  await migratePlayRecord('g', '1', 'h', '1', { ...record, index: 6 });
+  broken = still;
+  for (let i = 0; i < 3; i++) {
+    jest.advanceTimersByTime(3000);
+    await settle();
+  }
+  jest.useRealTimers();
+  expect(Object.keys(saved)).toEqual(left);
+});

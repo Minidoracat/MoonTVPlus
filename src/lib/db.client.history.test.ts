@@ -12,38 +12,51 @@ jest.mock('./danmaku/traditional-to-simplified', () => ({
     text.replace(/慶/g, '庆').replace(/餘/g, '余'),
 }));
 
-test('同一個詞的繁體、簡體寫法只留剛找的那個', async () => {
+test('主機拿掉另一種寫法，畫面跟著拿掉；等的時候又搜了別的就不動', async () => {
   Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
-  const { addSearchHistory } = await import('./db.client');
+  document.cookie = `auth=${encodeURIComponent('{"username":"me"}')}`;
+  const { addSearchHistory, getSearchHistory } = await import('./db.client');
   let saved = ['庆余年', '繁花'];
-  await new Promise<void>((deleted) => {
-    global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
-      if (options?.method === 'POST') {
-        saved = [JSON.parse(`${options.body}`).keyword, ...saved];
-      } else if (options?.method === 'DELETE') {
-        const word = new URL(url, 'http://x').searchParams.get('keyword');
-        saved = saved.filter((text) => text !== word);
-        deleted();
-      }
-      return { ok: true, status: 200, json: async () => saved } as Response;
-    }) as typeof fetch;
-    void addSearchHistory('慶餘年');
-  });
-  expect(saved).toEqual(['慶餘年', '繁花']);
+  let answer: () => void = () => undefined;
+  global.fetch = jest.fn(async (_url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') {
+      const { keyword } = JSON.parse(`${options.body}`);
+      saved = [keyword, ...saved.filter((word) => word !== '庆余年')];
+      const now = saved;
+      if (keyword === '三體') await new Promise<void>((r) => (answer = r));
+      return { ok: true, status: 200, json: async () => now } as Response;
+    }
+    return { ok: true, status: 200, json: async () => saved } as Response;
+  }) as typeof fetch;
+  expect(await getSearchHistory()).toEqual(['庆余年', '繁花']);
+  await addSearchHistory('慶餘年');
+  expect(await getSearchHistory()).toEqual(['慶餘年', '繁花']);
+
+  const slow = addSearchHistory('三體');
+  await addSearchHistory('漫長的季節');
+  answer();
+  await slow;
+  expect(await getSearchHistory()).toEqual([
+    '漫長的季節',
+    '三體',
+    '慶餘年',
+    '繁花',
+  ]);
 });
 
-test('新的沒存成功，就不拿掉原本那個寫法', async () => {
+test('在特殊入口搜的，記好時已經回到一般頁，一般搜尋頁不會收到', async () => {
   Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
-  const { addSearchHistory } = await import('./db.client');
-  const fetched = jest.fn(async (_url: string, options?: RequestInit) => {
-    if (options?.method === 'POST') throw new Error('斷線');
-    return { ok: true, status: 200, json: async () => ['庆余年'] } as Response;
-  });
-  global.fetch = fetched as unknown as typeof fetch;
-  await addSearchHistory('慶餘年');
-  expect(
-    fetched.mock.calls.map(([, options]) => options?.method)
-  ).not.toContain('DELETE');
+  window.history.replaceState({}, '', '/under');
+  const { addSearchHistory, getSearchHistory } = await import('./db.client');
+  const told = jest.fn();
+  window.addEventListener('searchHistoryUpdated', told);
+  const adding = addSearchHistory('甲');
+  window.history.replaceState({}, '', '/search');
+  await adding;
+  expect(told).not.toHaveBeenCalled();
+  window.history.replaceState({}, '', '/under');
+  expect(await getSearchHistory()).toEqual(['甲']);
+  window.history.replaceState({}, '', '/');
 });
 
 test('只存在瀏覽器時，換一種寫法再搜不會多擠掉一個', async () => {

@@ -161,9 +161,13 @@ const namesOf = (hit: TmdbHit) =>
 const lettersOf = (hit: TmdbHit) => namesOf(hit).map(letters);
 const firstYear = (hit: TmdbHit) =>
   yearOf(hit.release_date || hit.first_air_date);
-/** 第二季以後的年份是那一季的，會比整部劇第一次播的晚 */
-const yearFits = (first: number, made: number, season = 1) =>
-  season > 1 ? first > 0 && first <= made : Math.abs(first - made) <= 1;
+/** 第二季以後的年份是那一季的，會比整部劇第一次播的晚；電影沒有季 */
+const yearFits = (hit: TmdbHit, made: number, season = 1) => {
+  const first = firstYear(hit);
+  return season > 1 && hit.media_type !== 'movie'
+    ? first > 0 && first <= made
+    : Math.abs(first - made) <= 1;
+};
 
 /**
  * 只知道片名時，TMDB 找到的哪幾部有可能是它：片名一樣的優先。
@@ -183,7 +187,7 @@ export const likelyHits = <T extends TmdbHit>(
   return hits.filter(
     (hit) =>
       !made ||
-      yearFits(firstYear(hit), made, season) ||
+      yearFits(hit, made, season) ||
       lettersOf(hit).some((name) => wanted.includes(name))
   );
 };
@@ -207,8 +211,7 @@ export const matchTmdb = <T extends TmdbHit>(
   const fits = hits.filter((hit) => {
     if (film.type && hit.media_type !== film.type) return false;
     if (!lettersOf(hit).some((name) => spelled.includes(name))) return false;
-    const first = firstYear(hit);
-    return !year || !first || yearFits(first, year, film.season);
+    return !year || !firstYear(hit) || yearFits(hit, year, film.season);
   });
   // 標點也一樣的優先：《It》和《I.T.》是兩部
   const exact = titles.map(plain);

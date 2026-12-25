@@ -84,6 +84,9 @@ it('第八季比第一季晚好幾年，譯名不同也找得到整部劇', () =
   expect(likelyHits([series], '權力的遊戲', '2019')).toEqual([]);
   // 比整部劇還早，不會是它的某一季
   expect(likelyHits([series], '權力的遊戲', '2009', 2)).toEqual([]);
+  // 早幾年的電影不是哪一季
+  const movie = { ...series, media_type: 'movie', name: '权力的游戏：幕后' };
+  expect(likelyHits([movie], '權力的遊戲', '2019', 8)).toEqual([]);
 });
 
 it('有來源就用來源，沒有就用資料站的編號', () => {

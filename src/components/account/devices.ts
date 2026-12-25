@@ -11,16 +11,17 @@ interface Device {
   isCurrent: boolean;
 }
 
-/** 伺服器記的是「Chrome on Windows」或「Safari」，改成系統在前、瀏覽器在後；認不出的部分拿掉 */
+/** 伺服器記的是「Chrome on Windows」、「Safari」或「Chrome on TV」，改成系統在前、瀏覽器在後；認不出的部分拿掉 */
 export const nameOf = (info: string) =>
   info
     .split(' on ')
     .filter((part) => part && !part.startsWith('Unknown'))
+    .map((part) => (part === 'TV' ? '電視' : part))
     .reverse()
     .join('　') || '認不出的裝置';
 
 export const iconOf = (info: string): LucideIcon => {
-  if (/oriontv/i.test(info)) return Tv;
+  if (/oriontv| on TV$/i.test(info)) return Tv;
   if (/tablet|ipad/i.test(info)) return Tablet;
   return /mobile|iphone|ios|android/i.test(info) ? Smartphone : Monitor;
 };

@@ -17,7 +17,8 @@ jest.mock('next/server', () => ({
   },
 }));
 
-const cookieOf = (username: string) => JSON.stringify({ username });
+const cookieOf = (username: string) =>
+  encodeURIComponent(JSON.stringify({ username }));
 const confirm = async (token: unknown, username: string) => {
   const response = await POST({
     json: async () => {

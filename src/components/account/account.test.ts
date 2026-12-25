@@ -1,5 +1,8 @@
+import { Smartphone, Tv } from 'lucide-react';
+
 import type { Notification } from '@/lib/types';
 
+import { iconOf, nameOf } from './devices';
 import { noticeOf, when } from './notice';
 import { parseChangelog } from './parse-changelog';
 import { readTvCode } from './tv-code';
@@ -99,6 +102,16 @@ describe('noticeOf', () => {
   it('認不得的型別照原文，不能按', () => {
     expect(notice({})).toEqual({ name: '标题', what: '內容', line: '标题' });
   });
+});
+
+it('登入中的裝置：掃碼登入的電視認得出來', () => {
+  expect(['Chrome on TV', 'Unknown Device on TV'].map(nameOf)).toEqual([
+    '電視　Chrome',
+    '電視',
+  ]);
+  expect(iconOf('Chrome on TV')).toBe(Tv);
+  expect(nameOf('Safari on iOS')).toBe('iOS　Safari');
+  expect(iconOf('Safari on iOS')).toBe(Smartphone);
 });
 
 it('when：今天、昨天、今年、更早', () => {

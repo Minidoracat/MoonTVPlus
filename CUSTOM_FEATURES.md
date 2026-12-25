@@ -36,6 +36,7 @@
 | `next.config.js` | **不要**把 server `opencc-js` alias 成 identity；`next-pwa` 的 `runtimeCaching`（`/api/` 一律 NetworkOnly）與上游 `publicExcludes` 並存；`next-pwa` 的 `register: false`；`headers()` 給外站內容轉交網址加的 `sandbox`（後兩項見第 25 節） |
 | `server.js`、`src/worker/watch-room-hub.ts`、`cloudflare-worker.ts`、`src/lib/watch-room-socket.ts` | 觀影室連線先驗登入、密碼與房主憑證不送出去；前兩個檔各有一份同樣的規則，要改一起改（第 25 節） |
 | `src/middleware.ts` | matcher 排除 `offline`；`/api/auth/qr/` 除了 `confirm` 免登入；`isTVModePath` 的電視配對網址 |
+| `src/app/api/auth/qr/confirm/route.ts`、`src/app/api/auth/qr/status/route.ts` | 掃碼登入的電視拿自己的一份登入，上游是整份手機的 cookie（電視登出會連手機一起登出）。電視的身分只能來自 `getAuthInfoFromCookie`，直接讀 cookie 可以塞假的站長身分；發之前先用 `verifyRefreshToken` 確認手機還沒被登出 |
 | `src/app/admin/page.tsx`、`src/components/admin/` | 後台是一頁一個設定，清單只寫在 `src/components/admin/frame.tsx`；加設定要同時在 `src/components/admin/find-index.ts` 補一列，「找設定」才找得到 |
 | `src/app/api/books/sources/route.ts` | 只回 `id`、`name`、`type`、`capabilities`，用挑的不用刪的；帳密、網址、抓取規則不送到瀏覽器（第 25 節） |
 | `docker-compose.yml` | 保留 `moontv-shared`（MoonTV 建立、Suwayomi 以 external 加入）與 core 的 `networks` |

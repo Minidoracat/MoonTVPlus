@@ -149,14 +149,7 @@ export default function TVMePage() {
       {asking && (
         <TVAsk
           title='要登出這台電視嗎？'
-          text={
-            <>
-              下次要再用手機掃碼才能進來。
-              {/* 電視用的是手機那份登入，撤掉就一起沒了；只用密碼的站沒有這回事 */}
-              {me.tokenId && '幫它掃碼的手機也會一起登出。'}
-              觀看紀錄和收藏都會留著。
-            </>
-          }
+          text='下次要再用手機掃碼才能進來。觀看紀錄和收藏都會留著。'
           onClose={() => setAsking(false)}
         >
           <TVBtn onClick={() => setAsking(false)}>不登出</TVBtn>

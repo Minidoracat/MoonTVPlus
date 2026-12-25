@@ -280,6 +280,7 @@ function ChapterSheetBody({
         chapters={list}
         newestFirst={newestFirst}
         current={current}
+        startAtCurrent
         hrefFor={hrefFor}
         onPick={onPick}
       />

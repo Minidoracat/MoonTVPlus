@@ -16,13 +16,10 @@ import {
 import '@/styles/ui/manga.css';
 
 import {
-  deleteMangaShelf,
   getAllMangaReadRecords,
-  getAllMangaShelf,
   MangaShelfMutationCancelledError,
   saveMangaReadRecord,
   saveMangaShelf,
-  subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { goBack } from '@/lib/layers';
 import type {
@@ -53,6 +50,7 @@ import {
   shouldEagerLoadVerticalRestorePage,
 } from '@/lib/manga-reader';
 import { processImageUrl } from '@/lib/utils';
+import { useMangaShelf } from '@/hooks/useMangaShelf';
 
 import MangaPageImage from '@/components/manga/MangaPageImage';
 import { useMangaAdultView } from '@/components/manga/MangaSafeMode';
@@ -213,9 +211,7 @@ export default function MangaReadPage() {
   );
   /** 章節清單讀不到時按「再試一次」遞增 */
   const [detailRetryToken, setDetailRetryToken] = useState(0);
-  const [shelf, setShelf] = useState<Record<string, MangaShelfItem>>({});
-  const [shelfSaving, setShelfSaving] = useState(false);
-  const [shelfLoaded, setShelfLoaded] = useState(false);
+  const { shelf, add: addToShelf, remove: removeFromShelf } = useMangaShelf();
   const [historyRestorePending, setHistoryRestorePending] = useState(() =>
     Boolean(chapterId)
   );
@@ -596,23 +592,6 @@ export default function MangaReadPage() {
     window.localStorage.setItem(SCALE_MODE_STORAGE_KEY, scaleMode);
     window.localStorage.setItem(PAGE_GAP_STORAGE_KEY, String(pageGap));
   }, [pageGap, readMode, scaleMode]);
-
-  useEffect(() => {
-    const unsubscribe = subscribeToDataUpdates<Record<string, MangaShelfItem>>(
-      'mangaShelfUpdated',
-      (nextShelf) => {
-        setShelf(nextShelf);
-        setShelfLoaded(true);
-      }
-    );
-    getAllMangaShelf({ throwOnError: true })
-      .then((nextShelf) => {
-        setShelf(nextShelf);
-        setShelfLoaded(true);
-      })
-      .catch(() => setShelfLoaded(false));
-    return unsubscribe;
-  }, []);
 
   /** 離開閱讀頁時一起離開全螢幕，避免介紹頁仍卡在全螢幕。 */
   useEffect(
@@ -1144,7 +1123,7 @@ export default function MangaReadPage() {
       }
       shelfSyncAttemptRef.current = null;
     };
-    const item = shelf[key];
+    const item = shelf?.[key];
     if (!item) {
       clearPendingShelfSync();
       return;
@@ -1337,55 +1316,23 @@ export default function MangaReadPage() {
   const sourceCommentsUrl =
     chapterList.find((chapter) => chapter.id === chapterId)?.realUrl ||
     ownedMangaDetail?.realUrl;
-  const shelfKey = `${sourceId}+${mangaId}`;
-  const inShelf = Boolean(shelf[shelfKey]);
-  const toggleReaderShelf = useCallback(async () => {
-    if (!ownedMangaDetail || !shelfLoaded || shelfSaving) return;
-    const pendingSync = shelfSyncAttemptRef.current;
-    if (pendingSync?.timer !== null && pendingSync?.timer !== undefined) {
-      window.clearTimeout(pendingSync.timer);
+  const shelved = shelf?.[`${sourceId}+${mangaId}`];
+  const toggleShelf = async () => {
+    if (!ownedMangaDetail) return;
+    if (shelved) {
+      void removeFromShelf(shelved);
+    } else if (
+      await addToShelf(
+        buildMangaShelfItem({
+          detail: ownedMangaDetail,
+          currentChapter: { id: chapterId, name: chapterName },
+          unreadChapterCount: 0,
+        })
+      )
+    ) {
+      toast('已加入書架');
     }
-    shelfSyncAttemptRef.current = null;
-    setShelfSaving(true);
-    try {
-      const removed = shelf[shelfKey];
-      if (removed) {
-        await deleteMangaShelf(sourceId, mangaId);
-        toast('已移出書架', {
-          act: '復原',
-          onAct: () => {
-            // 失敗時 db.client 會自己提示
-            saveMangaShelf(sourceId, mangaId, removed).catch(() => undefined);
-          },
-        });
-      } else {
-        await saveMangaShelf(
-          sourceId,
-          mangaId,
-          buildMangaShelfItem({
-            detail: ownedMangaDetail,
-            currentChapter: { id: chapterId, name: chapterName },
-            unreadChapterCount: 0,
-          })
-        );
-        toast('已加入書架');
-      }
-    } catch {
-      // db.client 已顯示錯誤並用伺服器狀態回復 optimistic cache。
-    } finally {
-      setShelfSaving(false);
-    }
-  }, [
-    chapterId,
-    chapterName,
-    mangaId,
-    ownedMangaDetail,
-    shelf,
-    shelfKey,
-    shelfLoaded,
-    shelfSaving,
-    sourceId,
-  ]);
+  };
 
   /**
    * 使用者明確點章節列表／下一話時一律從第 1 頁開始；第一頁再往前的「上一話」
@@ -1773,15 +1720,15 @@ export default function MangaReadPage() {
                 (readMode === 'vertical' ? !atTop : activePage > 0)
               }
               canStepForward={!atEnd}
-              inShelf={inShelf}
-              shelfDisabled={!ownedMangaDetail || !shelfLoaded || shelfSaving}
+              inShelf={Boolean(shelved)}
+              shelfDisabled={!ownedMangaDetail || !shelf}
               onBack={() => goBack(router, detailHref)}
               onSeek={(page) => seekToPage(page, 'auto')}
               onStep={stepPage}
               onChapters={() => setSheet('chapters')}
               onSettings={() => setSheet('settings')}
               onReload={reloadCurrentPage}
-              onShelf={() => void toggleReaderShelf()}
+              onShelf={() => void toggleShelf()}
             />
           ) : (
             <>

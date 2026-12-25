@@ -1,7 +1,8 @@
 'use client';
 
 import { Check, ChevronDown } from 'lucide-react';
-import { type MouseEvent, useState } from 'react';
+import { type MouseEvent, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { MangaChapter } from '@/lib/manga.types';
 import {
@@ -33,6 +34,7 @@ export default function MangaChapterList({
   newestFirst,
   current,
   newCount = 0,
+  startAtCurrent = false,
   hrefFor,
   onPick,
 }: {
@@ -42,11 +44,15 @@ export default function MangaChapterList({
   current: { id: string; page: number; pageCount: number } | null;
   /** 最後面幾話是新的 */
   newCount?: number;
+  /** 閱讀器面板用：目前這話不在第一批時，改從它附近畫起，打開才捲得到 */
+  startAtCurrent?: boolean;
   hrefFor: (chapter: MangaChapter) => string;
   onPick?: (event: MouseEvent<HTMLElement>, chapter: MangaChapter) => void;
 }) {
   const [unfolded, setUnfolded] = useState(false);
-  const [limit, setLimit] = useState(BATCH);
+  /** 按「再看」多畫的話數 */
+  const [more, setMore] = useState({ above: 0, below: 0 });
+  const listRef = useRef<HTMLDivElement>(null);
 
   const currentIndex = chapters.findIndex(
     (chapter) => chapter.id === current?.id
@@ -54,12 +60,13 @@ export default function MangaChapterList({
   const readCount = !unfolded && currentIndex > 1 ? currentIndex : 0;
   const rows = chapters.slice(readCount);
   if (newestFirst) rows.reverse();
-  // 目前這一話一定要畫出來，閱讀器才捲得到
-  const shown = Math.max(
-    limit,
-    rows.findIndex((chapter) => chapter.id === current?.id) + 10
-  );
-  const left = rows.length - shown;
+  const at = startAtCurrent
+    ? rows.findIndex((chapter) => chapter.id === current?.id)
+    : 0;
+  const base = at < BATCH ? 0 : at - BATCH / 2;
+  const start = Math.max(0, base - more.above);
+  const end = base + BATCH + more.below;
+  const left = rows.length - end;
   const newIds = new Set(
     newCount > 0 ? chapters.slice(-newCount).map((chapter) => chapter.id) : []
   );
@@ -70,6 +77,16 @@ export default function MangaChapterList({
     Number(parseMangaChapterName(chapter?.name ?? '').no || NaN);
   const from = noOf(chapters[0]);
   const to = noOf(chapters[readCount - 1]);
+  const showAbove = () => {
+    const row = listRef.current?.querySelector('.ui-mg-ch');
+    const scroller = row?.closest('.ui-sh-b');
+    const top = row?.getBoundingClientRect().top ?? 0;
+    flushSync(() => setMore({ ...more, above: more.above + BATCH * 2 }));
+    // 新的加在上面，原本那幾話留在原位，往上捲才接得起來
+    if (row && scroller) {
+      scroller.scrollTop += row.getBoundingClientRect().top - top;
+    }
+  };
   const fold = readCount > 0 && (
     <button
       type='button'
@@ -101,9 +118,16 @@ export default function MangaChapterList({
 
   return (
     <>
-      <div className='ui-list ui-mg-chl'>
+      {start > 0 && (
+        <div className='ui-mg-gap'>
+          <Btn wide onClick={showAbove}>
+            往上再看 {Math.min(BATCH * 2, start)} {unit}，還有 {start} {unit}
+          </Btn>
+        </div>
+      )}
+      <div className='ui-list ui-mg-chl' ref={listRef}>
         {!newestFirst && fold}
-        {rows.slice(0, shown).map((chapter) => {
+        {rows.slice(start, end).map((chapter) => {
           const on = chapter.id === current?.id;
           const { no, title } = parseMangaChapterName(chapter.name);
           const date = formatChapterDate(chapter.uploadDate);
@@ -153,7 +177,10 @@ export default function MangaChapterList({
       </div>
       {left > 0 && (
         <div className='ui-mg-gap'>
-          <Btn wide onClick={() => setLimit(shown + BATCH * 2)}>
+          <Btn
+            wide
+            onClick={() => setMore({ ...more, below: more.below + BATCH * 2 })}
+          >
             再看 {Math.min(BATCH * 2, left)} {unit}，還有 {left} {unit}
           </Btn>
         </div>

@@ -70,6 +70,7 @@ import { getAdminVideoSources } from '@/lib/admin-video-sources';
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { BookSource } from '@/lib/book.types';
+import { replaceUrl } from '@/lib/layers';
 import { MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { MovieRequest } from '@/lib/types';
@@ -1782,7 +1783,7 @@ const VideoSourceConfig = ({
     if (!openFirst) return;
     setPanel(openFirst);
     // 打開過就拿掉，重新整理才不會又跳出來
-    window.history.replaceState(null, '', '/admin?s=video');
+    replaceUrl('/admin?s=video');
   }, [openFirst]);
 
   const saved = useMemo(() => getAdminVideoSources(config), [config]);
@@ -1822,9 +1823,7 @@ const VideoSourceConfig = ({
   const chosen = shown.filter((source) => picked.has(source.key));
 
   const showOnly = (value: string) =>
-    window.history.replaceState(
-      null,
-      '',
+    replaceUrl(
       value === 'all' ? '/admin?s=video' : `/admin?s=video&p=${value}`
     );
 
@@ -6057,7 +6056,7 @@ const LiveSourceConfig = ({
   useEffect(() => {
     if (openFirst !== 'new') return;
     setAdding(true);
-    window.history.replaceState(null, '', '/admin?s=live');
+    replaceUrl('/admin?s=live');
   }, [openFirst]);
 
   const saved = useMemo(() => config?.LiveConfig || [], [config]);

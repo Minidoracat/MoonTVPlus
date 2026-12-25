@@ -20,6 +20,7 @@ import { namedLike, searchTV } from '@/components/tv/searchStream';
 import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
 import { tvBlanks } from '@/components/tv/TVRow';
+import { sourceKey } from '@/components/tv/TVSources';
 import { TVBtn, TVHead, TVKeyHint, TVQr } from '@/components/tv/ui';
 import { usePhoneRemote } from '@/components/tv/usePhoneRemote';
 import { Act } from '@/components/ui';
@@ -177,13 +178,22 @@ export default function TVSearchPage() {
         );
         return { query, all, named: namedLike(all, plain, simplify, true) };
       };
-      let last = await find(plain);
+      let { query, named, all } = await find(plain);
       // 少數來源的片名本來就是繁體
-      if (!last.named.length && plain !== wanted) {
-        const other = await find(wanted);
-        if (other.named.length || !last.all.length) last = other;
+      if (!named.length && plain !== wanted) {
+        try {
+          const other = await find(wanted);
+          if (other.named.length || !all.length) ({ query, named } = other);
+          const seen = new Set(all.map(sourceKey));
+          all = all.concat(
+            other.all.filter((item) => !seen.has(sourceKey(item)))
+          );
+        } catch (reason) {
+          // 第一次有找到東西，這次沒找成功也還有得看
+          if (!all.length) throw reason;
+        }
       }
-      show(last.query, last.named, 'done', last.all);
+      show(query, named, 'done', all);
     } catch {
       show(wanted, null, 'failed');
     }

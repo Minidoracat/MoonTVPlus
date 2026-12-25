@@ -259,7 +259,7 @@ export const fetchTmdbData = async (subject: Subject): Promise<Loaded> => {
   const { results } = await getJson(
     `/api/tmdb/search?query=${encodeURIComponent(searchTitle)}`
   );
-  const likely = likelyHits<TmdbHit>(results ?? [], searchTitle, year);
+  const likely = likelyHits<TmdbHit>(results ?? [], searchTitle, year, season);
   if (!likely.length) throw new Error(NOT_FOUND);
   const best = pickBestTmdbResult(likely, {
     mediaTypeHint: getMediaTypeHint(subject),

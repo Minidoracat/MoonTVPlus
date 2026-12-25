@@ -256,8 +256,12 @@ function TVDetail() {
       params.set('t', String(Math.floor(spot.at)));
     }
     if (line) params.set('line', line.name);
-    // 播出來之後，原本那個來源的紀錄要搬過來
-    if (record && savedKey(current) !== record.key) {
+    // 播出來之後，原本那個來源的紀錄要搬過來。這裡集數不夠、自己選了別集時不搬，原本看到哪裡要留著
+    if (
+      spot &&
+      savedKey(current) !== record.key &&
+      (index === undefined || spot.index < episodes.length)
+    ) {
       params.set('from', record.key);
     }
     if (
@@ -404,7 +408,10 @@ function TVDetail() {
             <TVBtn
               className='ui-tv-play'
               icon={Play}
-              onClick={() => play(resume || !record ? undefined : start)}
+              // 集數不夠時由播放頁決定先播哪一集，原本看到哪裡才不會被蓋掉
+              onClick={() =>
+                play(record && asked.fileName && !resume ? start : undefined)
+              }
             >
               {go}
             </TVBtn>

@@ -205,6 +205,49 @@ it('換到集數少的來源又自己選別集，原本看到哪裡的那筆留�
   ]);
 });
 
+it('先播別集時重新整理，還是從原本看到的那一集接，也還搬得走', async () => {
+  window.history.replaceState({}, '', '/tv/play?source=a&id=7&title=長片');
+  const page = await open(65);
+  await play(601);
+  openPane();
+  await pick({ ...sourceOf(3), source: 'b' });
+  await act(() => new Promise((done) => setTimeout(done, 350)));
+  const { search } = window.location;
+  page.unmount();
+  mockSave.mockClear();
+
+  mockSource = { ...sourceOf(3), source: 'b' };
+  mockSearch = search;
+  render(<TVPlayPage />);
+  await act(() => new Promise((done) => setTimeout(done)));
+  expect(video?.url).toContain('3.mp4');
+  await play(30);
+  expect(mockSave).not.toHaveBeenCalled();
+  openPane();
+  await pick({ ...sourceOf(65), source: 'c' });
+  expect(video?.url).toContain('40.mp4');
+  expect(video?.startTime).toBe(601);
+  await play(602);
+  expect(mockMove.mock.calls[0].slice(0, 4)).toEqual(['a', '7', 'c', '7']);
+});
+
+it('原本的來源連不上，找到的是同名翻拍：從頭播，原本那筆不動', async () => {
+  mockRecords = { 'gone+1': record };
+  mockSource = { ...sourceOf(65), year: '2011' };
+  mockSearch = 'source=gone&id=1&title=長片&year=1987';
+  render(<TVPlayPage />);
+  await act(() => new Promise((done) => setTimeout(done)));
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('2011 年的版本');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '換下一個來源' }));
+  });
+  expect(video?.url).toContain('/1.mp4');
+  expect(video?.startTime).toBe(0);
+  await play(5);
+  expect(mockMove).not.toHaveBeenCalled();
+  expect(mockSave.mock.calls[0].slice(0, 2)).toEqual(['a', '7']);
+});
+
 it('詳情頁換了來源才進來，播出來也要把原本那筆搬過來', async () => {
   mockRecords = { 'z+9': record };
   await open(65, '&index=39&t=600&from=z%2B9');

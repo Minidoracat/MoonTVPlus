@@ -30,7 +30,7 @@ import {
   savePlayRecord,
 } from '@/lib/db.client';
 import { isDuanjuTypeName } from '@/lib/duanju.client';
-import { spaced, splitKey } from '@/lib/film';
+import { isRemake, spaced, splitKey } from '@/lib/film';
 import { goBack, replaceUrl } from '@/lib/layers';
 import { type Spot, fewerText, landOn, resumeSpot } from '@/lib/play-link';
 import {
@@ -274,14 +274,22 @@ function TVPlayClient() {
         !tried.includes(sourceKey(item)) &&
         tests.get(sourceKey(item))?.status !== 'bad'
     );
-  /** 真的看到哪裡；換來源、換線路都從這裡接 */
+  /** 原本的來源連不上時，找到的可能是同名的翻拍 */
+  const isOther = (item: SearchResult) =>
+    isRemake(detail ? detail.year : year, item.year);
+  /** 真的看到哪裡；換來源、換線路都從這裡接，翻拍是另一部，從頭播 */
   const place = kept ?? { index: episodeIndex, at: time.current };
+  const placeIn = (item?: SearchResult): Spot =>
+    item && isOther(item) ? { index: 0, at: 0 } : place;
+  const { at: nextAt } = placeIn(next);
   const resumeAt =
-    place.at > 1
-      ? `${kept ? `第 ${kept.index + 1} 集 ` : ''}${formatTVTime(place.at)}`
+    nextAt > 1
+      ? `${kept ? `第 ${kept.index + 1} 集 ` : ''}${formatTVTime(nextAt)}`
       : '';
   /** 正在打開的是第幾集、從第幾秒開始 */
-  const opening = target ? place : { index: episodeIndex, at: time.current };
+  const opening = target
+    ? placeIn(target)
+    : { index: episodeIndex, at: time.current };
   /** 正在打開的這部片有幾集；還不知道就是 0 */
   const coming = active?.episodes?.length || total;
 
@@ -682,10 +690,16 @@ function TVPlayClient() {
       nextUrl.searchParams.delete('index');
       nextUrl.searchParams.delete('t');
       nextUrl.searchParams.delete('from');
-    } else if (nextUrl.searchParams.has('index')) {
+    } else if (
+      nextUrl.searchParams.has('index') ||
+      spot.index >= item.episodes.length
+    ) {
+      // 先播別集的這段時間不寫紀錄，重新整理要靠網址接回原本看到的地方
       nextUrl.searchParams.set('index', String(spot.index));
-      if (nextUrl.searchParams.has('t'))
-        nextUrl.searchParams.set('t', String(Math.floor(spot.at)));
+      nextUrl.searchParams.set('t', String(Math.floor(spot.at)));
+      if (movingRef.current)
+        nextUrl.searchParams.set('from', movingRef.current);
+      else nextUrl.searchParams.delete('from');
     }
     const nextParams = nextUrl.searchParams.toString();
     if (nextParams === previousParams) return;
@@ -706,9 +720,12 @@ function TVPlayClient() {
   /** 換好來源或線路：同一集、同一個時間接著播 */
   const playFrom = (item: SearchResult, label: string) => {
     const count = item.episodes.length;
-    const land = landOn(count, place);
+    const spot = placeIn(item);
+    const land = landOn(count, spot);
     const old = detail ?? { source, id };
-    if (old.source && old.id)
+    // 翻拍另外記一筆，原本那部看到哪裡不能動
+    if (isOther(item)) movingRef.current = null;
+    else if (old.source && old.id)
       movingRef.current ??= generateStorageKey(old.source, old.id);
     startRef.current = land.startTime;
     setDetail(item);
@@ -723,7 +740,7 @@ function TVPlayClient() {
           : ''
       }`
     );
-    syncUrl(item, place);
+    syncUrl(item, spot);
   };
 
   /** 準備換來源、換線路：收起面板、忘掉上一次的錯誤 */
@@ -978,7 +995,9 @@ function TVPlayClient() {
           : '';
       return `換一個來源${
         resumeAt ? `，會從 ${resumeAt} 接著播` : '試試'
-      }。下一個是${next.source_name || next.source}${how}。`;
+      }。下一個是${next.source_name || next.source}${how}${
+        isOther(next) ? `，片名一樣，不過是 ${next.year} 年的版本` : ''
+      }。`;
     }
     if (others.length)
       return '其他來源也都試過了，還是播不出來。可以再試一次，或晚點再回來看。';

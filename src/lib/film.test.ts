@@ -37,6 +37,18 @@ it('在 TMDB 只認片名、類型、年份都對得上的', () => {
   expect(find({ titles: ['燈塔'] })).toBeUndefined();
 });
 
+it('標點不同的是兩部，標點也一樣的優先', () => {
+  const hits = [
+    { id: 1, media_type: 'movie', title: 'I.T.', release_date: '2016-09-23' },
+    { id: 2, media_type: 'movie', title: 'It', release_date: '2017-09-06' },
+  ];
+  const find = (title: string) =>
+    matchTmdb(hits, { titles: [title], year: '2017' })?.id;
+  expect(find('It')).toBe(2);
+  expect(find('I.T.')).toBe(1);
+  expect(find('It!')).toBe(1);
+});
+
 it('只知道片名時，片名一樣的優先；都不一樣又對不上年份的不算', () => {
   const movie = {
     id: 1,
@@ -59,6 +71,19 @@ it('只知道片名時，片名一樣的優先；都不一樣又對不上年份�
   expect(find([other], '你的名字')).toEqual([2]);
   // 來源的片名多寫了版本
   expect(find([movie], '你的名字 HD國語', '2024')).toEqual([1]);
+});
+
+it('第八季比第一季晚好幾年，譯名不同也找得到整部劇', () => {
+  const series = {
+    id: 1,
+    media_type: 'tv',
+    name: '权力的游戏',
+    first_air_date: '2011-04-17',
+  };
+  expect(likelyHits([series], '權力的遊戲', '2019', 8)).toEqual([series]);
+  expect(likelyHits([series], '權力的遊戲', '2019')).toEqual([]);
+  // 比整部劇還早，不會是它的某一季
+  expect(likelyHits([series], '權力的遊戲', '2009', 2)).toEqual([]);
 });
 
 it('有來源就用來源，沒有就用資料站的編號', () => {

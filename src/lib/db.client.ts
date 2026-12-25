@@ -1051,6 +1051,16 @@ const keepDuanju = (record: PlayRecord, previous?: PlayRecord): PlayRecord =>
     ? { ...record, is_duanju: true }
     : record;
 
+/** 每一筆紀錄最後是哪一次動的 */
+const lastTurns = new Map<string, object>();
+
+/** 說好這幾筆由這一次來寫。連線不好、過幾秒才補寫時，用回傳的函式看是不是又被後來的動過 */
+const takeTurn = (...keys: string[]) => {
+  const turn = {};
+  keys.forEach((key) => lastTurns.set(key, turn));
+  return (key: string) => lastTurns.get(key) === turn;
+};
+
 /**
  * 保存播放记录。
  * 数据库存储模式下使用乐观更新：先更新缓存（立即生效），再异步同步到数据库。
@@ -1071,6 +1081,7 @@ export async function savePlayRecord(
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
+    const latest = takeTurn(key);
     const sync = () =>
       fetchWithAuth('/api/playrecords', {
         method: 'POST',
@@ -1103,6 +1114,8 @@ export async function savePlayRecord(
 
       // 后台再尝试补一次，不打断当前播放流程。
       window.setTimeout(() => {
+        // 這幾秒又存了新的、或整筆搬走刪掉了，就不能再寫回舊的
+        if (!latest(key)) return;
         sync().catch((retryErr) => {
           console.warn('播放记录后台重试失败:', retryErr);
         });
@@ -1148,6 +1161,7 @@ export async function deletePlayRecord(
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
+    takeTurn(key);
     // 立即更新缓存
     const cachedRecords = cacheManager.getCachedPlayRecords() || {};
     delete cachedRecords[key];
@@ -1205,6 +1219,7 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
 
   // 数据库存储模式：一次性乐观更新 + 一次 API 请求
   if (STORAGE_TYPE !== 'localstorage') {
+    takeTurn(...uniqueKeys);
     const cachedRecords = cacheManager.getCachedPlayRecords() || {};
     uniqueKeys.forEach((key) => {
       delete cachedRecords[key];
@@ -1279,6 +1294,7 @@ export async function migratePlayRecord(
   record = keepDuanju(record, getCachedPlayRecordsSnapshotRaw()[fromKey]);
 
   if (STORAGE_TYPE !== 'localstorage') {
+    const latest = takeTurn(fromKey, toKey);
     const cachedRecords = {
       ...(cacheManager.getCachedPlayRecords() || {}),
     };
@@ -1294,20 +1310,24 @@ export async function migratePlayRecord(
     );
 
     const persistMove = async () => {
-      await fetchWithAuth('/api/playrecords', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ key: toKey, record }),
-      });
-
-      await fetchWithAuth(
-        `/api/playrecords?key=${encodeURIComponent(fromKey)}`,
-        {
-          method: 'DELETE',
-        }
-      );
+      // 排隊或補做的時候，新的來源又往下看了、或已經換回來了，那一邊就不要動
+      if (latest(toKey)) {
+        await fetchWithAuth('/api/playrecords', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ key: toKey, record }),
+        });
+      }
+      if (latest(fromKey)) {
+        await fetchWithAuth(
+          `/api/playrecords?key=${encodeURIComponent(fromKey)}`,
+          {
+            method: 'DELETE',
+          }
+        );
+      }
     };
 
     moving = moving.then(persistMove).catch(async (err) => {
@@ -1450,17 +1470,12 @@ export async function getSearchHistory(): Promise<string[]> {
   }
 }
 
-/** 同一個詞的繁體、簡體寫法只留剛找的那個，不然「最近找過」會出現兩個一樣的 */
-async function forgetOtherScript(keyword: string): Promise<void> {
-  const simplify = await loadTraditionalToSimplifiedConverter();
-  if (!simplify) return;
+/** 繁體、簡體寫法算同一個詞，不然「最近找過」會出現兩個一樣的 */
+async function sameWordAs(keyword: string) {
+  const simplify =
+    (await loadTraditionalToSimplifiedConverter()) ?? ((text: string) => text);
   const plain = simplify(keyword);
-  const history = await getSearchHistory();
-  for (const old of history) {
-    if (old !== keyword && simplify(old) === plain) {
-      await deleteSearchHistory(old);
-    }
-  }
+  return (word: string) => simplify(word) === plain;
 }
 
 /**
@@ -1470,12 +1485,12 @@ async function forgetOtherScript(keyword: string): Promise<void> {
 export async function addSearchHistory(keyword: string): Promise<void> {
   const trimmed = keyword.trim();
   if (!trimmed) return;
-  void forgetOtherScript(trimmed);
 
   // 特殊源（/under）上下文：只写本机特殊源历史，不落服务端
   if (isSpecialSourceContext()) {
+    const isSame = await sameWordAs(trimmed);
     const history = getSpecialSearchHistoryLocal();
-    const newHistory = [trimmed, ...history.filter((k) => k !== trimmed)];
+    const newHistory = [trimmed, ...history.filter((k) => !isSame(k))];
     if (newHistory.length > SEARCH_HISTORY_LIMIT) {
       newHistory.length = SEARCH_HISTORY_LIMIT;
     }
@@ -1502,16 +1517,28 @@ export async function addSearchHistory(keyword: string): Promise<void> {
     );
 
     // 异步同步到数据库
+    let saved: string[];
     try {
-      await fetchWithAuth('/api/searchhistory', {
+      const response = await fetchWithAuth('/api/searchhistory', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ keyword: trimmed }),
       });
+      saved = await response.json();
     } catch (err) {
       await handleDatabaseOperationFailure('searchHistory', err);
+      return;
+    }
+    // 新的存好了才拿掉另一種寫法，照伺服器回的清單找：別台裝置搜的，這裡可能還沒有
+    const isSame = await sameWordAs(trimmed);
+    for (const word of saved) {
+      // 等的時候又搜了一次的，是現在最新的那個
+      const newest = cacheManager.getCachedSearchHistory()?.[0];
+      if (word !== trimmed && word !== newest && isSame(word)) {
+        await deleteSearchHistory(word);
+      }
     }
     return;
   }
@@ -1520,8 +1547,9 @@ export async function addSearchHistory(keyword: string): Promise<void> {
   if (typeof window === 'undefined') return;
 
   try {
+    const isSame = await sameWordAs(trimmed);
     const history = await getSearchHistory();
-    const newHistory = [trimmed, ...history.filter((k) => k !== trimmed)];
+    const newHistory = [trimmed, ...history.filter((k) => !isSame(k))];
     // 限制长度
     if (newHistory.length > SEARCH_HISTORY_LIMIT) {
       newHistory.length = SEARCH_HISTORY_LIMIT;

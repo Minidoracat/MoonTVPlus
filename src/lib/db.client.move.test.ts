@@ -5,6 +5,45 @@ jest.mock('./user-cache', () => ({}));
 
 const record = { title: '夜航燈塔', index: 5, total_episodes: 12 } as PlayRecord;
 
+/** 讓已經有結果的 Promise 接著往下跑 */
+const settle = async () => {
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+};
+
+test.each([
+  ['搬過去之後刪舊的沒成功', 'DELETE'],
+  ['換走前最後一次沒存成功', 'POST'],
+])('%s：過幾秒補做時不會寫回舊的', async (_, method) => {
+  jest.useFakeTimers();
+  Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
+  const { migratePlayRecord, savePlayRecord } = await import('./db.client');
+  const saved: Record<string, PlayRecord> = {};
+  let broken = true;
+  global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+    if (broken && options?.method === method) {
+      broken = false;
+      throw new Error('斷線');
+    }
+    if (options?.method === 'POST') {
+      const body = JSON.parse(`${options.body}`);
+      saved[body.key] = body.record;
+    } else {
+      delete saved[new URL(url, 'http://x').searchParams.get('key') ?? ''];
+    }
+    return { ok: true, status: 200 } as Response;
+  }) as typeof fetch;
+
+  await savePlayRecord('a', '1', record);
+  await migratePlayRecord('a', '1', 'b', '1', record);
+  await settle();
+  await savePlayRecord('b', '1', { ...record, index: 6 });
+  jest.advanceTimersByTime(3000);
+  await settle();
+  jest.useRealTimers();
+  expect(broken).toBe(false);
+  expect(saved).toEqual({ 'b+1': { ...record, index: 6 } });
+});
+
 test('換過去又馬上換回來，前一次最後的刪除不會刪掉剛搬回來的紀錄', async () => {
   Object.assign(window, { RUNTIME_CONFIG: { STORAGE_TYPE: 'redis' } });
   const { migratePlayRecord } = await import('./db.client');
@@ -13,25 +52,23 @@ test('換過去又馬上換回來，前一次最後的刪除不會刪掉剛搬�
   const slow = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let deletes = 0;
-  await new Promise<void>((bothDeleted) => {
-    global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
-      if (options?.method === 'POST') {
-        const body = JSON.parse(`${options.body}`);
-        saved[body.key] = body.record;
-        // 第一筆寫進去了，但回應很慢
-        if (body.key === 'b+1') await slow;
-      } else {
-        delete saved[new URL(url, 'http://x').searchParams.get('key') ?? ''];
-        deletes += 1;
-        if (deletes === 2) bothDeleted();
-      }
-      return { ok: true, status: 200 } as Response;
-    }) as typeof fetch;
+  global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') {
+      const body = JSON.parse(`${options.body}`);
+      saved[body.key] = body.record;
+      // 第一筆寫進去了，但回應很慢
+      if (body.key === 'b+1') await slow;
+    } else {
+      delete saved[new URL(url, 'http://x').searchParams.get('key') ?? ''];
+    }
+    return { ok: true, status: 200 } as Response;
+  }) as typeof fetch;
 
-    void migratePlayRecord('a', '1', 'b', '1', record)
-      .then(() => migratePlayRecord('b', '1', 'a', '1', record))
-      .then(release);
-  });
+  await migratePlayRecord('a', '1', 'b', '1', record);
+  await settle();
+  expect(Object.keys(saved)).toEqual(['a+1', 'b+1']);
+  await migratePlayRecord('b', '1', 'a', '1', record);
+  release();
+  await settle();
   expect(Object.keys(saved)).toEqual(['a+1']);
 });

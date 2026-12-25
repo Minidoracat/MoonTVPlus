@@ -109,7 +109,12 @@ const plain = (title = '') => title.replace(/\s+/g, '').toLowerCase();
 /** 只看字：各個網站的空格和標點寫法不一樣，TMDB 是「你的名字。」 */
 export const letters = (title = '') =>
   plain(title).replace(/\p{P}/gu, '') || plain(title);
-const yearOf = (year = '') => Number(year.match(/\d{4}/)?.[0]) || 0;
+const yearOf = (year?: string | null) => Number(year?.match(/\d{4}/)?.[0]) || 0;
+/** 同名但年份差超過一年是另一部（翻拍）；有一邊不知道就不下結論 */
+export const isRemake = (one?: string | null, other?: string | null) => {
+  const years = [yearOf(one), yearOf(other)];
+  return !years.includes(0) && Math.abs(years[0] - years[1]) > 1;
+};
 
 const SEASON =
   /\[?(?:第[一二三四五六七八九十\d]+[季部]|\bs(?:eason\s+)?\d{1,2}\b)\]?/i;
@@ -152,11 +157,13 @@ export interface TmdbHit {
 }
 
 const namesOf = (hit: TmdbHit) =>
-  [hit.title, hit.name, hit.original_title, hit.original_name]
-    .filter(Boolean)
-    .map(letters);
+  [hit.title, hit.name, hit.original_title, hit.original_name].filter(Boolean);
+const lettersOf = (hit: TmdbHit) => namesOf(hit).map(letters);
 const firstYear = (hit: TmdbHit) =>
   yearOf(hit.release_date || hit.first_air_date);
+/** 第二季以後的年份是那一季的，會比整部劇第一次播的晚 */
+const yearFits = (first: number, made: number, season = 1) =>
+  season > 1 ? first > 0 && first <= made : Math.abs(first - made) <= 1;
 
 /**
  * 只知道片名時，TMDB 找到的哪幾部有可能是它：片名一樣的優先。
@@ -166,17 +173,18 @@ const firstYear = (hit: TmdbHit) =>
 export const likelyHits = <T extends TmdbHit>(
   hits: T[],
   title: string,
-  year?: string
+  year?: string,
+  season?: number
 ): T[] => {
   const wanted = letters(title);
-  const same = hits.filter((hit) => namesOf(hit).includes(wanted));
+  const same = hits.filter((hit) => lettersOf(hit).includes(wanted));
   if (same.length) return same;
   const made = yearOf(year);
   return hits.filter(
     (hit) =>
       !made ||
-      Math.abs(firstYear(hit) - made) <= 1 ||
-      namesOf(hit).some((name) => wanted.includes(name))
+      yearFits(firstYear(hit), made, season) ||
+      lettersOf(hit).some((name) => wanted.includes(name))
   );
 };
 
@@ -193,16 +201,22 @@ export const matchTmdb = <T extends TmdbHit>(
     season?: number;
   }
 ): T | undefined => {
-  const titles = film.titles.filter(Boolean).map(letters);
+  const titles = film.titles.filter(Boolean);
+  const spelled = titles.map(letters);
   const year = yearOf(film.year);
-  return hits.find((hit) => {
+  const fits = hits.filter((hit) => {
     if (film.type && hit.media_type !== film.type) return false;
-    if (!namesOf(hit).some((name) => titles.includes(name))) return false;
+    if (!lettersOf(hit).some((name) => spelled.includes(name))) return false;
     const first = firstYear(hit);
-    if (!year || !first) return true;
-    // 第二季以後的年份是那一季的，會比整部劇第一次播的晚
-    return (film.season ?? 1) > 1 ? first <= year : Math.abs(year - first) <= 1;
+    return !year || !first || yearFits(first, year, film.season);
   });
+  // 標點也一樣的優先：《It》和《I.T.》是兩部
+  const exact = titles.map(plain);
+  return (
+    fits.find((hit) =>
+      namesOf(hit).some((name) => exact.includes(plain(name)))
+    ) ?? fits[0]
+  );
 };
 
 /**

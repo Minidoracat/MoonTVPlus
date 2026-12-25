@@ -260,11 +260,13 @@ const PageLayout = ({
   const collapse = (collapsed: boolean) => {
     setSidebarCollapsed(collapsed);
     const box = menu.current;
-    const next = collapsed
-      ? menuButton.current
-      : box?.querySelector<HTMLElement>('[aria-current]') ??
-        box?.querySelector('a');
-    next?.focus({ preventScroll: true });
+    const row =
+      box?.querySelector<HTMLElement>('[aria-current]') ??
+      box?.querySelector('a') ??
+      null;
+    (collapsed ? menuButton.current : row)?.focus({ preventScroll: true });
+    // 視窗矮的時候，選單剛出來還停在最上面
+    if (!collapsed) showRow(row);
   };
   useLayer(menuOpen, closeMenu);
   useOverlayFocus(menuOpen, menu);

@@ -226,6 +226,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
             episodeIndex: task.episodeIndex,
             completedAt: Date.now(),
             downloadMode: task.downloadMode,
+            dir: task.filesystemDirHandle,
             fileSize,
           });
           setSavedCount((count) => count + 1);

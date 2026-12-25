@@ -108,14 +108,20 @@ type PickedDir = FileSystemDirectoryHandle & {
   requestPermission: Permission;
 };
 
+/** 這一集存在哪個資料夾。沒記到的當成現在選的那個 */
+const dirOf = async (task?: CompletedTask) =>
+  (task?.dir ?? (await downloadDB.readDownloadDir())) as PickedDir | undefined;
+
 /**
- * 選好的下載資料夾；沒選過是 undefined，沒有權限會丟出可以直接給人看的說明。
+ * 選好的下載資料夾（有給 task 就是那一集存的那個）；沒選過是 undefined，
+ * 沒有權限會丟出可以直接給人看的說明。
  * 重開瀏覽器後權限要重新問，而且只有在使用者剛按下按鈕時才問得出來。
  */
 export const openDownloadDir = async (
-  mode: 'read' | 'readwrite' = 'readwrite'
+  mode: 'read' | 'readwrite' = 'readwrite',
+  task?: CompletedTask
 ) => {
-  const dir = (await downloadDB.readDownloadDir()) as PickedDir | undefined;
+  const dir = await dirOf(task);
   if (!dir) return undefined;
   const answer = await dir.requestPermission({ mode }).catch(() => 'denied');
   if (answer !== 'granted') {
@@ -124,6 +130,16 @@ export const openDownloadDir = async (
     );
   }
   return dir;
+};
+
+/** 先把這幾集要用的資料夾權限問好。問過的不會再跳 */
+export const openDirs = async (
+  tasks: CompletedTask[],
+  mode?: 'read' | 'readwrite'
+) => {
+  for (const task of tasks) {
+    if (task.downloadMode === 'filesystem') await openDownloadDir(mode, task);
+  }
 };
 
 type Episode = Pick<CompletedTask, 'source' | 'videoId' | 'episodeIndex'>;
@@ -158,7 +174,7 @@ const removeFiles = async (task: CompletedTask) => {
       task.episodeIndex
     );
   } else if (task.downloadMode === 'filesystem') {
-    const dir = (await downloadDB.readDownloadDir()) as PickedDir | undefined;
+    const dir = await dirOf(task);
     if (!dir) return;
     // 只看有沒有，不問：清檔案時使用者不一定剛按了按鈕，這時問一定被拒絕
     if ((await dir.queryPermission({ mode: 'readwrite' })) !== 'granted') {
@@ -179,7 +195,7 @@ const removeFiles = async (task: CompletedTask) => {
 /** 按了刪除、還可以復原的下載。分頁關掉也記得，下次打開再真的刪 */
 const REMOVED_KEY = 'downloadsRemoved';
 
-const readRemoved = (): string[] => {
+export const readRemoved = (): string[] => {
   try {
     return JSON.parse(localStorage.getItem(REMOVED_KEY) ?? '[]');
   } catch {
@@ -198,11 +214,38 @@ export const markRemoved = (ids: string[]) =>
 export const undoRemoved = (ids: string[]) =>
   writeRemoved(readRemoved().filter((id) => !ids.includes(id)));
 
+const UNDO_LOCK = 'downloads-undo';
+/** 這個分頁還有幾批可以復原 */
+let undoing = 0;
+
+/** 畫面上還留著「復原」。拿著鎖，別的分頁才知道先不要清；分頁關掉瀏覽器會自己放掉 */
+export const holdUndo = () => {
+  undoing += 1;
+  let release!: () => void;
+  const over = new Promise<void>((done) => {
+    release = done;
+  });
+  void navigator.locks?.request(UNDO_LOCK, { mode: 'shared' }, () => over);
+  return () => {
+    undoing -= 1;
+    release();
+  };
+};
+
+/** 別的分頁還留著「復原」 */
+const undoingElsewhere = async () => {
+  if (undoing) return false;
+  const locks = await navigator.locks?.query();
+  return !!locks?.held?.some((lock) => lock.name === UNDO_LOCK);
+};
+
 const purge = async (only?: string[]) => {
   const ids = readRemoved().filter((id) => only?.includes(id) ?? true);
   const left: string[] = [];
   let gone = 0;
-  if (!ids.length) return { gone, left };
+  if (!ids.length || (!only && (await undoingElsewhere()))) {
+    return { gone, left };
+  }
   const tasks = await downloadDB.getCompletedTasks();
   for (const id of ids) {
     // 刪前面幾集的時候，這一集可能剛按了復原
@@ -250,10 +293,7 @@ export const readDownloads = async () => {
   return tasks;
 };
 
-const readParts = async (
-  task: CompletedTask,
-  dir?: FileSystemDirectoryHandle
-): Promise<BlobPart[]> => {
+const readParts = async (task: CompletedTask): Promise<BlobPart[]> => {
   if (task.downloadMode !== 'filesystem') {
     const { source, videoId, episodeIndex } = task;
     const manifest = await getIndexedDBVideoManifestByEpisode(
@@ -267,6 +307,7 @@ const readParts = async (
     );
     return segments.map((segment) => segment.data);
   }
+  const dir = await dirOf(task);
   if (!dir) return [];
   const video = await videoDir(dir, task);
   const folder = await video.getDirectoryHandle(`ep${task.episodeIndex + 1}`);
@@ -310,14 +351,12 @@ export const exportName = (
 
 /** 每一集存成一個 .ts 檔，回傳沒存成功的 */
 export const exportFiles = async (tasks: CompletedTask[]) => {
-  const dir = tasks.some((task) => task.downloadMode === 'filesystem')
-    ? await openDownloadDir('read')
-    : undefined;
+  await openDirs(tasks, 'read');
   const used = new Set<string>();
   const failed: CompletedTask[] = [];
   for (const task of tasks) {
     try {
-      const parts = await readParts(task, dir);
+      const parts = await readParts(task);
       if (!parts.length) throw new Error('找不到影片的檔案');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob(parts, { type: 'video/MP2T' }));

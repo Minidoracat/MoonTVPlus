@@ -52,14 +52,35 @@ export interface CompletedTask {
   fileSize?: number; // 文件大小（字节）
   completedAt: number;
   downloadMode: 'browser' | 'filesystem' | 'indexeddb';
+  dir?: FileSystemDirectoryHandle; // 存到哪個資料夾；使用者之後可能換資料夾
 }
 
 const DB_NAME = 'MoonTVPlus';
-// 3：補建 dirHandles。以前只有第一次開資料庫的程式建得到，選好的資料夾一定存不進去
-const DB_VERSION = 3;
+const DB_VERSION = 2;
 const ACTIVE_TASKS_STORE = 'activeTasks';
 const COMPLETED_TASKS_STORE = 'completedTasks';
-const DIR_HANDLES_STORE = 'dirHandles';
+
+/**
+ * 「存到我選的資料夾」選的那個。另外放一個資料庫：加進原本的要升版號，
+ * 網站換回舊版時，舊程式會整個打不開，下載好的片都看不到。
+ */
+const withDirStore = <T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>
+) =>
+  new Promise<T>((resolve, reject) => {
+    const opening = indexedDB.open('MoonTVPlus-dir', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('dirs');
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const transaction = db.transaction('dirs', mode);
+      const request = run(transaction.objectStore('dirs'));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error);
+      db.close();
+    };
+  });
 
 class DownloadDB {
   private db: IDBDatabase | null = null;
@@ -73,11 +94,6 @@ class DownloadDB {
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         this.db = request.result;
-        // 別的分頁要換新版時讓開，不然它會一直等
-        this.db.onversionchange = () => {
-          this.db?.close();
-          this.db = null;
-        };
         resolve();
       };
 
@@ -99,46 +115,21 @@ class DownloadDB {
           completedStore.createIndex('completedAt', 'completedAt', { unique: false });
           completedStore.createIndex('sourceVideoId', ['source', 'videoId'], { unique: false });
         }
-
-        if (!db.objectStoreNames.contains(DIR_HANDLES_STORE)) {
-          db.createObjectStore(DIR_HANDLES_STORE);
-        }
       };
     });
   }
 
-  /** 記住「存到我選的資料夾」選的那個資料夾 */
-  async saveDownloadDir(handle: FileSystemDirectoryHandle): Promise<void> {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const transaction = this.db!.transaction([DIR_HANDLES_STORE], 'readwrite');
-      transaction.objectStore(DIR_HANDLES_STORE).put(handle, 'downloadDir');
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-    });
+  saveDownloadDir(handle: FileSystemDirectoryHandle) {
+    return withDirStore('readwrite', (dirs) => dirs.put(handle, 'download'));
   }
 
   /** 還沒選過就是 undefined */
-  async readDownloadDir(): Promise<FileSystemDirectoryHandle | undefined> {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const request = this.db!
-        .transaction([DIR_HANDLES_STORE], 'readonly')
-        .objectStore(DIR_HANDLES_STORE)
-        .get('downloadDir');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
+  readDownloadDir(): Promise<FileSystemDirectoryHandle | undefined> {
+    return withDirStore('readonly', (dirs) => dirs.get('download'));
   }
 
-  async clearDownloadDir(): Promise<void> {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const transaction = this.db!.transaction([DIR_HANDLES_STORE], 'readwrite');
-      transaction.objectStore(DIR_HANDLES_STORE).delete('downloadDir');
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-    });
+  clearDownloadDir() {
+    return withDirStore('readwrite', (dirs) => dirs.delete('download'));
   }
 
   // 保存活动任务

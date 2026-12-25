@@ -22,10 +22,13 @@ import {
   dayText,
   exportFiles,
   groupByVideo,
+  holdUndo,
   markRemoved,
+  openDirs,
   openDownloadDir,
   purgeRemoved,
   readDownloads,
+  readRemoved,
   sizeText,
   undoRemoved,
   videoName,
@@ -99,12 +102,13 @@ export const useDownloaded = (): Downloaded => {
   useEffect(() => {
     // 上次關掉分頁時還沒刪完的。重開後存在資料夾的沒有權限，要等人按一下才刪得掉
     void purgeRemoved()
-      .then(({ left }) => {
-        setRemoved(left);
-        setStuck(left);
-      })
+      .then(({ left }) => setStuck(left))
       .catch((error) => console.error('清掉上次刪除的失敗:', error))
-      .finally(() => setPurged(true));
+      .finally(() => {
+        // 刪不掉的、別的分頁還可以復原的，都先藏起來
+        setRemoved(readRemoved());
+        setPurged(true);
+      });
   }, []);
 
   const load = useCallback(async () => {
@@ -127,21 +131,24 @@ export const useDownloaded = (): Downloaded => {
 
   const remove = (ids: string[]) => {
     markRemoved(ids);
+    const over = holdUndo();
     setRemoved((all) => [...all, ...ids]);
     toast(`已刪除 ${ids.length} 集`, {
       act: '復原',
       onAct: () => restore(ids),
       // 提示不見就不能復原了（換頁、關掉、又刪了別的），只刪這一批；復原過的不會刪到
-      onClose: () =>
+      onClose: () => {
+        over();
         void purgeRemoved(ids).then(({ left }) =>
           setStuck((all) => [...all, ...left])
-        ),
+        );
+      },
     });
   };
 
   const finish = async () => {
     try {
-      await openDownloadDir();
+      await openDirs(files?.filter((file) => stuck.includes(file.id)) ?? []);
       const { gone, left } = await purgeRemoved(stuck);
       setStuck(left);
       if (left.length) {
@@ -360,7 +367,6 @@ function Tidy({
   const chosen = files.filter((file) => picked.includes(file.id));
   const all = chosen.length === files.length;
   const size = sizeText(files.reduce((sum, x) => sum + (x.fileSize ?? 0), 0));
-  const onFolder = chosen.some((file) => file.downloadMode === 'filesystem');
   const nameOf = (file: CompletedTask) =>
     [file.videoTitle || videoName(file.title), episodeOf(file, shelf)]
       .filter(Boolean)
@@ -391,7 +397,7 @@ function Tidy({
   const remove = async () => {
     try {
       // 現在先問好權限，離開這一頁時才刪得掉
-      if (onFolder) await openDownloadDir();
+      await openDirs(chosen);
     } catch (error) {
       toast((error as Error).message, { bad: true });
       return;
@@ -604,7 +610,7 @@ export default function DeviceTab({
     if (file.downloadMode !== 'filesystem') return;
     event.preventDefault();
     try {
-      await openDownloadDir('read');
+      await openDownloadDir('read', file);
       router.push(href);
     } catch (error) {
       toast((error as Error).message, { bad: true });

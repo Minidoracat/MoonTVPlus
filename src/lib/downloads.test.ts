@@ -135,6 +135,20 @@ describe('刪除下載', () => {
     expect(left()).toEqual(['a2']);
   });
 
+  it('別的分頁還留著「復原」時先不清，那邊關掉了才清', async () => {
+    add('a1', 'indexeddb');
+    markRemoved(['a1']);
+    const query = jest.fn().mockResolvedValue({
+      held: [{ name: 'downloads-undo' }],
+    });
+    Object.assign(navigator, { locks: { query } });
+    expect(await purgeRemoved()).toEqual({ gone: 0, left: [] });
+    expect(left()).toEqual(['a1']);
+    query.mockResolvedValue({ held: [] });
+    expect(await purgeRemoved()).toEqual({ gone: 1, left: [] });
+    Reflect.deleteProperty(navigator, 'locks');
+  });
+
   it('沒有資料夾權限時不詢問，留著下次再刪，不擋別的', async () => {
     add('f1', 'filesystem');
     add('b1', 'indexeddb');

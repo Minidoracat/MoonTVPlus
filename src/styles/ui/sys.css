@@ -416,10 +416,6 @@
   width: 3.2em;
   text-indent: 0;
 }
-/* 收著的不要跟著外層一起轉 */
-.ui-sa .ui-fold .ui-fold:not([open]) > summary > .ui-ic {
-  rotate: none;
-}
 .ui-sa .ui-fold .ui-sa-pre {
   max-height: 20rem;
   margin: 0 14px 14px;

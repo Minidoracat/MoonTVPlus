@@ -1,614 +1,360 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
-import { AlertCircle, AlertTriangle, CheckCircle, Download, FileCheck, Lock, Upload } from 'lucide-react';
+import { Check, Download, FolderOpen, RefreshCw, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 
-interface DataMigrationProps {
-  onRefreshConfig?: () => Promise<void>;
+import { AdminHead } from './admin/frame';
+import { Secret, whenText } from './admin/source-kit';
+import { Bar, Btn, Field, Kv, List, Note, Sheet, Sw, toast } from './ui';
+
+const CONTENTS = [
+  '後台的全部設定',
+  '使用者和密碼',
+  '播放紀錄',
+  '收藏',
+  '搜尋紀錄',
+  '音樂歌單',
+];
+const CONFIRM = '全部取代';
+
+interface Progress {
+  phase: string;
+  current: number;
+  total: number;
 }
 
-interface AlertModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  type: 'success' | 'error' | 'warning';
-  title: string;
-  message?: string;
-  html?: string;
-  confirmText?: string;
-  onConfirm?: () => void;
-  showConfirm?: boolean;
-  timer?: number;
-}
-
-const AlertModal = ({
-  isOpen,
-  onClose,
-  type,
-  title,
-  message,
-  html,
-  confirmText = '确定',
-  onConfirm,
-  showConfirm = false,
-  timer
-}: AlertModalProps) => {
-  const [isVisible, setIsVisible] = useState(false);
-
-  // 控制动画状态
-  useEffect(() => {
-    if (isOpen) {
-      setIsVisible(true);
-      if (timer) {
-        setTimeout(() => {
-          onClose();
-        }, timer);
-      }
-    } else {
-      setIsVisible(false);
-    }
-  }, [isOpen, timer, onClose]);
-
-  if (!isOpen) return null;
-
-  const getIcon = () => {
-    switch (type) {
-      case 'success':
-        return <CheckCircle className="w-12 h-12 text-green-500" />;
-      case 'error':
-        return <AlertCircle className="w-12 h-12 text-red-500" />;
-      case 'warning':
-        return <AlertTriangle className="w-12 h-12 text-yellow-500" />;
-      default:
-        return null;
-    }
-  };
-
-  const getBgColor = () => {
-    switch (type) {
-      case 'success':
-        return 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800';
-      case 'error':
-        return 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800';
-      case 'warning':
-        return 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800';
-      default:
-        return 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800';
-    }
-  };
-
-  return createPortal(
-    <div className={`fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ${isVisible ? 'opacity-100' : 'opacity-0'}`} onClick={onClose}>
-      <div className={`bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full border ${getBgColor()} transition-all duration-200 ${isVisible ? 'scale-100' : 'scale-95'}`} onClick={(e) => e.stopPropagation()}>
-        <div className="p-6 text-center">
-          <div className="flex justify-center mb-4">
-            {getIcon()}
-          </div>
-
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-            {title}
-          </h3>
-
-          {message && (
-            <p className="text-gray-600 dark:text-gray-400 mb-4">
-              {message}
-            </p>
-          )}
-
-          {html && (
-            <div
-              className="text-left text-gray-600 dark:text-gray-400 mb-4"
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
-          )}
-
-          <div className="flex justify-center space-x-3">
-            {showConfirm && onConfirm ? (
-              <>
-                <button
-                  onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-colors"
-                >
-                  取消
-                </button>
-                <button
-                  onClick={() => {
-                    onConfirm();
-                    onClose();
-                  }}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
-                >
-                  {confirmText}
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
-              >
-                确定
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body
-  );
+const PHASES: Record<string, string> = {
+  clearing: '正在清空現在的資料',
+  importing: '正在寫入檔案裡的使用者',
+  collecting: '正在收集使用者的資料',
+  serializing: '正在整理',
+  compressing: '正在壓縮',
+  encrypting: '正在加密',
+  completed: '快好了',
 };
 
-const DataMigration = ({ onRefreshConfig }: DataMigrationProps) => {
+/** 伺服器每秒回報做到哪；回傳關掉用的函式 */
+const watch = (
+  operation: 'export' | 'import',
+  onProgress: (progress: Progress) => void
+) => {
+  const source = new EventSource(
+    `/api/admin/data_migration/progress?operation=${operation}`
+  );
+  source.onmessage = (event) => onProgress(JSON.parse(event.data));
+  return () => source.close();
+};
+
+const Doing = ({ progress }: { progress: Progress | null }) => (
+  <div className='ui-ab-scan' role='status'>
+    <p>
+      <b>
+        {progress ? PHASES[progress.phase] ?? '正在處理' : '正在準備'}
+        {!!progress?.total && progress.phase !== 'clearing' && (
+          <span className='ui-num'>
+            {'　'}
+            {progress.current} / {progress.total}
+          </span>
+        )}
+      </b>
+    </p>
+    <Bar
+      label='進度'
+      value={progress?.total ? progress.current / progress.total : 0}
+    />
+  </div>
+);
+
+const DataMigration = ({
+  onRefreshConfig,
+}: {
+  onRefreshConfig?: () => Promise<void>;
+}) => {
   const [exportPassword, setExportPassword] = useState('');
+  const [manga, setManga] = useState(true);
+  const [books, setBooks] = useState(true);
+  const [file, setFile] = useState<File | null>(null);
   const [importPassword, setImportPassword] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [includeMangaExport, setIncludeMangaExport] = useState(true);
-  const [includeBooksExport, setIncludeBooksExport] = useState(true);
-  const [isExporting, setIsExporting] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const [exportProgress, setExportProgress] = useState<{
-    phase: string;
-    current: number;
-    total: number;
-    message: string;
+  const [typed, setTyped] = useState('');
+  const [doing, setDoing] = useState<'export' | 'import' | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [failed, setFailed] = useState<{ why: string; safe: boolean } | null>(
+    null
+  );
+  const [result, setResult] = useState<{
+    importedUsers: number;
+    importedMangaData: boolean;
+    importedBookData: boolean;
+    timestamp: string;
+    serverVersion: string;
   } | null>(null);
-  const [importProgress, setImportProgress] = useState<{
-    phase: string;
-    current: number;
-    total: number;
-    message: string;
-  } | null>(null);
-  const [alertModal, setAlertModal] = useState<{
-    isOpen: boolean;
-    type: 'success' | 'error' | 'warning';
-    title: string;
-    message?: string;
-    html?: string;
-    confirmText?: string;
-    onConfirm?: () => void;
-    showConfirm?: boolean;
-    timer?: number;
-  }>({
-    isOpen: false,
-    type: 'success',
-    title: '',
-  });
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 匯入中按返回鍵時，把進度畫面重新掛一次，才擋得住下一次返回 */
+  const [held, setHeld] = useState(0);
+  const picker = useRef<HTMLInputElement>(null);
 
-  const showAlert = (config: Omit<typeof alertModal, 'isOpen'>) => {
-    setAlertModal({ ...config, isOpen: true });
-  };
+  // 匯入中關掉分頁，網站會停在資料清掉一半的樣子
+  useEffect(() => {
+    if (doing !== 'import') return undefined;
+    const stay = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', stay);
+    return () => window.removeEventListener('beforeunload', stay);
+  }, [doing]);
 
-  const hideAlert = () => {
-    setAlertModal(prev => ({ ...prev, isOpen: false }));
-  };
-
-  // 导出数据
-  const handleExport = async () => {
-    if (!exportPassword.trim()) {
-      showAlert({
-        type: 'error',
-        title: '错误',
-        message: '请输入加密密码',
-      });
-      return;
-    }
-
-    let eventSource: EventSource | null = null;
-
+  const exportData = async () => {
+    setDoing('export');
+    setProgress(null);
+    const stop = watch('export', setProgress);
     try {
-      setIsExporting(true);
-      setExportProgress(null);
-
-      // 连接到进度 SSE 端点
-      eventSource = new EventSource('/api/admin/data_migration/progress?operation=export');
-      eventSource.onmessage = (event) => {
-        try {
-          const progress = JSON.parse(event.data);
-          setExportProgress(progress);
-        } catch (e) {
-          console.error('Failed to parse progress:', e);
-        }
-      };
-
       const response = await fetch('/api/admin/data_migration/export', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           password: exportPassword,
-          includeMangaData: includeMangaExport,
-          includeBookData: includeBooksExport,
+          includeMangaData: manga,
+          includeBookData: books,
         }),
       });
-
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || `导出失败: ${response.status}`);
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `伺服器回應 ${response.status}`);
       }
-
-      // 获取文件名
-      const contentDisposition = response.headers.get('content-disposition');
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/);
-      const filename = filenameMatch?.[1] || 'moontv-backup.dat';
-
-      // 下载文件
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.style.display = 'none';
-      a.style.position = 'fixed';
-      a.style.top = '0';
-      a.style.left = '0';
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-
-      showAlert({
-        type: 'success',
-        title: '导出成功',
-        message: '数据已成功导出，请妥善保管备份文件和密码',
-        timer: 3000,
-      });
-
+      const name = response.headers
+        .get('content-disposition')
+        ?.match(/filename="(.+)"/)?.[1];
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name || 'moontv-backup.dat';
+      link.click();
+      URL.revokeObjectURL(url);
       setExportPassword('');
+      toast('備份檔下載好了，檔案和密碼都要收好');
     } catch (error) {
-      showAlert({
-        type: 'error',
-        title: '导出失败',
-        message: error instanceof Error ? error.message : '导出过程中发生错误',
-      });
-    } finally {
-      setIsExporting(false);
-      setExportProgress(null);
-      if (eventSource) {
-        eventSource.close();
-      }
+      toast(`沒有匯出成功：${(error as Error).message}`, { bad: true });
     }
+    stop();
+    setDoing(null);
   };
 
-  // 文件选择处理
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-    }
-  };
-
-  // 导入数据
-  const handleImport = async () => {
-    if (!selectedFile) {
-      showAlert({
-        type: 'error',
-        title: '错误',
-        message: '请选择备份文件',
-      });
-      return;
-    }
-
-    if (!importPassword.trim()) {
-      showAlert({
-        type: 'error',
-        title: '错误',
-        message: '请输入解密密码',
-      });
-      return;
-    }
-
-    let eventSource: EventSource | null = null;
-
+  const importData = async () => {
+    if (!file) return;
+    setDoing('import');
+    setProgress(null);
+    setFailed(null);
+    const stop = watch('import', setProgress);
+    let safe = false;
     try {
-      setIsImporting(true);
-      setImportProgress(null);
-
-      // 连接到进度 SSE 端点
-      eventSource = new EventSource('/api/admin/data_migration/progress?operation=import');
-      eventSource.onmessage = (event) => {
-        try {
-          const progress = JSON.parse(event.data);
-          setImportProgress(progress);
-        } catch (e) {
-          console.error('Failed to parse progress:', e);
-        }
-      };
-
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-      formData.append('password', importPassword);
-
+      const body = new FormData();
+      body.append('file', file);
+      body.append('password', importPassword);
       const response = await fetch('/api/admin/data_migration/import', {
         method: 'POST',
-        body: formData,
+        body,
       });
-
-      const result = await response.json();
-
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(result.error || `导入失败: ${response.status}`);
+        const why = data.error || `伺服器回應 ${response.status}`;
+        // 檢查檔案、密碼和解壓縮都在清空之前，這幾種錯誤時現在的資料還在
+        const broken = /unexpected end of file|incorrect|invalid/i.test(why);
+        safe = [400, 401, 403, 503].includes(response.status) || broken;
+        throw new Error(
+          broken ? '檔案打不開，密碼不對，或不是這個網站匯出的檔案' : why
+        );
       }
-
-      showAlert({
-        type: 'success',
-        title: '导入成功',
-        html: `
-          <div class="text-left">
-            <p><strong>导入完成！</strong></p>
-            <p class="mt-2">导入的用户数量: ${result.importedUsers}</p>
-            <p>备份时间: ${new Date(result.timestamp).toLocaleString('zh-CN')}</p>
-            <p>服务器版本: ${result.serverVersion || '未知版本'}</p>
-            <p>漫画数据: ${result.importedMangaData ? '已导入' : '未导入'}</p>
-            <p>电子书数据: ${result.importedBookData ? '已导入' : '未导入'}</p>
-            <p class="mt-3 text-orange-600">请刷新页面以查看最新数据。</p>
-          </div>
-        `,
-        confirmText: '刷新页面',
-        showConfirm: true,
-        onConfirm: async () => {
-          // 清理状态
-          setSelectedFile(null);
-          setImportPassword('');
-          if (fileInputRef.current) {
-            fileInputRef.current.value = '';
-          }
-
-          // 刷新配置
-          if (onRefreshConfig) {
-            await onRefreshConfig();
-          }
-
-          // 刷新页面
-          window.location.reload();
-        },
-      });
+      setResult(data);
     } catch (error) {
-      showAlert({
-        type: 'error',
-        title: '导入失败',
-        message: error instanceof Error ? error.message : '导入过程中发生错误',
-      });
-    } finally {
-      setIsImporting(false);
-      setImportProgress(null);
-      if (eventSource) {
-        eventSource.close();
-      }
+      setFailed({ why: (error as Error).message, safe });
     }
+    stop();
+    setDoing(null);
+  };
+
+  const reload = async () => {
+    await onRefreshConfig?.();
+    window.location.reload();
   };
 
   return (
     <>
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* 简洁警告提示 */}
-        <div className="flex items-center gap-3 p-4 border border-amber-200 dark:border-amber-700 rounded-lg bg-amber-50/30 dark:bg-amber-900/5">
-          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-          <p className="text-sm text-amber-800 dark:text-amber-200">
-            数据迁移操作请谨慎，确保已备份重要数据
-          </p>
-        </div>
-
-        {/* 主要操作区域 - 响应式布局 */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* 数据导出 */}
-          <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-white dark:bg-gray-800 hover:shadow-sm transition-shadow flex flex-col">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center">
-                <Download className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100">数据导出</h3>
-                <p className="text-sm text-gray-600 dark:text-gray-400">创建加密备份文件</p>
-              </div>
-            </div>
-
-            <div className="flex-1 flex flex-col">
-              <div className="space-y-4">
-                {/* 密码输入 */}
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    <Lock className="w-4 h-4" />
-                    加密密码
-                  </label>
-                  <input
-                    type="password"
-                    value={exportPassword}
-                    onChange={(e) => setExportPassword(e.target.value)}
-                    placeholder="设置强密码保护备份文件"
-                    className="w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                    disabled={isExporting}
-                  />
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    导入时需要使用相同密码
-                  </p>
-                </div>
-
-                <div className="space-y-3 rounded-lg border border-gray-200 dark:border-gray-700 p-3">
-                  <p className="text-sm font-medium text-gray-700 dark:text-gray-300">附加数据</p>
-                  <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={includeMangaExport}
-                      onChange={(e) => setIncludeMangaExport(e.target.checked)}
-                      disabled={isExporting}
-                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    漫画数据（书架 + 阅读记录）
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={includeBooksExport}
-                      onChange={(e) => setIncludeBooksExport(e.target.checked)}
-                      disabled={isExporting}
-                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    电子书数据（书架 + 阅读记录）
-                  </label>
-                </div>
-
-                {/* 备份内容列表 */}
-                <div className="text-xs text-gray-600 dark:text-gray-400 space-y-1">
-                  <p className="font-medium text-gray-700 dark:text-gray-300 mb-2">备份内容：</p>
-                  <div className="grid grid-cols-2 gap-1">
-                    <div>• 管理配置</div>
-                    <div>• 用户数据</div>
-                    <div>• 播放记录</div>
-                    <div>• 收藏夹</div>
-                    <div>• 搜索历史</div>
-                    <div>• 音乐数据</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 导出按钮 */}
-              <button
-                onClick={handleExport}
-                disabled={isExporting || !exportPassword.trim()}
-                className={`w-full px-4 py-2.5 rounded-lg font-medium transition-colors mt-10 ${isExporting || !exportPassword.trim()
-                  ? 'bg-gray-100 dark:bg-gray-700 cursor-not-allowed text-gray-500 dark:text-gray-400'
-                  : 'bg-blue-600 hover:bg-blue-700 text-white'
-                  }`}
+      <AdminHead sub='換主機或備份時用，只有站長看得到' />
+      <div className='ui-ab-b'>
+        <div className='ui-ab-io'>
+          <section className='ui-ab-b'>
+            <h2>匯出</h2>
+            <p className='ui-dim'>把整站的資料存成一個加密的檔案。</p>
+            <ul className='ui-ab-ck'>
+              {CONTENTS.map((name) => (
+                <li key={name}>
+                  <Check className='ui-ic' aria-hidden />
+                  {name}
+                </li>
+              ))}
+            </ul>
+            <List>
+              <Sw
+                name='漫畫書架和紀錄'
+                checked={manga}
+                disabled={!!doing}
+                onChange={setManga}
+              />
+              <Sw
+                name='電子書書架和紀錄'
+                checked={books}
+                disabled={!!doing}
+                onChange={setBooks}
+              />
+            </List>
+            <Secret
+              label='替檔案設一個密碼'
+              hint='匯入時要用同一個。忘記就打不開了'
+              value={exportPassword}
+              onChange={setExportPassword}
+            />
+            {doing === 'export' && <Doing progress={progress} />}
+            <div>
+              <Btn
+                kind='p'
+                icon={Download}
+                busy={doing === 'export'}
+                disabled={!exportPassword.trim() || !!doing}
+                onClick={exportData}
               >
-                {isExporting ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      导出中...
-                    </div>
-                    {exportProgress && (
-                      <div className="bg-gray-100 dark:bg-gray-700 rounded-lg p-3 space-y-2">
-                        <div className="text-xs text-gray-900 dark:text-gray-100 font-medium">{exportProgress.message}</div>
-                        {exportProgress.total > 0 && (
-                          <div className="w-full bg-gray-300 dark:bg-gray-600 rounded-full h-3">
-                            <div
-                              className="bg-yellow-500 h-3 rounded-full transition-all duration-300"
-                              style={{ width: `${(exportProgress.current / exportProgress.total) * 100}%` }}
-                            ></div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-center gap-2">
-                    <Download className="w-4 h-4" />
-                    导出数据
-                  </div>
-                )}
-              </button>
+                下載備份檔
+              </Btn>
             </div>
-          </div>
+          </section>
 
-          {/* 数据导入 */}
-          <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-6 bg-white dark:bg-gray-800 hover:shadow-sm transition-shadow flex flex-col">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-8 h-8 rounded-lg bg-red-50 dark:bg-red-900/20 flex items-center justify-center">
-                <Upload className="w-4 h-4 text-red-600 dark:text-red-400" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100">数据导入</h3>
-                <p className="text-sm text-red-600 dark:text-red-400">⚠️ 将清空现有数据</p>
-              </div>
-            </div>
-
-            <div className="flex-1 flex flex-col">
-              <div className="space-y-4">
-                {/* 文件选择 */}
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    <FileCheck className="w-4 h-4" />
-                    备份文件
-                    {selectedFile && (
-                      <span className="ml-auto text-xs text-green-600 dark:text-green-400 font-normal">
-                        {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".dat"
-                    onChange={handleFileSelect}
-                    className="w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-red-500 focus:border-red-500 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-sm file:font-medium file:bg-gray-50 dark:file:bg-gray-600 file:text-gray-700 dark:file:text-gray-300 hover:file:bg-gray-100 dark:hover:file:bg-gray-500 transition-colors"
-                    disabled={isImporting}
-                  />
-                </div>
-
-                {/* 密码输入 */}
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    <Lock className="w-4 h-4" />
-                    解密密码
-                  </label>
-                  <input
-                    type="password"
-                    value={importPassword}
-                    onChange={(e) => setImportPassword(e.target.value)}
-                    placeholder="输入导出时的加密密码"
-                    className="w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-colors"
-                    disabled={isImporting}
-                  />
-                </div>
-
-              </div>
-
-              {/* 导入按钮 */}
-              <button
-                onClick={handleImport}
-                disabled={isImporting || !selectedFile || !importPassword.trim()}
-                className={`w-full px-4 py-2.5 rounded-lg font-medium transition-colors mt-10 ${isImporting || !selectedFile || !importPassword.trim()
-                  ? 'bg-gray-100 dark:bg-gray-700 cursor-not-allowed text-gray-500 dark:text-gray-400'
-                  : 'bg-red-600 hover:bg-red-700 text-white'
-                  }`}
+          <section className='ui-ab-b'>
+            <h2>匯入</h2>
+            <Note kind='bad' title='會先清掉現在全部的資料'>
+              使用者、紀錄、收藏和設定都會換成檔案裡的，不能復原。建議先匯出一份再匯入。
+            </Note>
+            <input
+              ref={picker}
+              type='file'
+              accept='.dat'
+              hidden
+              aria-label='選擇備份檔'
+              onChange={(event) => {
+                const next = event.target.files?.[0];
+                event.target.value = '';
+                if (!next) return;
+                setFile(next);
+                setFailed(null);
+              }}
+            />
+            <div className='ui-ab-cp'>
+              <span role='status'>
+                <b>{file ? file.name : '還沒選備份檔'}</b>
+                <small>
+                  {file ? (
+                    <>
+                      <span className='ui-num'>
+                        {Math.ceil(file.size / 1024).toLocaleString()}
+                      </span>{' '}
+                      KB
+                    </>
+                  ) : (
+                    '這個網站匯出的 .dat 檔'
+                  )}
+                </small>
+              </span>
+              <Btn
+                sm
+                icon={FolderOpen}
+                onClick={() => picker.current?.click()}
               >
-                {isImporting ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      导入中...
-                    </div>
-                    {importProgress && (
-                      <div className="bg-gray-100 dark:bg-gray-700 rounded-lg p-3 space-y-2">
-                        <div className="text-xs text-gray-900 dark:text-gray-100 font-medium">{importProgress.message}</div>
-                        {importProgress.total > 0 && (
-                          <div className="w-full bg-gray-300 dark:bg-gray-600 rounded-full h-3">
-                            <div
-                              className="bg-yellow-500 h-3 rounded-full transition-all duration-300"
-                              style={{ width: `${(importProgress.current / importProgress.total) * 100}%` }}
-                            ></div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-center gap-2">
-                    <Upload className="w-4 h-4" />
-                    导入数据
-                  </div>
-                )}
-              </button>
+                {file ? '換一個檔案' : '選檔案'}
+              </Btn>
             </div>
-          </div>
+            <Secret
+              label='這個檔案的密碼'
+              value={importPassword}
+              onChange={setImportPassword}
+            />
+            <Field
+              label={`輸入「${CONFIRM}」才能匯入`}
+              value={typed}
+              placeholder={CONFIRM}
+              autoComplete='off'
+              onChange={(event) => setTyped(event.target.value)}
+            />
+            {failed && (
+              <Note
+                kind='bad'
+                title={
+                  failed.safe
+                    ? '沒有匯入，現在的資料都還在'
+                    : '匯入到一半停了，現在的資料可能已經清掉'
+                }
+              >
+                {failed.why}。
+                {!failed.safe &&
+                  '先不要離開這一頁，確認伺服器正常後，用同一個檔案再匯入一次。'}
+              </Note>
+            )}
+            <div>
+              <Btn
+                kind='d'
+                icon={Upload}
+                disabled={
+                  !file ||
+                  !importPassword.trim() ||
+                  typed.trim() !== CONFIRM ||
+                  !!doing
+                }
+                onClick={importData}
+              >
+                清空並匯入
+              </Btn>
+            </div>
+          </section>
         </div>
       </div>
 
-      {/* 弹窗组件 */}
-      <AlertModal
-        isOpen={alertModal.isOpen}
-        onClose={hideAlert}
-        type={alertModal.type}
-        title={alertModal.title}
-        message={alertModal.message}
-        html={alertModal.html}
-        confirmText={alertModal.confirmText}
-        onConfirm={alertModal.onConfirm}
-        showConfirm={alertModal.showConfirm}
-        timer={alertModal.timer}
-      />
+      {doing === 'import' && (
+        <Sheet
+          key={held}
+          open
+          onClose={() => setHeld(held + 1)}
+          className='ui-ab-busy'
+          title='正在匯入'
+          sub='先不要關掉這一頁，也不要重新整理。'
+        >
+          <Doing progress={progress} />
+        </Sheet>
+      )}
+      {result && (
+        <Sheet
+          open
+          onClose={reload}
+          className='ui-ab-busy'
+          title='匯入完成'
+          foot={
+            <Btn kind='p' icon={RefreshCw} onClick={reload}>
+              重新整理
+            </Btn>
+          }
+        >
+          <Kv
+            rows={[
+              ['使用者', `${result.importedUsers} 個`],
+              ['備份時間', whenText(Date.parse(result.timestamp))],
+              ['網站版本', result.serverVersion],
+              [
+                '漫畫',
+                result.importedMangaData
+                  ? '有匯入'
+                  : '沒有匯入，保留現在的',
+              ],
+              [
+                '電子書',
+                result.importedBookData ? '有匯入' : '沒有匯入，保留現在的',
+              ],
+            ]}
+          />
+        </Sheet>
+      )}
     </>
   );
 };

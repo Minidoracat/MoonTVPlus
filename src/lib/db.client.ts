@@ -1037,11 +1037,13 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
 /**
  * 保存播放记录。
  * 数据库存储模式下使用乐观更新：先更新缓存（立即生效），再异步同步到数据库。
+ * restore 是把剛移除的放回來：先確定伺服器存好了才放回清單，沒存成功就丟出錯誤。
  */
 export async function savePlayRecord(
   source: string,
   id: string,
-  record: PlayRecord
+  record: PlayRecord,
+  { restore = false }: { restore?: boolean } = {}
 ): Promise<void> {
   const key = generateStorageKey(source, id);
   if (source.startsWith('tvbox:') && !record.line) {
@@ -1051,6 +1053,16 @@ export async function savePlayRecord(
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
+    const sync = () =>
+      fetchWithAuth('/api/playrecords', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ key, record }),
+      });
+    if (restore) await sync();
+
     // 立即更新缓存
     const cachedRecords = cacheManager.getCachedPlayRecords() || {};
     cachedRecords[key] = record;
@@ -1062,29 +1074,18 @@ export async function savePlayRecord(
         detail: cachedRecords,
       })
     );
+    if (restore) return;
 
     // 异步同步到数据库
     try {
-      await fetchWithAuth('/api/playrecords', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ key, record }),
-      });
+      await sync();
     } catch (err) {
       // 播放记录以用户体验为优先：保留已经写入的本地缓存，避免切集后记忆进度被回滚。
       console.warn('同步播放记录到数据库失败，保留本地缓存:', err);
 
       // 后台再尝试补一次，不打断当前播放流程。
       window.setTimeout(() => {
-        fetchWithAuth('/api/playrecords', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ key, record }),
-        }).catch((retryErr) => {
+        sync().catch((retryErr) => {
           console.warn('播放记录后台重试失败:', retryErr);
         });
       }, 3000);
@@ -1715,18 +1716,30 @@ export async function getAllFavorites(): Promise<Record<string, Favorite>> {
 /**
  * 保存收藏。
  * 数据库存储模式下使用乐观更新：先更新缓存，再异步同步到数据库。
+ * restore 是把剛取消的放回來：「來源沒了」的標記照舊，伺服器存好了才放回清單。
  */
 export async function saveFavorite(
   source: string,
   id: string,
-  favorite: Favorite
+  favorite: Favorite,
+  { restore = false }: { restore?: boolean } = {}
 ): Promise<void> {
   const key = generateStorageKey(source, id);
   // 用户主动收藏相同来源和 ID 时，清除此前的失效状态。
-  favorite = { ...favorite, is_invalid: false };
+  if (!restore) favorite = { ...favorite, is_invalid: false };
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
+    const sync = () =>
+      fetchWithAuth('/api/favorites', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ key, favorite, restore }),
+      });
+    if (restore) await sync();
+
     // 立即更新缓存
     const cachedFavorites = cacheManager.getCachedFavorites() || {};
     cachedFavorites[key] = favorite;
@@ -1738,16 +1751,11 @@ export async function saveFavorite(
         detail: cachedFavorites,
       })
     );
+    if (restore) return;
 
     // 异步同步到数据库
     try {
-      await fetchWithAuth('/api/favorites', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ key, favorite }),
-      });
+      await sync();
     } catch (err) {
       await handleDatabaseOperationFailure('favorites', err);
       triggerGlobalError('保存收藏失败');

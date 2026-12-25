@@ -275,8 +275,8 @@ export default function TVNativeVideo({
     };
     const onTimeUpdate = () => {
       clearBuffering();
-      // 一載入就失敗的網址也會送一次 0 秒，別拿它蓋掉要接著播的時間
-      if (videoEl.readyState < HTMLMediaElement.HAVE_METADATA) return;
+      // 畫面還沒出來也會送時間（一載入就失敗的網址是 0 秒），別拿它蓋掉要接著播的時間
+      if (videoEl.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
       on.current.time?.(videoEl.currentTime || 0, videoEl.duration || 0);
     };
 

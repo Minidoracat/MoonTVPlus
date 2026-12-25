@@ -123,6 +123,8 @@ function TVLivePlay() {
   const [round, setRound] = useState(0);
 
   const [panel, setPanel] = useState(false);
+  /** 從哪一台的「播不出來」打開頻道表；收起來時焦點要回到那一顆 */
+  const [openedFrom, setOpenedFrom] = useState('');
   const [choosing, setChoosing] = useState(false);
   const [tip, setTip] = useState(true);
   const [digits, setDigits] = useState('');
@@ -143,11 +145,15 @@ function TVLivePlay() {
 
   useEffect(() => {
     setTries(0);
-    if (!channel) return undefined;
     setTip(true);
+  }, [channel]);
+
+  // 換台、或又選了同一台，都過一陣子自己收起來
+  useEffect(() => {
+    if (!channel || !tip) return undefined;
     const timer = window.setTimeout(() => setTip(false), TIP_MS);
     return () => window.clearTimeout(timer);
-  }, [channel]);
+  }, [channel, tip]);
 
   useEffect(() => {
     if (!channel || !source) return undefined;
@@ -342,7 +348,15 @@ function TVLivePlay() {
           <TVBtn icon={RefreshCw} onClick={retry}>
             再連一次
           </TVBtn>
-          <TVBtn onClick={() => setPanel(true)}>打開頻道表</TVBtn>
+          <TVBtn
+            data-tv-first={openedFrom === channel.id || undefined}
+            onClick={() => {
+              setOpenedFrom(channel.id);
+              setPanel(true);
+            }}
+          >
+            打開頻道表
+          </TVBtn>
           {back}
         </TVFail>
       )}

@@ -215,7 +215,7 @@ export const undoRemoved = (ids: string[]) =>
   writeRemoved(readRemoved().filter((id) => !ids.includes(id)));
 
 const UNDO_LOCK = 'downloads-undo';
-/** 這個分頁還有幾批可以復原 */
+/** 這個分頁還有幾批可以復原。自己的這幾批，要空出位子時可以先刪 */
 let undoing = 0;
 
 /** 畫面上還留著「復原」。拿著鎖，別的分頁才知道先不要清；分頁關掉瀏覽器會自己放掉 */
@@ -232,11 +232,11 @@ export const holdUndo = () => {
   };
 };
 
-/** 別的分頁還留著「復原」 */
+/** 別的分頁還留著「復原」：拿著鎖的比這個分頁自己的還多 */
 const undoingElsewhere = async () => {
-  if (undoing) return false;
   const locks = await navigator.locks?.query();
-  return !!locks?.held?.some((lock) => lock.name === UNDO_LOCK);
+  const held = locks?.held?.filter((lock) => lock.name === UNDO_LOCK) ?? [];
+  return held.length > undoing;
 };
 
 const purge = async (only?: string[]) => {

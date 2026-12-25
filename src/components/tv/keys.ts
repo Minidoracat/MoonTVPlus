@@ -160,6 +160,7 @@ let lastContent: HTMLElement | null = null;
 const inMenu = (el: Element) => Boolean(el.closest('[data-tv-menu]'));
 
 const firstOf = (list: HTMLElement[]) =>
+  list.find((el) => el.matches('[data-tv-first]')) ??
   list.find((el) => el.closest('[data-tv-first]')) ??
   list.find((el) => !inMenu(el)) ??
   list.find((el) => el.getAttribute('aria-current')) ??

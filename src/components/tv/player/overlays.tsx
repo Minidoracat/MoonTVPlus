@@ -127,7 +127,7 @@ export function TVFail({
       <div className='ui-tv-ask' role='alertdialog' aria-label={title}>
         <h2>{title}</h2>
         <p>{text}</p>
-        <div className='ui-tv-btns' data-tv-row>
+        <div className='ui-tv-btns' data-tv-row data-tv-first>
           {children}
         </div>
       </div>

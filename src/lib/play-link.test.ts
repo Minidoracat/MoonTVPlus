@@ -80,6 +80,7 @@ describe('看到哪裡', () => {
 
   it('只播了幾十秒廣告就結束的不算看完，短劇一集本來就短才算', () => {
     const ad = { ...record, play_time: 56, total_time: 60 };
+    expect(recordProgress(ad).left).toBe('看到 1 分鐘');
     expect(resumeSpot(ad)).toEqual({ done: false, index: 7, at: 0 });
     expect(resumeSpot({ ...ad, is_duanju: true })).toEqual({
       done: true,

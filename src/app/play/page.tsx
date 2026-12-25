@@ -2312,8 +2312,9 @@ function PlayPageClient() {
 
   // 用于记录是否需要在播放器 ready 后跳转到指定进度
   const resumeTimeRef = useRef<number | null>(null);
-  // 這條線路沒有原本那一集、先播別集時，記著原本看到哪裡：紀錄不能被蓋掉，換回去還要接著播
-  const keptSpotRef = useRef<Spot | null>(null);
+  // 這條線路沒有原本那一集、先播別集時，記著原本看到哪裡：紀錄不能被蓋掉，換回去還要接著播。
+  // from 是紀錄還放在哪個來源底下
+  const keptSpotRef = useRef<(Spot & { from?: [string, string] }) | null>(null);
   // 切换鸿蒙 HLS 内核时，同时恢复切换前的播放/暂停状态。
   const resumePlayingAfterHlsModeSwitchRef = useRef<boolean | null>(null);
   // 播放记录跳转按钮状态
@@ -6405,12 +6406,17 @@ function PlayPageClient() {
         searchType,
       });
 
-      // 尝试跳转到当前正在播放的集数；線路集數不夠先播別集時，要找的是原本那一集
-      const kept = keptSpotRef.current;
-      const previousEpisodeIndex = kept?.index ?? currentEpisodeIndexRef.current;
-      const previousSource = currentSourceRef.current;
-      const previousId = currentIdRef.current;
-      let targetIndex = previousEpisodeIndex;
+      // 尝试跳转到当前正在播放的集数；集數不夠就先播別集，原本看到哪裡不能蓋掉
+      const spot = keptSpotRef.current ?? {
+        index: currentEpisodeIndexRef.current,
+        at: currentPlayTime,
+      };
+      const land = landOn(newDetail.episodes.length, spot);
+      const targetIndex = land.index;
+      const [previousSource, previousId] = keptSpotRef.current?.from ?? [
+        currentSourceRef.current,
+        currentIdRef.current,
+      ];
 
       // 如果新源的集数跟旧源的集数不一致，清除当前剧集的所有弹幕缓存
       const oldEpisodeCount = detail?.episodes?.length || 0;
@@ -6423,20 +6429,14 @@ function PlayPageClient() {
         });
       }
 
-      // 如果当前集数超出新源的范围，则跳转到第一集
-      if (!newDetail.episodes || targetIndex >= newDetail.episodes.length) {
-        targetIndex = 0;
-      }
-
-      const isSameEpisodeSwitch = targetIndex === previousEpisodeIndex;
-      const resumeTime = isSameEpisodeSwitch
-        ? await getSourceSwitchResumeTime(previousEpisodeIndex, kept?.at ?? currentPlayTime)
-        : loadLocalEpisodeProgress(
-            newEpisodeProgressContentKey,
-            targetIndex
-          );
+      const resumeTime = land.kept
+        ? loadLocalEpisodeProgress(newEpisodeProgressContentKey, targetIndex)
+        : await getSourceSwitchResumeTime(targetIndex, spot.at);
       resumeTimeRef.current = resumeTime;
-      keptSpotRef.current = null;
+      keptSpotRef.current = land.kept && {
+        ...land.kept,
+        from: [previousSource, previousId],
+      };
 
       // 更新URL参数（不刷新页面）
       const { year, title, activeLine } = newDetail;
@@ -6479,7 +6479,7 @@ function PlayPageClient() {
       setCorrectedDesc(finalDesc);
       setVideoDoubanId(newDetail.douban_id || 0);
 
-      if (isSameEpisodeSwitch && resumeTime && resumeTime > 1) {
+      if (!land.kept && resumeTime && resumeTime > 1) {
         const currentDuration = artPlayerRef.current?.duration || 0;
         saveLocalEpisodeProgress(
           newEpisodeProgressContentKey,
@@ -6546,6 +6546,8 @@ function PlayPageClient() {
       switchedToastRef.current = `已換成${spaced(
         newDetail.source_name || newSource
       )}${
+        land.kept ? `，${fewerText(newDetail.episodes.length, targetIndex)}` : ''
+      }${
         resumeTime && resumeTime > 1 ? `，從 ${clock(resumeTime)} 接著播` : ''
       }`;
       await persistTVBoxPlaybackLine(newDetail, targetIndex);
@@ -9904,10 +9906,14 @@ function PlayPageClient() {
     }
     // 還沒讀到影片時設的是「從哪裡開始」；不先設，重新連的時候會被當成播不出來
     art.video.currentTime = currentTime;
-    art.once('video:loadedmetadata', () => {
+    const goBack = () => {
+      if (art.option.url !== from) return;
       art.currentTime = currentTime;
       if (playing) art.play().catch(() => undefined);
-    });
+    };
+    // 換回來之後，播放器一秒後可能又自己連一次，那次也要回到同一秒
+    art.on('video:loadedmetadata', goBack);
+    window.setTimeout(() => art.off('video:loadedmetadata', goBack), 3000);
     toast('這個清晰度播不出來，換回原本的了', { bad: true });
     return false;
   };

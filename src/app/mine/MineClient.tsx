@@ -29,6 +29,7 @@ import {
   searchHref,
   SPECIAL_SOURCE_PATH,
 } from '@/lib/special-source.client';
+import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import type { DoubanItem } from '@/lib/types';
 import { base58Decode } from '@/lib/utils';
 import {
@@ -37,6 +38,7 @@ import {
   useFavorites,
   usePlayRecords,
 } from '@/hooks/useMine';
+import { fixedFilm, fixKey, useTitleFix } from '@/hooks/useTitleFix';
 
 import PageLayout, { Zone } from '@/components/PageLayout';
 import {
@@ -373,6 +375,80 @@ const useAdded = () => {
   return added;
 };
 
+function FavoriteCard({
+  favorite,
+  records,
+  added,
+  picked,
+  onPick,
+}: {
+  favorite: SavedFavorite;
+  records: SavedRecord[] | null;
+  /** 通知裡說多了幾集 */
+  added?: number;
+} & PickProps) {
+  const { key, total_episodes: total } = favorite;
+  const film = savedFilm(key, favorite);
+  const fix = useTitleFix(fixKey(film));
+  const title = fix?.title || favorite.title;
+  const cover = fix?.posterPath
+    ? getTMDBImageUrl(fix.posterPath)
+    : favorite.cover;
+  // 換過正確的片，看到第幾集要認換過的那部；收藏時記的總集數是原本那部的
+  const fixed = fixedFilm(film, fix);
+  const { type } = fixed ?? film;
+  const record = findSaved(records, fixed ?? film);
+  const invalid = favorite.is_invalid;
+  let meta = '電影';
+  if (type === 'tv') {
+    if (record) meta = `看到第 ${record.index} 集`;
+    else if (total && !fixed) {
+      meta = `${favorite.is_completed ? '全' : '更新到第'} ${total} 集`;
+    } else meta = '劇集';
+  }
+  if (invalid) meta = picked ? '來源沒了' : '按一下重新找';
+  if (picked) {
+    return (
+      <label className='ui-pc ui-fb-p'>
+        <Pic src={cover}>
+          <CheckBox {...{ item: favorite, name: title, picked, onPick }} />
+        </Pic>
+        <span className='ui-tx'>
+          <b>{title}</b>
+          <small className='ui-num'>{meta}</small>
+        </span>
+      </label>
+    );
+  }
+  if (invalid) {
+    return (
+      <Poster
+        name={title}
+        src={cover}
+        href={searchHref(favorite.search_title || title)}
+        flag='來源沒了'
+        meta={meta}
+      />
+    );
+  }
+  return (
+    <VideoCard
+      from='favorite'
+      {...splitKey(key)}
+      title={favorite.title}
+      poster={favorite.cover}
+      year={favorite.year}
+      type={film.type}
+      query={favorite.search_title}
+      source_name={favorite.source_name}
+      episodes={total}
+      currentEpisode={record?.index}
+      newEpisodes={record ? record.new_episodes : added}
+      posterCaption={meta}
+    />
+  );
+}
+
 function Favorites({
   favorites,
   records,
@@ -398,64 +474,6 @@ function Favorites({
   const shown = chosen?.[2] ?? favorites;
   const films = shown.filter((item) => item.origin !== 'live');
   const channels = shown.filter((item) => item.origin === 'live');
-
-  const card = (favorite: SavedFavorite) => {
-    const { key, title, cover, total_episodes: total } = favorite;
-    const film = savedFilm(key, favorite);
-    const series = film.type === 'tv';
-    const record = findSaved(records, film);
-    const invalid = favorite.is_invalid;
-    let meta = '電影';
-    if (series) {
-      if (record) meta = `看到第 ${record.index} 集`;
-      else if (total) {
-        meta = `${favorite.is_completed ? '全' : '更新到第'} ${total} 集`;
-      } else meta = '劇集';
-    }
-    if (invalid) meta = picked ? '來源沒了' : '按一下重新找';
-    if (picked) {
-      return (
-        <label key={key} className='ui-pc ui-fb-p'>
-          <Pic src={cover}>
-            <CheckBox {...{ item: favorite, name: title, picked, onPick }} />
-          </Pic>
-          <span className='ui-tx'>
-            <b>{title}</b>
-            <small className='ui-num'>{meta}</small>
-          </span>
-        </label>
-      );
-    }
-    if (invalid) {
-      return (
-        <Poster
-          key={key}
-          name={title}
-          src={cover}
-          href={searchHref(favorite.search_title || title)}
-          flag='來源沒了'
-          meta={meta}
-        />
-      );
-    }
-    return (
-      <VideoCard
-        key={key}
-        from='favorite'
-        {...splitKey(key)}
-        title={title}
-        poster={cover}
-        year={favorite.year}
-        type={film.type}
-        query={favorite.search_title}
-        source_name={favorite.source_name}
-        episodes={total}
-        currentEpisode={record?.index}
-        newEpisodes={record ? record.new_episodes : added[key]}
-        posterCaption={meta}
-      />
-    );
-  };
 
   const channel = (favorite: SavedFavorite) => {
     const { key, title, cover, source_name } = favorite;
@@ -485,7 +503,17 @@ function Favorites({
 
   const list = (
     <>
-      {films.length > 0 && <div className='ui-grid'>{films.map(card)}</div>}
+      {films.length > 0 && (
+        <div className='ui-grid'>
+          {films.map((favorite) => (
+            <FavoriteCard
+              key={favorite.key}
+              {...{ favorite, records, picked, onPick }}
+              added={added[favorite.key]}
+            />
+          ))}
+        </div>
+      )}
       {channels.length > 0 && (
         <Sec title='直播頻道'>
           <div className='ui-fb-3'>{channels.map(channel)}</div>

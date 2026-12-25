@@ -1043,6 +1043,15 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
 }
 
 /**
+ * 來源沒寫是短劇的，一般播放頁和電視版認不出來就不會說。伺服器是整筆換掉，
+ * 不沿用上一筆的標記，下次就回不到直式播放頁
+ */
+const keepDuanju = (record: PlayRecord, previous?: PlayRecord): PlayRecord =>
+  previous?.is_duanju && record.is_duanju === undefined
+    ? { ...record, is_duanju: true }
+    : record;
+
+/**
  * 保存播放记录。
  * 数据库存储模式下使用乐观更新：先更新缓存（立即生效），再异步同步到数据库。
  * restore 是把剛移除的放回來：先確定伺服器存好了才放回清單，沒存成功就丟出錯誤。
@@ -1058,11 +1067,7 @@ export async function savePlayRecord(
   if (source.startsWith('tvbox:') && !record.line && previous?.line) {
     record = { ...record, line: previous.line };
   }
-  // 來源沒寫是短劇的，一般播放頁和電視版認不出來就不會說。伺服器是整筆換掉，
-  // 不沿用上一筆的標記，下次就回不到直式播放頁
-  if (previous?.is_duanju && record.is_duanju === undefined) {
-    record = { ...record, is_duanju: true };
-  }
+  record = keepDuanju(record, previous);
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
@@ -1268,6 +1273,7 @@ export async function migratePlayRecord(
     await savePlayRecord(toSource, toId, record);
     return;
   }
+  record = keepDuanju(record, getCachedPlayRecordsSnapshotRaw()[fromKey]);
 
   if (STORAGE_TYPE !== 'localstorage') {
     const cachedRecords = {

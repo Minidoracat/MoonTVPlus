@@ -454,7 +454,10 @@ function DuanjuPlayClient() {
             const rec = records[generateStorageKey(data.source, data.id)];
             if (rec && rec.index >= 1 && rec.index <= data.episodes.length) {
               // 看完的接下一集，和卡片、選單上寫的一樣
-              const spot = resumeSpot(rec, data.episodes.length);
+              const spot = resumeSpot(
+                { ...rec, is_duanju: true },
+                data.episodes.length
+              );
               startIndex = spot.index;
               // 全局记录也可能停在结尾附近，同样按「看完」规则从头开始
               startTime = spot.done

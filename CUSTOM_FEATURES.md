@@ -519,7 +519,8 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - **後台存檔只送自己改的那一段**：`PATCH /api/admin/config`、`/api/admin/site` 會把收到的欄位併到資料庫現在的設定上。上游是 `POST` 送整份（`{ ...config, … }`），
   那是頁面打開時的舊快照，會把別的分頁、別人後來存的蓋回去，合併時要拿掉。`SiteConfig`、`OPDSConfig` 分給好幾頁存，伺服器多併一層；新的設定段若也分給不只一頁，要比照加。
   兩種送法不可併成一種：換版時還開著的舊頁送整份 `POST`，新版回 409 請他重新整理；新頁碰到舊版伺服器時，`PATCH` 沒人接，不會被當成整份、清掉整站設定
-- **存設定一律走 `db.saveAdminConfig`**，不要直接呼叫 storage 的 `setAdminConfig`（上游的郵件、Telegram 是這樣寫的）。讀不到資料庫時 `getConfig()` 給的是臨時預設值，記號跟著它走、複製過也在，`saveAdminConfig` 看到就丟錯；存進去等於把整站設定清掉
+- **存設定一律走 `db.saveAdminConfig`**，不要直接呼叫 storage 的 `setAdminConfig`（上游的郵件、Telegram 是這樣寫的）。讀不到資料庫時 `getConfig()` 給的是臨時預設值，記號跟著它走、複製過也在，`saveAdminConfig` 看到就丟錯；存進去等於把整站設定清掉。
+  這要靠各家資料庫「讀不到就丟錯、真的沒有才回空的」：上游的 D1、Postgres 是兩種都回空的，已改（`src/lib/sql.db.test.ts`）
 - **記憶體裡的設定換內容、不換物件**（`src/lib/config.ts` 的 `setCachedConfig`）：抓頻道、掃影片庫會拿著同一個物件做好幾分鐘才存，換成新物件的話，它們會把舊的那份存回去。
   存失敗時 `saveAdminConfig` 會清掉記憶體，沒存成功的改動才不會跟著下一次存進去（`src/lib/config-save.test.ts`）
 - **`server.js` 的 `net.setDefaultAutoSelectFamilyAttemptTimeout(1000)` 不可拿掉**：Node 24 連外時每個位址只等 250 毫秒，TMDB 常常要 300 毫秒，會變成「片庫連不上」
@@ -562,7 +563,7 @@ pnpm typecheck && pnpm test -- src/lib/title-alias.test.ts src/lib/search-title-
 # 新介面必跑：返回鍵與面板、連載章節過濾、觀影室登入與保密、配色對比、詳情的播放鈕、書庫帳密、找設定
 pnpm test -- src/lib/layers.test.tsx src/lib/layers.reload.test.ts src/app/books/read/chapter-html.test.ts src/worker/watch-room-hub.test.ts src/styles/palettes.test.ts src/components/DetailPanel.test.tsx src/app/api/books/sources/route.test.ts src/lib/server/book-fetch.test.ts src/components/admin/find-index.test.ts src/components/TraditionalChineseProvider.test.tsx --runInBand
 # 後台存檔、看到哪一集、下載
-pnpm test -- src/app/api/admin/config/route.test.ts src/lib/config-save.test.ts src/lib/play-link.test.ts src/lib/film.test.ts src/lib/downloads.test.ts src/app/tv/play/play.test.tsx --runInBand
+pnpm test -- src/app/api/admin/config/route.test.ts src/lib/config-save.test.ts src/lib/play-link.test.ts src/lib/film.test.ts src/lib/downloads.test.ts src/lib/sql.db.test.ts src/app/tv/play/play.test.tsx --runInBand
 ```
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，

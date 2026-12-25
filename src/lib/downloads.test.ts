@@ -4,6 +4,7 @@ import {
   dayText,
   exportName,
   groupByVideo,
+  holdUndo,
   leftText,
   markRemoved,
   purgeRemoved,
@@ -146,6 +147,20 @@ describe('刪除下載', () => {
     expect(left()).toEqual(['a1']);
     query.mockResolvedValue({ held: [] });
     expect(await purgeRemoved()).toEqual({ gone: 1, left: [] });
+    Reflect.deleteProperty(navigator, 'locks');
+  });
+
+  it('兩個分頁都留著「復原」時也不清；只剩自己的才先刪掉空出位子', async () => {
+    add('a1', 'indexeddb');
+    markRemoved(['a1']);
+    const lock = { name: 'downloads-undo' };
+    const query = jest.fn().mockResolvedValue({ held: [lock, lock] });
+    Object.assign(navigator, { locks: { query, request: jest.fn() } });
+    const over = holdUndo();
+    expect(await purgeRemoved()).toEqual({ gone: 0, left: [] });
+    query.mockResolvedValue({ held: [lock] });
+    expect(await purgeRemoved()).toEqual({ gone: 1, left: [] });
+    over();
     Reflect.deleteProperty(navigator, 'locks');
   });
 

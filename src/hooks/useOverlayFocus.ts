@@ -44,8 +44,11 @@ export function useOverlayFocus(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
         )
       );
-      // 只在手機或只在電腦出現的按鈕，藏著也找得到，但是接不到焦點
-      const seen = all.find((el) => el.getClientRects().length > 0) ?? all[0];
+      // 只在手機或只在電腦出現的按鈕，藏著也找得到，但是接不到焦點；按不下去的也是
+      const seen =
+        all.find(
+          (el) => el.getClientRects().length > 0 && !el.matches(':disabled')
+        ) ?? all[0];
       seen?.focus({ preventScroll: true });
     }
 

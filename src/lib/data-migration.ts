@@ -22,8 +22,12 @@ export const writePersonal = async (username: string, personal: Personal) => {
   const { email, emailNotifications, localSettings } = personal;
   const storage = getStorage();
   if (email) await storage.setUserEmail?.(username, email);
-  if (emailNotifications) {
-    await storage.setEmailNotificationPreference?.(username, true);
+  // 「不要寄」也要寫回去：SQL 那幾種資料庫沒寫就是要寄
+  if (emailNotifications !== undefined) {
+    await storage.setEmailNotificationPreference?.(
+      username,
+      emailNotifications
+    );
   }
   if (localSettings?.payload) {
     await db.setUserLocalSettings(

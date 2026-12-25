@@ -364,8 +364,10 @@ const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
     // 等詢問框退掉它多放的那筆瀏覽紀錄，不然離開會被它吃掉；
     // 也等畫面更新完，才知道有沒有存成功，沒成功就留在這一頁
     await new Promise((resolve) => window.setTimeout(resolve, 100));
-    if (answer === 'other' || (answer && !latest.current.dirty)) leave();
-    else setAsking(false);
+    if (answer === 'other' || (answer && !latest.current.dirty)) {
+      leaving.current = true;
+      leave();
+    } else setAsking(false);
   };
   const askRef = useRef(ask);
   askRef.current = ask;
@@ -389,10 +391,7 @@ const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
       event.preventDefault();
       event.stopPropagation();
       // 再按一次原本那個連結：「返回」退一頁，和別的連結不一樣
-      void askRef.current(() => {
-        leaving.current = true;
-        link.click();
-      });
+      void askRef.current(() => link.click());
     };
     const onUnload = (event: BeforeUnloadEvent) => {
       if (!leaving.current) event.preventDefault();

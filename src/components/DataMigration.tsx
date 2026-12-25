@@ -84,7 +84,8 @@ const DataMigration = ({
   );
   const [result, setResult] = useState<{
     importedUsers: number;
-    failedUsers: string[];
+    /** 網站換回舊版時，伺服器不會給 */
+    failedUsers?: string[];
     importedMangaData: boolean;
     importedBookData: boolean;
     timestamp: string;
@@ -338,7 +339,7 @@ const DataMigration = ({
             </Btn>
           }
         >
-          {result.failedUsers.length > 0 && (
+          {!!result.failedUsers?.length && (
             <Note
               kind='bad'
               title={`有 ${result.failedUsers.length} 個人沒有匯入完整`}

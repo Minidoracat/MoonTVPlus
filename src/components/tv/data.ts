@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { splitKey } from '@/lib/film';
+
 export interface TVItem {
   id: string;
   title: string;
@@ -44,9 +46,7 @@ export const savedHref = (
     ...item
   }: { key: string; title: string; year?: string; origin?: string }
 ) => {
-  const split = key.indexOf('+');
-  const source = key.slice(0, split);
-  const id = key.slice(split + 1);
+  const { source, id } = splitKey(key);
   if (item.origin === 'live') {
     return `/tv/live/play?${new URLSearchParams({
       source: source.replace(/^live_/, ''),

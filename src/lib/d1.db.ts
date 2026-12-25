@@ -1795,7 +1795,7 @@ export class D1Storage implements IStorage {
       return user ? (user.password_hash as string) : null;
     } catch (err) {
       console.error('D1Storage.getUserPasswordHash error:', err);
-      return null;
+      throw err;
     }
   }
 
@@ -1865,7 +1865,7 @@ export class D1Storage implements IStorage {
       return result?.email as string | null;
     } catch (err) {
       console.error('D1Storage.getUserEmail error:', err);
-      return null;
+      throw err;
     }
   }
 
@@ -1894,7 +1894,7 @@ export class D1Storage implements IStorage {
       return result?.email_notifications === 1;
     } catch (err) {
       console.error('D1Storage.getEmailNotificationPreference error:', err);
-      return true; // 默认开启
+      throw err;
     }
   }
 
@@ -3371,7 +3371,8 @@ export class D1Storage implements IStorage {
       return JSON.parse(result.config as string);
     } catch (err) {
       console.error('D1Storage.getAdminConfig error:', err);
-      return null;
+      // 回 null 會被當成「還沒有設定」，拿預設值蓋掉真的設定
+      throw err;
     }
   }
 
@@ -3416,7 +3417,7 @@ export class D1Storage implements IStorage {
       };
     } catch (err) {
       console.error('D1Storage.getUserLocalSettings error:', err);
-      return null;
+      throw err;
     }
   }
 

@@ -81,11 +81,11 @@ export const recordProgress = (record: PlayRecord) => {
   const { play_time: at, total_time: total } = record;
   const progress = total > 0 ? Math.min(1, at / total) : 0;
   let left = `看到 ${Math.max(1, Math.floor(at / 60))} 分鐘`;
-  if (total > 0) {
+  if (isWatched(at, total)) {
     // 來源這次只給了廣告的話，播完那幾十秒不算看完這一集
-    const done =
-      isWatched(at, total) && (record.is_duanju || !isTooShort(total));
-    left = done ? '看完了' : `還有 ${Math.ceil((total - at) / 60)} 分鐘`;
+    if (record.is_duanju || !isTooShort(total)) left = '看完了';
+  } else if (total > 0) {
+    left = `還有 ${Math.ceil((total - at) / 60)} 分鐘`;
   }
   return {
     episode: record.total_episodes > 1 ? `第 ${record.index} 集` : '',

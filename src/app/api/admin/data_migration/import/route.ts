@@ -17,6 +17,8 @@ export const runtime = 'nodejs';
 const gunzipAsync = promisify(gunzip);
 
 export async function POST(req: NextRequest) {
+  // 清空之後才失敗，跟前端說資料可能已經沒了（500）；之前失敗的資料都還在（503）
+  let cleared = false;
   try {
     // 检查存储类型
     const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
@@ -147,6 +149,7 @@ export async function POST(req: NextRequest) {
 
     // 开始导入数据 - 先清空现有数据
     updateProgress(username, 'import', 'clearing', 0, 1, '正在清空现有数据...');
+    cleared = true;
     await db.clearAllData();
 
     // 额外清除所有V2用户（clearAllData可能只清除旧版用户）
@@ -547,7 +550,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : '导入失败' },
-      { status: 500 }
+      { status: cleared ? 500 : 503 }
     );
   }
 }

@@ -215,21 +215,21 @@ export const undoRemoved = (ids: string[]) =>
   writeRemoved(readRemoved().filter((id) => !ids.includes(id)));
 
 const UNDO_LOCK = 'downloads-undo';
-/** 這個分頁還有幾批可以復原。自己的這幾批，要空出位子時可以先刪 */
+/** 這個分頁拿著幾把鎖，也就是還有幾批可以復原。自己的這幾批，要空出位子時可以先刪 */
 let undoing = 0;
 
 /** 畫面上還留著「復原」。拿著鎖，別的分頁才知道先不要清；分頁關掉瀏覽器會自己放掉 */
 export const holdUndo = () => {
-  undoing += 1;
   let release!: () => void;
   const over = new Promise<void>((done) => {
     release = done;
   });
-  void navigator.locks?.request(UNDO_LOCK, { mode: 'shared' }, () => over);
-  return () => {
+  void navigator.locks?.request(UNDO_LOCK, { mode: 'shared' }, async () => {
+    undoing += 1;
+    await over;
     undoing -= 1;
-    release();
-  };
+  });
+  return release;
 };
 
 /** 別的分頁還留著「復原」：拿著鎖的比這個分頁自己的還多 */

@@ -2428,6 +2428,12 @@ function PlayPageClient() {
   const failedSourcesRef = useRef(new Set<string>());
   /** 正在換清晰度時，影片讀不出來就叫它 */
   const qualityFailedRef = useRef<(() => void) | null>(null);
+  // 開始換清晰度之前放的網址和秒數。連著換幾個都播不出來時，要回到最早能播的那個
+  const qualityBaseRef = useRef<{
+    url: string;
+    at: number;
+    playing: boolean;
+  } | null>(null);
   // 保存优选时的测速结果，避免EpisodeSelector重复测速
   const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
     Map<string, SourceVideoInfo>
@@ -6247,6 +6253,15 @@ function PlayPageClient() {
     }
   }, [detail, currentEpisodeIndex]);
 
+  /** 看到哪裡；影片還沒讀到的話，就是等一下要從哪裡接 */
+  const currentSpot = (): Spot => {
+    const at = artPlayerRef.current?.currentTime || 0;
+    return {
+      index: currentEpisodeIndexRef.current,
+      at: at > 1 ? at : resumeTimeRef.current ?? 0,
+    };
+  };
+
   const getSourceSwitchResumeTime = async (
     episodeIndex: number,
     currentPlayTime: number
@@ -6325,8 +6340,8 @@ function PlayPageClient() {
       proxyAttemptedRef.current = false;
 
       // 记录当前播放进度（仅在同一集数切换时恢复）
-      const currentPlayTime = artPlayerRef.current?.currentTime || 0;
-      console.log('换源前当前播放时间:', currentPlayTime);
+      const kept = keptSpotRef.current;
+      const spot = kept ?? currentSpot();
 
       let newDetail: SearchResult | undefined = availableSources.find(
         (source) => source.source === newSource && source.id === newId
@@ -6407,13 +6422,9 @@ function PlayPageClient() {
       });
 
       // 尝试跳转到当前正在播放的集数；集數不夠就先播別集，原本看到哪裡不能蓋掉
-      const spot = keptSpotRef.current ?? {
-        index: currentEpisodeIndexRef.current,
-        at: currentPlayTime,
-      };
       const land = landOn(newDetail.episodes.length, spot);
       const targetIndex = land.index;
-      const [previousSource, previousId] = keptSpotRef.current?.from ?? [
+      const [previousSource, previousId] = kept?.from ?? [
         currentSourceRef.current,
         currentIdRef.current,
       ];
@@ -6480,7 +6491,8 @@ function PlayPageClient() {
       setVideoDoubanId(newDetail.douban_id || 0);
 
       if (!land.kept && resumeTime && resumeTime > 1) {
-        const currentDuration = artPlayerRef.current?.duration || 0;
+        // 換回原本那一集時，播放器裡還是別集，長度不能拿來用
+        const currentDuration = kept ? 0 : artPlayerRef.current?.duration || 0;
         saveLocalEpisodeProgress(
           newEpisodeProgressContentKey,
           targetIndex,
@@ -6625,15 +6637,9 @@ function PlayPageClient() {
         episodes_titles: lineInfo.episodes_titles,
       };
 
-      const currentPlayTime = artPlayerRef.current?.currentTime || 0;
+      const kept = keptSpotRef.current;
       // 按序号保持集号
-      const land = landOn(
-        lineInfo.episodes.length,
-        keptSpotRef.current ?? {
-          index: currentEpisodeIndexRef.current,
-          at: currentPlayTime,
-        }
-      );
+      const land = landOn(lineInfo.episodes.length, kept ?? currentSpot());
       const targetIndex = land.index;
       // 和换源一样记住当前进度：同集号就续播当前位置，换了集号就退回本地单集进度。
       // 还要走一遍切集的准备（保存单集进度、显示加载、恢复音量倍速），
@@ -6650,19 +6656,24 @@ function PlayPageClient() {
       // 立即把线路写进播放记录：选集沿用原记录，只换线路
       try {
         const allRecords = await getAllPlayRecords();
-        const existing = allRecords[generateStorageKey(source, id)];
-        if (!land.kept) await savePlayRecord(source, id, {
+        // 先播別集的時候沒有存過紀錄，紀錄還在換過來之前的那個來源
+        const [fromSource, fromId] = kept?.from ?? [source, id];
+        const existing = allRecords[generateStorageKey(fromSource, fromId)];
+        if (!land.kept) await migratePlayRecord(fromSource, fromId, source, id, {
           ...(existing || {
             title: target.title || videoTitleRef.current,
-            source_name: target.source_name || '',
             year: target.year || '',
             cover: target.poster || '',
             index: targetIndex + 1,
             total_episodes: lineInfo.episodes.length,
-            play_time: Math.max(0, Math.floor(currentPlayTime)),
-            total_time: Math.floor(artPlayerRef.current?.duration || 0),
+            play_time: 0,
+            total_time: kept
+              ? 0
+              : Math.floor(artPlayerRef.current?.duration || 0),
             search_title: searchTitle,
           }),
+          ...(land.startTime ? { play_time: Math.floor(land.startTime) } : {}),
+          source_name: target.source_name || existing?.source_name || '',
           index: targetIndex + 1,
           total_episodes: lineInfo.episodes.length,
           save_time: Date.now(),
@@ -9609,6 +9620,7 @@ function PlayPageClient() {
   useEffect(() => {
     setResumeAt(null);
     qualityFailedRef.current = null;
+    qualityBaseRef.current = null;
   }, [currentEpisodeIndex, videoUrl, playerArt]);
 
   useEffect(() => {
@@ -9880,8 +9892,11 @@ function PlayPageClient() {
   const changeQuality = async (url: string) => {
     const art = artPlayerRef.current;
     if (!art) return false;
-    const { playing, currentTime } = art;
-    const from = art.option.url;
+    const base = (qualityBaseRef.current ??= {
+      url: art.option.url,
+      at: art.currentTime,
+      playing: art.playing,
+    });
     const stopped = new Promise<'hls'>((resolve) => {
       qualityFailedRef.current = () => resolve('hls');
     });
@@ -9896,24 +9911,32 @@ function PlayPageClient() {
     // 等的時候又換了集、來源或別的清晰度，這次就不用管了
     if (qualityFailedRef.current !== mine) return true;
     qualityFailedRef.current = null;
-    if (!failed) return true;
+    if (!failed) {
+      qualityBaseRef.current = null;
+      return true;
+    }
+    // 換成檔案的，播放器一秒後會自己用這個網址重新連
+    art.option.url = base.url;
     if (failed === 'hls') {
       setVideoError(null);
-      art.url = from;
-    } else {
-      // 播放器一秒後會自己用這個網址重新連
-      art.option.url = from;
+      art.url = base.url;
     }
     // 還沒讀到影片時設的是「從哪裡開始」；不先設，重新連的時候會被當成播不出來
-    art.video.currentTime = currentTime;
+    art.video.currentTime = base.at;
     const goBack = () => {
-      if (art.option.url !== from) return;
-      art.currentTime = currentTime;
-      if (playing) art.play().catch(() => undefined);
+      if (qualityBaseRef.current !== base) return;
+      art.currentTime = base.at;
+      if (base.playing) art.play().catch(() => undefined);
     };
     // 換回來之後，播放器一秒後可能又自己連一次，那次也要回到同一秒
     art.on('video:loadedmetadata', goBack);
-    window.setTimeout(() => art.off('video:loadedmetadata', goBack), 3000);
+    window.setTimeout(() => {
+      art.off('video:loadedmetadata', goBack);
+      // 這幾秒又換了別的清晰度，就等那一次結束
+      if (qualityBaseRef.current === base && !qualityFailedRef.current) {
+        qualityBaseRef.current = null;
+      }
+    }, 3000);
     toast('這個清晰度播不出來，換回原本的了', { bad: true });
     return false;
   };

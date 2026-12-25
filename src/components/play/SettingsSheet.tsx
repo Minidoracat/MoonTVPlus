@@ -309,7 +309,7 @@ function Body({
                   value={quality}
                   onChange={async (url) => {
                     setQuality(url);
-                    if (!(await onQuality(url))) setQuality(quality);
+                    if (!(await onQuality(url))) setQuality(art.option.url);
                   }}
                 />
               )}

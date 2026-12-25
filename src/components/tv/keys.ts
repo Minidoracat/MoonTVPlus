@@ -390,8 +390,12 @@ export const useTVFocus = (root: RefObject<HTMLElement>, ready: boolean) => {
     if (wanted.current === undefined) {
       wanted.current = (cameBack && memory.get(here())) || null;
     }
-    // 出現新的 data-tv-first 就是整個畫面換了，照它的，不找附近的
-    const mark = root.current?.querySelector('[data-tv-first]') ?? null;
+    // 出現新的 data-tv-first 就是整個畫面換了，照它的，不找附近的。標在按鈕上的比標在整排上的優先
+    const page = root.current;
+    const mark =
+      page?.querySelector('a[data-tv-first],button[data-tv-first]') ??
+      page?.querySelector('[data-tv-first]') ??
+      null;
     if (mark && mark !== marked.current) spot.current = undefined;
     marked.current = mark;
     const active = document.activeElement;

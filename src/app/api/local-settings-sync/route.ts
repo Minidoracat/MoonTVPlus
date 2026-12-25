@@ -72,7 +72,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: '云同步已关闭' }, { status: 400 });
   }
 
-  const record = await db.getUserLocalSettings(username);
+  let record: Awaited<ReturnType<typeof db.getUserLocalSettings>>;
+  try {
+    record = await db.getUserLocalSettings(username);
+  } catch (err) {
+    console.error('读取云端设置失败:', err);
+    return NextResponse.json(
+      { error: '读取失败，请稍后重试' },
+      { status: 500 }
+    );
+  }
   if (!record) {
     return NextResponse.json({ payload: null, updatedAt: null });
   }

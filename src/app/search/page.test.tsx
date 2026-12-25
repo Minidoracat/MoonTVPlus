@@ -124,6 +124,7 @@ afterEach(() => {
 
 describe('搜尋 OpenCC 按需載入', () => {
   it('功能關閉時不載入 OpenCC，URL query 仍會自動搜尋', async () => {
+    window.localStorage.setItem('searchTraditionalToSimplified', 'false');
     mockSearchParams = new URLSearchParams({ q: '繁體查詢', type: 'video' });
 
     render(<SearchPage />);

@@ -154,9 +154,17 @@ describe('刪除下載', () => {
     add('a1', 'indexeddb');
     markRemoved(['a1']);
     const lock = { name: 'downloads-undo' };
-    const query = jest.fn().mockResolvedValue({ held: [lock, lock] });
-    Object.assign(navigator, { locks: { query, request: jest.fn() } });
+    const query = jest.fn().mockResolvedValue({ held: [lock] });
+    let granted!: () => Promise<void>;
+    const request = jest.fn((_name, _options, hold) => {
+      granted = hold;
+    });
+    Object.assign(navigator, { locks: { query, request } });
     const over = holdUndo();
+    // 自己的還沒拿到，現在拿著的是別的分頁
+    expect(await purgeRemoved()).toEqual({ gone: 0, left: [] });
+    void granted();
+    query.mockResolvedValue({ held: [lock, lock] });
     expect(await purgeRemoved()).toEqual({ gone: 0, left: [] });
     query.mockResolvedValue({ held: [lock] });
     expect(await purgeRemoved()).toEqual({ gone: 1, left: [] });

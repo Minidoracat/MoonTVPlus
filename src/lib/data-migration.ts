@@ -22,8 +22,9 @@ export const writePersonal = async (username: string, personal: Personal) => {
   const { email, emailNotifications, localSettings } = personal;
   const storage = getStorage();
   if (email) await storage.setUserEmail?.(username, email);
-  // 「不要寄」也要寫回去：SQL 那幾種資料庫沒寫就是要寄
-  if (emailNotifications !== undefined) {
+  // 「不要寄」也要寫回去：SQL 那幾種資料庫沒寫就是要寄。
+  // 沒有信箱的不寫：資料庫裡本來沒有這個人時，讀到的也是「不要寄」
+  if (emailNotifications || (email && emailNotifications === false)) {
     await storage.setEmailNotificationPreference?.(
       username,
       emailNotifications

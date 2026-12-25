@@ -77,6 +77,7 @@ import SearchResultFilter, {
   PickedFilters,
 } from '@/components/SearchResultFilter';
 import SearchSuggestions from '@/components/SearchSuggestions';
+import { readSetting } from '@/components/settings/settings';
 import {
   Btn,
   Empty,
@@ -330,12 +331,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   };
 
   const convertSearchText = async (text: string) => {
-    if (
-      typeof window === 'undefined' ||
-      localStorage.getItem('searchTraditionalToSimplified') !== 'true'
-    ) {
-      return text;
-    }
+    // 第一次用的裝置還沒寫進設定，照預設值算；不然返回時轉換後的字不一樣，會重找一次
+    if (readSetting('searchTraditionalToSimplified') !== 'true') return text;
 
     try {
       const converter = await loadTraditionalToSimplifiedConverter();

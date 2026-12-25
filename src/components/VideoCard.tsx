@@ -296,6 +296,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       play_time: props.playTime ?? 0,
       total_time: props.totalTime ?? 0,
       origin,
+      is_duanju: props.isDuanju,
     });
     if (horizontal && !live) facts = [progress.episode, progress.left];
 

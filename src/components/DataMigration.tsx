@@ -157,7 +157,7 @@ const DataMigration = ({
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         const why = data.error || `伺服器回應 ${response.status}`;
-        // 檢查檔案、密碼和解壓縮都在清空之前，這幾種錯誤時現在的資料還在
+        // 這幾種都是還沒清空就停下來，現在的資料還在
         const broken = /unexpected end of file|incorrect|invalid/i.test(why);
         safe = [400, 401, 403, 503].includes(response.status) || broken;
         throw new Error(

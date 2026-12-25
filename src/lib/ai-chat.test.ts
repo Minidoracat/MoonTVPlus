@@ -1,6 +1,7 @@
 import {
   chatProblem,
   eventReader,
+  filmIn,
   mentioned,
   splitAnswer,
   toMarkdown,
@@ -87,6 +88,13 @@ describe('AI 回答', () => {
     expect(toMarkdown('[影評](https://a.tw)', true)).toBe(
       '[影評](https://a.tw)'
     );
+  });
+
+  it('片名連結讀得回片名，壞掉的編碼和別的連結都不算', () => {
+    const [, href] = toMarkdown('《100% 甲(上)》', true).split('](');
+    expect(filmIn(href.slice(0, -1))).toBe('100% 甲(上)');
+    expect(filmIn('#film=%FF')).toBe('');
+    expect(filmIn('/admin?s=ai')).toBe('');
   });
 
   it('查資料的進度和失敗原因說得出來', () => {

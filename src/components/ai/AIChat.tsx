@@ -1,11 +1,18 @@
 'use client';
 
 import clsx from 'clsx';
-import { Check, LoaderCircle, RefreshCw, Send, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  LoaderCircle,
+  RefreshCw,
+  Send,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
-  type FormEvent,
   type ReactNode,
   Children,
   memo,
@@ -20,7 +27,7 @@ import '@/styles/ui/play.css';
 import {
   type ChatMessage,
   chatProblem,
-  FILM_HREF,
+  filmIn,
   mentioned,
   splitAnswer,
   toMarkdown,
@@ -136,23 +143,24 @@ function Markdown({
   inline?: boolean;
 }) {
   const components: Components = {
-    a: ({ href = '', children: text }) =>
-      href.startsWith(FILM_HREF) ? (
-        <button
-          type='button'
-          onClick={() =>
-            onOpen?.({
-              title: decodeURIComponent(href.slice(FILM_HREF.length)),
-            })
-          }
-        >
-          {text}
-        </button>
-      ) : (
+    a: ({ href = '', children: text }) => {
+      const title = filmIn(href);
+      if (title && onOpen) {
+        return (
+          <button type='button' onClick={() => onOpen({ title })}>
+            {text}
+          </button>
+        );
+      }
+      // AI 讀過的網頁可能騙它寫出站內網址或別的協定，只有外面的網頁能按
+      return /^https?:\/\//i.test(href) ? (
         <Act href={href} newTab>
           {text}
         </Act>
-      ),
+      ) : (
+        <>{text}</>
+      );
+    },
     // 不自動載入回答裡的外部圖片
     img: ({ alt }) => <>{alt}</>,
     p: ({ children: text }) =>
@@ -285,7 +293,7 @@ const Answer = memo(function Answer({
       )}
       {problem && (
         <Note
-          kind='bad'
+          kind={reason === 'stopped' ? 'info' : 'bad'}
           title={problem.title}
           acts={
             problem.retry &&
@@ -389,8 +397,7 @@ export function AIAsk({
     area.style.height = `${area.scrollHeight}px`;
   }, [text]);
 
-  const send = (event?: FormEvent) => {
-    event?.preventDefault();
+  const send = () => {
     if (streaming) return;
     if (!text.trim()) {
       box.current?.focus();
@@ -401,7 +408,14 @@ export function AIAsk({
   };
 
   return (
-    <form className='ui-pb-in ui-pb-ask' onSubmit={send}>
+    <form
+      className='ui-pb-in ui-pb-ask'
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (streaming) chat.stop();
+        else send();
+      }}
+    >
       <span className='ui-fd-b'>
         <textarea
           ref={box}
@@ -411,7 +425,7 @@ export function AIAsk({
           // 不用 disabled：答完時游標還在這裡，可以直接打下一題
           readOnly={streaming}
           aria-label={label}
-          placeholder={streaming ? '等它答完再問下一題' : label}
+          placeholder={streaming ? '等它答完，或按停止' : label}
           enterKeyHint='send'
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -428,11 +442,17 @@ export function AIAsk({
           }}
         />
       </span>
-      {!streaming && (
-        <Btn type='submit' kind='p' icon={Send}>
-          送出
-        </Btn>
-      )}
+      <Btn
+        type='submit'
+        kind={streaming ? undefined : 'p'}
+        icon={streaming ? Square : Send}
+        onClick={(event) => {
+          // 連點兩下送出，第二下不要變成停止
+          if (event.detail > 1) event.preventDefault();
+        }}
+      >
+        {streaming ? '停止' : '送出'}
+      </Btn>
     </form>
   );
 }

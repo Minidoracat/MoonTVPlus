@@ -74,7 +74,67 @@ describe('貼網址播放', () => {
     });
   });
 
-  it('只有片名時不硬播', () => {
-    expect(parse('夜航燈塔')).toBeNull();
+  it.each([
+    [
+      '前面有別的網址',
+      '來源 https://t.me/x 夸克 https://pan.quark.cn/s/abc 提取碼 1234',
+      'netdisk-quark',
+      'https://pan.quark.cn/s/abc',
+      '1234',
+    ],
+    [
+      '前面夾了內網網址',
+      'http://127.0.0.1:8080/internal pan.baidu.com/s/1',
+      'netdisk-baidu',
+      'https://pan.baidu.com/s/1',
+      '',
+    ],
+    [
+      '兩個網盤各有提取碼',
+      '夸克 https://pan.quark.cn/s/abc 提取码 aaaa\n百度 https://pan.baidu.com/s/1b 提取码 bbbb',
+      'netdisk-baidu',
+      'https://pan.baidu.com/s/1b',
+      'bbbb',
+    ],
+    [
+      '提取碼寫在前面，連結包在括號裡',
+      '提取码：x9y8（https://pan.quark.cn/s/a-b）。',
+      'netdisk-quark',
+      'https://pan.quark.cn/s/a-b',
+      'x9y8',
+    ],
+    [
+      '後面黏著半形標點',
+      '(https://pan.quark.cn/s/abc), 好看',
+      'netdisk-quark',
+      'https://pan.quark.cn/s/abc',
+      '',
+    ],
+  ])('網盤：%s', (_name, text, source, shareUrl, passcode) => {
+    expect(parse(text)).toEqual({ source, data: { shareUrl, passcode } });
+  });
+
+  it.each([
+    ['https://a.tw/a.mp4，很好看', 'https://a.tw/a.mp4'],
+    ['「https://a.tw/a.mp4?x=1」', 'https://a.tw/a.mp4?x=1'],
+    ['(https://a.tw/a.mp4).', 'https://a.tw/a.mp4'],
+    ['https://a.tw/v_(1)', 'https://a.tw/v_(1)'],
+    ['https:// 打錯了 http://nas/v.mkv', 'http://nas/v.mkv'],
+    ['http://192.168.1.5:8080', 'http://192.168.1.5:8080'],
+  ])('影片檔：%s', (text, url) => {
+    expect(parse(text)).toEqual({ source: 'directplay', data: url });
+  });
+
+  it.each([
+    '夜航燈塔',
+    'https://',
+    'https:///a.mp4',
+    'https://，很好看',
+    'https://exam',
+    'https://a.tw:99999/a.mp4',
+    'https://pan.quark.cn/s/',
+    '链接 https://pan.baidu.com/s/（提取码：x9y8）',
+  ])('沒有完整的網址就不硬播：%s', (text) => {
+    expect(parse(text)).toBeNull();
   });
 });

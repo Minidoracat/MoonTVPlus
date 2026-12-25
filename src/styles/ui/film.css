@@ -958,6 +958,16 @@
 .ui-cb {
   cursor: pointer;
 }
+/* 勾選整部的格子：看起來一樣大，手指按得到的範圍放大 */
+.ui-fb summary > .ui-cb {
+  position: relative;
+  z-index: 1;
+}
+.ui-fb summary > .ui-cb::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
 .ui-fb-r .ui-btn {
   flex: none;
 }
@@ -1183,6 +1193,9 @@
 }
 .ui-fb-w0 .ui-btn {
   color: var(--ink);
+}
+.ui-fb-url {
+  overflow-wrap: anywhere;
 }
 .ui-fb-m small > span:not(.ui-num, .ui-bad-t) {
   display: inline-block;

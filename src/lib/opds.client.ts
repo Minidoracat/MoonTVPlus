@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { parseStringPromise } from 'xml2js';
 
-import { getConfig } from './config';
 import {
   BookAcquisitionLink,
   BookCatalogResult,
@@ -12,6 +11,8 @@ import {
   BookSource,
   BookSourceCapabilities,
 } from './book.types';
+import { getConfig } from './config';
+import { fetchBookSource } from './server/book-fetch';
 
 interface ResolvedOPDSConfig {
   enabled: boolean;
@@ -239,29 +240,11 @@ async function resolveOPDSConfig(): Promise<ResolvedOPDSConfig> {
   };
 }
 
-function buildHeaders(source: BookSource): HeadersInit {
-  if (source.authMode === 'basic' && source.username) {
-    return {
-      Authorization: `Basic ${Buffer.from(`${source.username}:${source.password || ''}`).toString('base64')}`,
-    };
-  }
-  if (source.authMode === 'header' && source.headerName && source.headerValue) {
-    return {
-      [source.headerName]: source.headerValue,
-    };
-  }
-  return {};
-}
-
-async function fetchText(url: string, headers: HeadersInit): Promise<string> {
+async function fetchText(source: BookSource, url: string): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
-      headers,
-      signal: controller.signal,
-      cache: 'no-store',
-    });
+    const response = await fetchBookSource(source, url, { signal: controller.signal });
     if (!response.ok) throw new Error(`请求失败: ${response.status}`);
     return await response.text();
   } finally {
@@ -347,7 +330,7 @@ async function resolveSearchTargetUrl(source: BookSource, q: string): Promise<st
   if (!searchLink?.href) throw new Error('该书源不支持搜索');
 
   if ((searchLink.type || '').toLowerCase().includes('opensearchdescription+xml')) {
-    const xml = await fetchText(searchLink.href, buildHeaders(source));
+    const xml = await fetchText(source, searchLink.href);
     const parsed = await parseXmlWithFallback(xml);
     const description = parsed.OpenSearchDescription || parsed['os:OpenSearchDescription'] || parsed['OpenSearchDescription'];
     const urlNodes = asArray(description?.Url || description?.url);
@@ -369,7 +352,7 @@ async function getFeed(source: BookSource, href?: string): Promise<ParsedFeed> {
   const { cacheTTL } = await resolveOPDSConfig();
   if (cached && cached.expiresAt > Date.now()) return cached.data;
 
-  const xml = await fetchText(target, buildHeaders(source));
+  const xml = await fetchText(source, target);
   const data = await parseFeed(xml, target);
   feedCache.set(cacheKey, { data, expiresAt: Date.now() + cacheTTL });
   return data;

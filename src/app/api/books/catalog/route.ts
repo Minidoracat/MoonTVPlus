@@ -18,7 +18,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '缺少 sourceId' }, { status: 400 });
     }
     const result = await bookProvider.getCatalog(sourceId, href);
-    return NextResponse.json(result);
+    // 沒指定分類時 result.href 是書庫設定裡的網址，後面可能接著金鑰，只回對方自己帶來的
+    return NextResponse.json({ ...result, href: href ?? '' });
   } catch (error) {
     return NextResponse.json({ error: (error as Error).message }, { status: 500 });
   }

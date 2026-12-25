@@ -22,7 +22,11 @@ export async function GET(request: NextRequest) {
     const userInfo = await storage.getUserInfoV2?.(authInfo.username);
 
     // 只有管理员和站长可以访问
-    if (!userInfo || (userInfo.role !== 'admin' && userInfo.role !== 'owner')) {
+    if (
+      !userInfo ||
+      userInfo.banned ||
+      (userInfo.role !== 'admin' && userInfo.role !== 'owner')
+    ) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -78,7 +82,11 @@ export async function POST(request: NextRequest) {
     const userInfo = await storage.getUserInfoV2?.(authInfo.username);
 
     // 只有管理员和站长可以访问
-    if (!userInfo || (userInfo.role !== 'admin' && userInfo.role !== 'owner')) {
+    if (
+      !userInfo ||
+      userInfo.banned ||
+      (userInfo.role !== 'admin' && userInfo.role !== 'owner')
+    ) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

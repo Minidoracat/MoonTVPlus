@@ -2,8 +2,15 @@
 
 import clsx from 'clsx';
 import { X } from 'lucide-react';
-import { usePathname } from 'next/navigation';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
+import {
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import { useLayer } from '@/lib/layers';
@@ -176,6 +183,18 @@ export const askBox = (question: Question) =>
 export const confirmBox = async (question: Omit<Question, 'other'>) =>
   (await askBox(question)) === true;
 
+/**
+ * 後台整個是同一個網址，換區只有 ?s=、?p= 變，也算離開。
+ * 其他參數不算：關掉「新增」面板會拿掉 do=new，「繼續編輯」的提示要留著。
+ */
+function AdminLeave({ onLeave }: { onLeave: () => void }) {
+  const params = useSearchParams();
+  const place = `${params.get('s')} ${params.get('p')}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(onLeave, [place]);
+  return null;
+}
+
 /** 提示和確認視窗畫在這裡，根版面放一個就好 */
 export function UiHost() {
   const pathname = usePathname();
@@ -208,9 +227,9 @@ export function UiHost() {
   }, []);
 
   // 換頁後「復原」就不成立了；一般提示（例：已儲存，剛好跟著換頁）照時間消失
-  useEffect(() => {
+  const dropUndo = () =>
     setCurrent((toastNow) => (toastNow?.onAct ? null : toastNow));
-  }, [pathname]);
+  useEffect(dropUndo, [pathname]);
 
   useEffect(() => () => current?.onClose?.(), [current]);
 
@@ -226,6 +245,12 @@ export function UiHost() {
   const stays = current?.bad || current?.onAct;
   return (
     <>
+      {pathname === '/admin' && (
+        // 讀網址參數要包一層，不然整站的頁面都不能預先產生
+        <Suspense fallback={null}>
+          <AdminLeave onLeave={dropUndo} />
+        </Suspense>
+      )}
       {question && createPortal(<Dialog {...question} />, host())}
       {current &&
         createPortal(

@@ -147,10 +147,14 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // 站長的群組和來源只有他自己能改，別的管理員一律不能動他
       if (
-        targetEntry &&
-        targetEntry.role === 'owner' &&
-        !['changePassword', 'updateUserApis', 'updateUserGroups'].includes(action)
+        (targetEntry?.role === 'owner' ||
+          targetUsername === process.env.USERNAME) &&
+        (operatorRole !== 'owner' ||
+          !['changePassword', 'updateUserApis', 'updateUserGroups'].includes(
+            action
+          ))
       ) {
         return NextResponse.json({ error: '无法操作站长' }, { status: 400 });
       }
@@ -504,8 +508,12 @@ export async function POST(request: NextRequest) {
           for (const targetUsername of usernames) {
             // 从V2存储中查找用户
             const userV2 = await db.getUserInfoV2(targetUsername);
-            if (userV2 && userV2.role === 'admin' && targetUsername !== username) {
-              return NextResponse.json({ error: `管理员无法操作其他管理员 ${targetUsername}` }, { status: 400 });
+            if (
+              targetUsername === process.env.USERNAME ||
+              userV2?.role === 'owner' ||
+              (userV2?.role === 'admin' && targetUsername !== username)
+            ) {
+              return NextResponse.json({ error: `管理员无法操作站长或其他管理员 ${targetUsername}` }, { status: 400 });
             }
           }
         }

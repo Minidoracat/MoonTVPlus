@@ -12,10 +12,14 @@ class Stop extends Error {
   }
 }
 
+/** JSON 只認這四種空白，\s 還會多收全形空白、NBSP 和 BOM */
 const TOKEN =
   // JSON 的字串裡不能直接放控制字元，所以要寫出來
   // eslint-disable-next-line no-control-regex
-  /\s*(?:([{}[\],:])|("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*")|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])|(?:true|false|null)\b)|$)/y;
+  /[ \t\r\n]*(?:([{}[\],:])|("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*")|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])|(?:true|false|null)\b)|$)/y;
+
+/** 有些編輯器會在檔案最前面放一個看不見的記號（BOM），JSON.parse 不收 */
+export const dropBom = (text: string) => text.replace(/^\uFEFF/, '');
 
 /** 找出第一個寫錯的地方；格式正確回 null */
 export const findJsonError = (text: string): JsonError | null => {
@@ -29,7 +33,10 @@ export const findJsonError = (text: string): JsonError | null => {
     TOKEN.lastIndex = pos;
     const found = TOKEN.exec(text);
     if (!found) {
-      const at = pos + text.slice(pos).search(/\S/);
+      const at = pos + text.slice(pos).search(/[^ \t\r\n]/);
+      if (/\s/.test(text[at])) {
+        throw new Stop(at, '有特殊的空白，要換成一般的空白');
+      }
       if (text[at] === '"') throw new Stop(at, '的引號沒有關好');
       if (/['‘’“”「]/.test(text[at])) throw new Stop(at, '要用雙引號 "');
       if (text[at] === '/' || text[at] === '#') {
@@ -93,9 +100,15 @@ export type ConfigCheck =
 /** 看設定檔能不能用：能用就數有幾個來源、分類 */
 export const checkConfigFile = (text: string): ConfigCheck => {
   if (!text.trim()) return { ok: false, title: '內容是空的' };
-  const error = findJsonError(text);
-  if (error) return { ok: false, ...error };
-  const data = JSON.parse(text);
+  let data;
+  try {
+    const error = findJsonError(text);
+    if (error) return { ok: false, ...error };
+    data = JSON.parse(text);
+  } catch {
+    // 邊打字邊檢查，這裡丟出錯誤會整頁變成錯誤畫面
+    return { ok: false, title: '格式有錯' };
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { ok: false, title: '最外面要用 { } 包起來', line: 1 };
   }
@@ -108,7 +121,8 @@ export const checkConfigFile = (text: string): ConfigCheck => {
   };
 };
 
-type Sites = Record<string, { api?: string }>;
+/** 手寫的檔案可能有 "代號": null */
+type Sites = Record<string, { api?: string } | null>;
 
 /**
  * 把上傳的檔案加進現在的內容（兩份都要先檢查過格式）：
@@ -118,14 +132,14 @@ type Sites = Record<string, { api?: string }>;
 export const mergeConfigFile = (current: string, uploaded: string) => {
   const base = current.trim() ? JSON.parse(current) : {};
   const incoming = JSON.parse(uploaded);
-  const sites: Sites | undefined = incoming?.api_site;
-  if (!sites || typeof sites !== 'object') return null;
-  const existing: Sites = base.api_site ?? {};
-  const known = new Set(Object.values(existing).map((site) => site.api));
-  const added = Object.entries(sites).filter(
-    ([, site]) => !site.api || !known.has(site.api)
+  const sites = Object.entries<Sites[string]>(incoming.api_site ?? {}).filter(
+    ([, site]) => site && typeof site === 'object'
   );
-  const total = Object.keys(sites).length;
+  const total = sites.length;
+  if (!total) return null;
+  const existing: Sites = base.api_site ?? {};
+  const known = new Set(Object.values(existing).map((site) => site?.api));
+  const added = sites.filter(([, site]) => !site?.api || !known.has(site.api));
   return {
     total,
     added: added.length,

@@ -228,7 +228,7 @@ const DataMigration = ({
           <section className='ui-ab-b'>
             <h2>匯入</h2>
             <Note kind='bad' title='會先清掉現在全部的資料'>
-              使用者、紀錄、收藏和設定都會換成檔案裡的，不能復原。建議先匯出一份再匯入。
+              使用者、紀錄、收藏和設定都會換成檔案裡的，不能復原。檔案裡沒有的使用者會整個刪掉。檔案沒附漫畫或電子書時，留下來的人書架和進度不變。建議先匯出一份再匯入。
             </Note>
             <input
               ref={picker}
@@ -346,11 +346,13 @@ const DataMigration = ({
                 '漫畫',
                 result.importedMangaData
                   ? '有匯入'
-                  : '沒有匯入，保留現在的',
+                  : '檔案沒附，原本的書架和進度留著',
               ],
               [
                 '電子書',
-                result.importedBookData ? '有匯入' : '沒有匯入，保留現在的',
+                result.importedBookData
+                  ? '有匯入'
+                  : '檔案沒附，原本的書架和進度留著',
               ],
             ]}
           />

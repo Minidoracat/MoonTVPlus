@@ -3219,7 +3219,10 @@ const SiteConfigComponent = ({
   const saved = useMemo((): SiteSettings => {
     const site = config?.SiteConfig ?? ({} as SiteSettings);
     return {
-      ...site,
+      SiteName: site.SiteName,
+      Announcement: site.Announcement,
+      SearchDownstreamMaxPage: site.SearchDownstreamMaxPage,
+      SiteInterfaceCacheTime: site.SiteInterfaceCacheTime,
       DefaultLanguage: site.DefaultLanguage || 'browser',
       AnnouncementDisplayMode:
         site.AnnouncementDisplayMode === 'every' ? 'every' : 'once',
@@ -3263,15 +3266,18 @@ const SiteConfigComponent = ({
       EnableComments: site.EnableComments || false,
       AnalyticsEnabled: site.AnalyticsEnabled || false,
       AnalyticsProvider: site.AnalyticsProvider || 'umami',
+      AnalyticsScriptUrl: site.AnalyticsScriptUrl || '',
+      AnalyticsWebsiteId: site.AnalyticsWebsiteId || '',
+      AnalyticsCustomScript: site.AnalyticsCustomScript || '',
     };
   }, [config]);
 
   return (
     <SiteForm
       saved={saved}
-      onSave={async (settings, settle) => {
+      onSave={async (patch, settle) => {
         try {
-          await sendJson('/api/admin/site', settings);
+          await sendJson('/api/admin/site', patch);
           settle();
           await refreshConfig();
           toast('存好了，重新整理後整個網站才會換成新的設定', {
@@ -3326,7 +3332,6 @@ const RegistrationConfigComponent = ({
       onSave={async (settings, settle) => {
         try {
           await sendJson('/api/admin/site', {
-            ...config?.SiteConfig,
             ...settings,
             RegistrationInviteCode: settings.RegistrationInviteCode.trim(),
           });
@@ -3449,7 +3454,6 @@ const CustomAdFilterConfig = ({
     setWrong('');
     setSaving(true);
     const done = await postAdmin('/api/admin/site', {
-      ...config?.SiteConfig,
       CustomAdFilterCode: code,
       CustomAdFilterVersion: Date.now(),
     });
@@ -3615,7 +3619,6 @@ const SuwayomiConfigComponent = ({
     }
     await run('save', '沒有儲存成功', async () => {
       await sendJson('/api/admin/config', {
-        ...config,
         SuwayomiConfig: {
           Enabled: draft.enabled,
           ServerURL: serverURL,
@@ -3830,21 +3833,9 @@ const OPDSConfigComponent = ({
   const checkAll = useRef(() => sources.forEach(checkSource));
   useEffect(() => checkAll.current(), []);
 
-  /** 只換掉給的那幾項，其他照存過的，不會把改到一半的也存進去 */
-  const save = async (
-    patch: Partial<NonNullable<AdminConfig['OPDSConfig']>>
-  ) => {
-    await sendJson('/api/admin/config', {
-      ...config,
-      OPDSConfig: {
-        Enabled: saved?.Enabled || false,
-        CacheTTL: saved?.CacheTTL || 600_000,
-        Sources: sources.filter((item) => !!item.url),
-        LegadoSubscriptions: subscriptions,
-        ...patch,
-      },
-    });
-  };
+  /** 只送改的那幾項，沒送的由伺服器留著現在的，不會把別人剛改的蓋掉 */
+  const save = (patch: Partial<NonNullable<AdminConfig['OPDSConfig']>>) =>
+    sendJson('/api/admin/config', { OPDSConfig: patch });
 
   const handleSave = () =>
     run('save', '沒有儲存成功', async () => {
@@ -3888,10 +3879,11 @@ const OPDSConfigComponent = ({
       const next = [...sources];
       next[at] = item;
       await save({ Sources: next });
+      checkSource(item);
+      // 名單換成新的才收面板，馬上再按編輯才不會拿到舊的
+      await refreshConfig();
       editing.done();
       toast(`已經儲存「${item.name}」`);
-      checkSource(item);
-      await refreshConfig();
     });
   };
 
@@ -3983,7 +3975,7 @@ const OPDSConfigComponent = ({
   return (
     <>
       <AdminHead sub='書從哪些書庫來'>
-        <Btn icon={Plus} onClick={addSource}>
+        <Btn icon={Plus} disabled={!!busy} onClick={addSource}>
           新增書庫
         </Btn>
       </AdminHead>
@@ -4055,7 +4047,11 @@ const OPDSConfigComponent = ({
                         onChange={() => void toggleSource(item)}
                       />,
                       <>
-                        <Btn sm onClick={() => editing.open(item, index)}>
+                        <Btn
+                          sm
+                          disabled={!!busy}
+                          onClick={() => editing.open(item, index)}
+                        >
                           編輯
                         </Btn>
                         <More
@@ -4070,6 +4066,7 @@ const OPDSConfigComponent = ({
                               icon: Trash2,
                               label: '刪除…',
                               danger: true,
+                              disabled: !!busy,
                               onClick: () => void removeSource(item),
                             },
                           ]}
@@ -4086,7 +4083,7 @@ const OPDSConfigComponent = ({
             icon={Library}
             title='還沒有書庫'
             acts={
-              <Btn icon={Plus} onClick={addSource}>
+              <Btn icon={Plus} disabled={!!busy} onClick={addSource}>
                 新增書庫
               </Btn>
             }
@@ -4106,6 +4103,7 @@ const OPDSConfigComponent = ({
                 </Btn>
                 <Btn
                   sm
+                  disabled={!!busy}
                   onClick={() => editing.open(item, sources.indexOf(item))}
                 >
                   改設定
@@ -4244,7 +4242,7 @@ const OPDSConfigComponent = ({
         </Fold>
         <SaveBar
           changes={changes}
-          busy={busy === 'save'}
+          busy={busy === 'save' || (changes > 0 && !!busy)}
           onSave={handleSave}
           onReset={reset}
         />
@@ -4264,6 +4262,7 @@ const OPDSConfigComponent = ({
             <Btn
               kind='p'
               busy={busy === 'source'}
+              disabled={!!busy}
               onClick={() => void saveSource()}
             >
               儲存
@@ -5196,11 +5195,8 @@ const MovieRequestsComponent = ({
       return;
     }
     await run('save', '沒有儲存成功', async () => {
-      if (!config) return;
       await sendJson('/api/admin/config', {
-        ...config,
         SiteConfig: {
-          ...config.SiteConfig,
           EnableMovieRequest: draft.enabled,
           MovieRequestCooldown: Math.round(minutes * 60),
         },
@@ -5535,7 +5531,8 @@ const AIConfigComponent = ({
       });
       return;
     }
-    if (!(await okToSave(creds.url !== saved[group].url, test.result))) return;
+    const moved = creds.url !== saved[group].url && !!creds.url;
+    if (!(await okToSave(moved, test.result))) return;
     await run('save', '沒有儲存成功', async () => {
       await sendJson('/api/admin/ai', {
         Enabled: draft.enabled,

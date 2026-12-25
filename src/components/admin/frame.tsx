@@ -139,22 +139,32 @@ const useFindText = (active: string) => {
   const q = useSearchParams().get('q') ?? '';
   const [text, setText] = useState(active === 'find' ? q : '');
   const link = useRef<HTMLAnchorElement>(null);
-  const href = `/admin?s=find&q=${encodeURIComponent(text)}`;
+  const hrefOf = (word: string) =>
+    `/admin?s=find&q=${encodeURIComponent(word)}`;
+  // 只在字真的變了才改網址：剛打開就改的話，會把馬上按下去的那次換頁蓋掉
+  const keep = (word: string) =>
+    window.history.replaceState(window.history.state, '', hrefOf(word));
   useEffect(() => {
-    setText((now) => (active === 'find' ? now || q : ''));
+    if (active !== 'find') setText('');
+    else if (!text) setText(q);
+    else if (text !== q) keep(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
   useEffect(() => {
-    if (active === 'find') {
-      window.history.replaceState(window.history.state, '', href);
-      return undefined;
-    }
-    if (!text) return undefined;
+    if (active === 'find' || !text) return undefined;
     // 按連結才會經過 SaveBar 的「還沒儲存，要離開嗎」
     const timer = window.setTimeout(() => link.current?.click(), 200);
     return () => window.clearTimeout(timer);
-  }, [text, active, href]);
-  return { text, setText, link, href };
+  }, [text, active]);
+  return {
+    text,
+    setText: (word: string) => {
+      setText(word);
+      if (active === 'find') keep(word);
+    },
+    link,
+    href: hrefOf(text),
+  };
 };
 
 /** 從「找設定」過來：捲到那一欄，閃一下讓人看到在哪裡 */

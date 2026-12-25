@@ -2,7 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { AdminConfigResult } from '@/lib/admin.types';
+import type { AdminConfig, AdminConfigResult } from '@/lib/admin.types';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig, isDegradedConfigObject } from '@/lib/config';
 import { syncTVBoxLiveSources } from '@/lib/tvbox-live.server';
@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
   const username = authInfo.username;
 
   try {
-    const newConfig = await request.json();
+    const newConfig: Partial<AdminConfig> = await request.json();
 
     // 权限检查（必須早於任何會觸發 config 初始化的呼叫：
     // 否則一般已登入使用者只要 POST 就能反覆驅動 DB 讀取與訂閱 URL fetch）
@@ -98,27 +98,36 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // SuwayomiConfig.SourceIds（漫畫來源白名單）由 /api/admin/manga-sources
-    // 專責維護，面板每次開關都即時寫入。而這個端點收到的是「頁面載入當時」的
-    // 整份設定快照 —— 若照抄，管理員在面板停用來源後只要回上面的表單按一次
-    // 儲存，白名單就會被舊值靜默還原（已停用的成人來源會重新開放，且沒有任何
-    // 錯誤訊息）。因此這裡一律保留 DB 現值，不接受客戶端傳來的 SourceIds。
-    if (newConfig?.SuwayomiConfig) {
-      const current = await getConfig();
-      // getConfig() 在 DB 故障時會回「臨時預設值」（SourceIds 被補成 []）。
-      // 若照抄那個值並存回 DB，白名單就被寫成「不限制＝全部開放」，
-      // 而下面的 setCachedConfig 還會把降級旗標清掉，連 fail-closed 也解除。
-      if (isDegradedConfigObject(current)) {
-        return NextResponse.json(
-          { error: '当前无法读取管理配置，请稍后再保存' },
-          { status: 503 }
-        );
-      }
-      newConfig.SuwayomiConfig.SourceIds =
-        current?.SuwayomiConfig?.SourceIds ?? [];
-      // 黑名單同樣由面板專責維護，一併保留 DB 現值
-      newConfig.SuwayomiConfig.DisabledSourceIds =
-        current?.SuwayomiConfig?.DisabledSourceIds ?? [];
+    // getConfig() 在 DB 故障時會回「臨時預設值」。拿它墊底存回 DB，
+    // 真正的設定就被蓋掉，漫畫來源的白名單也會變成「不限制＝全部開放」，
+    // 而下面的 setCachedConfig 還會把降級旗標清掉，連 fail-closed 也解除。
+    const current = await getConfig();
+    if (isDegradedConfigObject(current)) {
+      return NextResponse.json(
+        { error: '当前无法读取管理配置，请稍后再保存' },
+        { status: 503 }
+      );
+    }
+
+    // 後台每一頁只送自己那一段，沒送的留現值。整份送來也收，但那是頁面打開時的
+    // 舊快照，會蓋掉別人後來存的，新寫的呼叫端不要這樣用。
+    const merged = { ...current, ...newConfig };
+    // 這兩段分給不只一頁存（網站設定、註冊、去廣告、求片；書庫、Legado 訂閱），
+    // 要再往下併一層
+    if (newConfig.SiteConfig) {
+      merged.SiteConfig = { ...current.SiteConfig, ...newConfig.SiteConfig };
+    }
+    if (newConfig.OPDSConfig) {
+      merged.OPDSConfig = { ...current.OPDSConfig, ...newConfig.OPDSConfig };
+    }
+    // 漫畫來源的白名單、黑名單由 /api/admin/manga-sources 專責維護，開關都即時寫入。
+    // 照抄送來的舊值，剛停用的來源（含成人源）會靜默重新開放，一律保留 DB 現值。
+    if (newConfig.SuwayomiConfig) {
+      merged.SuwayomiConfig = {
+        ...newConfig.SuwayomiConfig,
+        SourceIds: current.SuwayomiConfig?.SourceIds ?? [],
+        DisabledSourceIds: current.SuwayomiConfig?.DisabledSourceIds ?? [],
+      };
     }
 
     // 保存配置
@@ -126,7 +135,7 @@ export async function POST(request: NextRequest) {
     const { configSelfCheck, setCachedConfig } = await import('@/lib/config');
 
     // 自检配置
-    const checkedConfig = configSelfCheck(newConfig);
+    const checkedConfig = configSelfCheck(merged);
 
     // 保存到数据库
     await db.saveAdminConfig(checkedConfig);

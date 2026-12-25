@@ -1,7 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
-import { Play, Volume2, VolumeX } from 'lucide-react';
+import { Play, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -13,7 +13,7 @@ import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
 import LazyPanelFallback from '@/components/LazyPanelFallback';
-import { Act, Btn, Pic, Rail, Rate, Sec } from '@/components/ui';
+import { Act, Btn, Note, Pic, Rail, Rate, Sec } from '@/components/ui';
 
 const DetailPanel = dynamic(() => import('@/components/DetailPanel'), {
   loading: LazyPanelFallback,
@@ -30,6 +30,8 @@ interface Today {
   /** 後台選的片單來源：TMDB、TX、Douban */
   source: string;
   items: TodayItem[];
+  /** 拿不到片單時，再拿一次 */
+  retry?: () => void;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,6 +40,7 @@ const cacheKey = (source: string) => `banner_trending_cache_${source}`;
 /** 今天推薦的片單。先畫上次存的，過了一天再更新；拿到之前是 null */
 export const useToday = (enabled: boolean) => {
   const [today, setToday] = useState<Today | null>(null);
+  const [round, setRound] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let saved: (Today & { time: number }) | undefined;
@@ -46,7 +49,7 @@ export const useToday = (enabled: boolean) => {
         const cached = JSON.parse(
           localStorage.getItem(cacheKey(source)) || 'null'
         );
-        if (cached?.timestamp > (saved?.time ?? 0)) {
+        if (cached?.data?.length && cached.timestamp > (saved?.time ?? 0)) {
           saved = { source, items: cached.data, time: cached.timestamp };
         }
       } catch {
@@ -68,10 +71,14 @@ export const useToday = (enabled: boolean) => {
         JSON.stringify({ data: list, timestamp: Date.now() })
       );
     };
+    const retry = () => {
+      setToday(null);
+      setRound(round + 1);
+    };
     update().catch(() =>
-      setToday((current) => current ?? { source: '', items: [] })
+      setToday((current) => current ?? { source: '', items: [], retry })
     );
-  }, [enabled]);
+  }, [enabled, round]);
   return today;
 };
 
@@ -247,7 +254,21 @@ export function TodayPicks({ today, hero }: { today: Today; hero?: boolean }) {
   const [opened, setOpened] = useState<TodayItem | null>(null);
   const play = ({ title }: TodayItem) => goPlay(router, playHref({ title }));
   const [first, ...rest] = today.items;
-  if (!first) return null;
+  if (!first) {
+    return hero ? (
+      <Sec title='今天推薦'>
+        <Note
+          kind='warn'
+          title='現在拿不到今天的推薦'
+          acts={
+            <Btn sm icon={RotateCw} onClick={today.retry}>
+              再試一次
+            </Btn>
+          }
+        />
+      </Sec>
+    ) : null;
+  }
 
   return (
     <Sec title='今天推薦'>

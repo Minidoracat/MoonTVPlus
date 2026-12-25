@@ -4,7 +4,7 @@ import { usePathname, useRouter,useSearchParams } from 'next/navigation';
 import NProgress from 'nprogress';
 import { useEffect, useRef } from 'react';
 
-import { finishNavigation, startNavigation } from '@/lib/layers';
+import { finishNavigation, startNavigation, startPush } from '@/lib/layers';
 
 // 创建全局钩子来拦截 router
 let globalRouterRef: any = null;
@@ -54,7 +54,7 @@ export default function TopProgressBar() {
       const targetPathname = new URL(targetUrl, window.location.href).pathname;
       const currentPathname = window.location.pathname;
       beginNavigation(targetPathname, currentPathname === '/play' || currentPathname === '/live');
-      return (startNavigation(targetUrl) ? originalReplace : originalPush).apply(this, args);
+      return (startPush(targetUrl) ? originalReplace : originalPush).apply(this, args);
     };
 
     // 拦截 router.replace

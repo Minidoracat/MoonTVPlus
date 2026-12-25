@@ -22,7 +22,15 @@ import {
 
 import { type Found, describe, findOnSite, watchTarget } from './match';
 import { KIND, Line, Row, since } from './parts';
-import { getJson, LoadError, RowSkel, useJson } from '../private-library/load';
+import {
+  type ApiError,
+  getJson,
+  isLoggedOut,
+  LoadError,
+  loginHref,
+  RowSkel,
+  useJson,
+} from '../private-library/load';
 
 interface Season {
   season_number: number;
@@ -35,15 +43,30 @@ interface Season {
 const poster = (path?: string | null) =>
   path ? processImageUrl(getTMDBImageUrl(path, 'w500')) : undefined;
 
+/** 再按一次有沒有用：斷線或伺服器出錯才有 */
+const canRetry = ({ status }: ApiError) => !status || status >= 500;
+
 /** 後端回的原因換成看得懂的話 */
-const explain = (error: string) => {
-  const minutes = error.match(/请(\d+)分钟后/)?.[1];
+const explain = (error: ApiError) => {
+  const { message, status } = error;
+  const minutes = message.match(/请(\d+)分钟后/)?.[1];
   if (minutes) return `剛剛才求過，再等 ${minutes} 分鐘就可以求下一部`;
-  if (error.includes('已上架')) return '這部已經加進來了，搜尋就找得到';
-  if (error.includes('已经求过')) return '你已經求過這一部了';
-  if (error.includes('已关闭')) return '站長暫時不收新的求片';
-  return '沒有送出去，請再按一次';
+  if (message.includes('已上架')) return '這部已經加進來了，搜尋就找得到';
+  if (message.includes('已经求过')) return '你已經求過這一部了';
+  if (message.includes('已关闭')) return '站長暫時不收新的求片';
+  if (status === 403) return '這個帳號不能求片，可以請站長打開';
+  if (canRetry(error)) return '沒有送出去，請再按一次';
+  return '沒有送出去，請換個片名找找看，還是不行就跟站長說';
 };
+
+const warn = (error: ApiError, text: string) =>
+  isLoggedOut(error)
+    ? toast('登入過期了，重新登入後再求一次', {
+        bad: true,
+        act: '重新登入',
+        href: loginHref(),
+      })
+    : toast(text, { bad: true });
 
 /** 例：60 分鐘、2 小時 */
 const duration = (seconds: number) =>
@@ -102,7 +125,9 @@ export default function Ask({
   const library = useJson<{ results: Found[] }>(
     keyword ? `/api/tmdb/search?query=${encodeURIComponent(keyword)}` : null
   );
-  const all = useJson<{ requests: MovieRequest[] }>('/api/movie-requests');
+  const all = useJson<{ requests: MovieRequest[] }>(
+    '/api/movie-requests?detail=false'
+  );
   const found = useMemo(
     () => library.data?.results.slice(0, 20) ?? NONE,
     [library.data]
@@ -142,7 +167,7 @@ export default function Ask({
       setPicking(undefined);
       done();
     } catch (error) {
-      toast(explain((error as Error).message), { bad: true });
+      warn(error as ApiError, explain(error as ApiError));
       onChange();
       all.retry();
     } finally {
@@ -205,9 +230,14 @@ export default function Ask({
       const reason = seasons[0] && taken(item, seasons[0].season_number);
       if (reason) toast(`只有這一季，${reason}`);
       else await request(item, seasons[0]);
-    } catch {
+    } catch (error) {
       setBusy(undefined);
-      toast('沒有讀到這部有哪幾季，請再按一次', { bad: true });
+      warn(
+        error as ApiError,
+        canRetry(error as ApiError)
+          ? '沒有讀到這部有哪幾季，請再按一次'
+          : '片庫查不到這部有哪幾季，現在沒辦法求，可以跟站長說'
+      );
     }
   };
 

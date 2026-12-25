@@ -109,6 +109,8 @@ interface DetailPanelProps {
   sourceId?: string;
   source?: string;
   sourceName?: string;
+  /** 好幾個來源合成一張時，排在最前面的那一個 */
+  sample?: FilmInfo['sample'];
   /** 沒給就是已經在播這部片：不放播放鈕，集數也只給看 */
   onPlay?: () => void;
   playLabel?: string;
@@ -775,6 +777,7 @@ export default function DetailPanel({
   sourceId,
   source,
   sourceName,
+  sample,
   useDrawer,
   target,
   ...rest
@@ -797,6 +800,7 @@ export default function DetailPanel({
       episodes,
       sourceName,
       query,
+      sample,
     }),
     [
       title,
@@ -811,6 +815,7 @@ export default function DetailPanel({
       episodes,
       sourceName,
       query,
+      sample,
     ]
   );
   const videoKey = fixKey(film);

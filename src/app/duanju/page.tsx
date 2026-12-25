@@ -240,13 +240,13 @@ export default function DuanjuPage() {
     }
   }, []);
 
-  const restartList = () => {
+  const restartList = useCallback(() => {
     setCurrentPage(1);
     setVideos([]);
     setHasMore(true);
     setListFor('');
     setFailed(null);
-  };
+  }, []);
 
   // 有短劇的來源
   useEffect(() => {
@@ -279,13 +279,8 @@ export default function DuanjuPage() {
     setPicking(false);
     if (sourceKey === selectedSource) return;
     setSelectedSource(sourceKey);
-    setCategories([]);
-    setSelectedParentCategory('');
-    // 先用來源標好的短劇分類直接讀清單，分類讀到後再細分
-    setSelectedCategory(
-      sources.find((item) => item.key === sourceKey)?.typeId || ''
-    );
-    restartList();
+    // 新來源的分類讀到才讀清單，不拿舊的分類去讀
+    setSelectedCategory('');
   };
 
   // 這個來源的短劇分類（可能有兩層）
@@ -297,6 +292,10 @@ export default function DuanjuPage() {
     }
     const controller = new AbortController();
     const fetchCategories = async () => {
+      setCategories([]);
+      setSelectedParentCategory('');
+      setSelectedCategory('');
+      restartList();
       try {
         const { data } = await load(
           `categories?source=${encodeURIComponent(selectedSource)}`,
@@ -319,22 +318,17 @@ export default function DuanjuPage() {
         setCategories(list);
         setSelectedParentCategory(multiParent ? parent : '');
         setSelectedCategory(category);
-        if (category !== typeId) {
-          setCurrentPage(1);
-          setVideos([]);
-        }
         if (!category) setListFor(`${selectedSource}\n`);
       } catch {
         if (controller.signal.aborted) return;
         // 分類讀不到時退回來源標好的短劇分類，清單還是能看
-        setSelectedParentCategory('');
         setSelectedCategory(typeId || '');
         if (!typeId) setFailed('videos');
       }
     };
     fetchCategories();
     return () => controller.abort();
-  }, [restoreChecked, selectedSource, typeId, tries.categories]);
+  }, [restoreChecked, selectedSource, typeId, tries.categories, restartList]);
 
   const handleCategoryChange = (value: string) => {
     if (value === selectedCategory) return;

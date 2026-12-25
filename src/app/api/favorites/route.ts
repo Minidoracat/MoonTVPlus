@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/favorites
- * body: { key: string; favorite: Favorite }
+ * body: { key: string; favorite: Favorite; restore?: boolean }
  */
 export async function POST(request: NextRequest) {
   try {
@@ -100,7 +100,11 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { key, favorite }: { key: string; favorite: Favorite } = body;
+    const {
+      key,
+      favorite,
+      restore,
+    }: { key: string; favorite: Favorite; restore?: boolean } = body;
 
     if (!key || !favorite) {
       return NextResponse.json(
@@ -127,7 +131,8 @@ export async function POST(request: NextRequest) {
 
     const finalFavorite = {
       ...favorite,
-      is_invalid: false,
+      // 復原剛取消的收藏時「來源沒了」的標記照舊；重新收藏就清掉
+      is_invalid: restore === true && favorite.is_invalid === true,
       save_time: favorite.save_time ?? Date.now(),
     } as Favorite;
 

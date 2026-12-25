@@ -321,6 +321,7 @@ function Announcement() {
       open={open}
       onClose={close}
       title='公告'
+      className='ui-yb-one'
       foot={
         <Btn kind='p' onClick={close}>
           知道了

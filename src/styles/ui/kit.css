@@ -1594,6 +1594,8 @@ html.dark .ui-when-l {
 .ui-ps {
   display: grid;
   justify-items: center;
+  /* 名字有的一行有的兩行，都從頭像下面開始排 */
+  align-content: start;
   gap: 2px;
   text-align: center;
   width: 76px;
@@ -1603,6 +1605,14 @@ html.dark .ui-when-l {
   height: 60px;
   font-size: 1.25rem;
   margin-bottom: 4px;
+}
+/* 人像照是直的，裁成跟沒照片時一樣的圓 */
+.ui-ps .ui-av img {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top;
 }
 .ui-ps b {
   font-size: 0.875rem;

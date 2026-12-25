@@ -81,13 +81,15 @@ export async function POST(request: NextRequest) {
 
     const cacheKey = getPlayMetaCacheKey(song, quality);
     let cachedMeta = getCachedPlayMeta(cacheKey);
+    let lyricFailed = false;
 
     if (!cachedMeta) {
       let lyric: { lyric?: string; tlyric?: string } = { lyric: '', tlyric: '' };
       try {
         lyric = await fetchLxLyric(song);
       } catch {
-        // ignore lyric failure
+        // 歌照樣能播；讀不到的歌詞不快取，下次再問，不然會有兩小時都說這首沒有歌詞
+        lyricFailed = true;
       }
 
       cachedMeta = {
@@ -97,7 +99,7 @@ export async function POST(request: NextRequest) {
           attempts: [],
         },
       };
-      setCachedPlayMeta(cacheKey, cachedMeta);
+      if (!lyricFailed) setCachedPlayMeta(cacheKey, cachedMeta);
     }
 
     let play: {
@@ -152,6 +154,7 @@ export async function POST(request: NextRequest) {
           lyric: cachedMeta.lyric.lyric || '',
           tlyric: cachedMeta.lyric.tlyric || '',
         },
+        lyricFailed,
         meta: {
           attempts,
           includeUrl,

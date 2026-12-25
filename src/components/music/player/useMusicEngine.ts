@@ -407,6 +407,7 @@ export function useMusicEngine(
       const { data } = await response.json();
       if (mine !== turn.current) return undefined;
       setLyrics(parseLyric(data?.lyric?.lyric, data?.lyric?.tlyric));
+      if (data?.lyricFailed) askedFor.current = null;
       const pic = data?.song?.cover;
       if (pic && pic !== target.pic) {
         setSong({ ...target, pic });

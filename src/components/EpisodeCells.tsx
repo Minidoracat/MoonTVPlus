@@ -94,8 +94,9 @@ export default function EpisodeCells({
 
   // Tab 鍵只停一站：目前那集，沒有就第一集
   const stop = on ?? cells[0]?.id;
-  // 集號抓不出數字時（正片、OVA 1）格子要寬一點才放得下
-  const wide = !list && cells.some((cell) => cell.no.length > 4);
+  // 集號抓不出數字時（HD國語、OVA 1）格子要寬一點才放得下。中文字一個抵兩個
+  const wide =
+    !list && cells.some((cell) => cell.no.replace(/[^ -~]/g, '00').length > 4);
 
   return (
     <div

@@ -16,6 +16,10 @@ body:has(:is(.ui-pb-mini, .ui-savebar, .ui-pb-in)) .ui-dl-bub {
 body:has(:is(.ui-full, .ui-layer)) .ui-dl-bub {
   display: none;
 }
+/* 捲到底時最後一列要露得出來。用框線，才不會蓋掉各頁自己算好的留白 */
+body:has(.ui-dl-bub):not(:has(:is(.ui-no-nav, .ui-pb-tv))) .ui-page {
+  border-bottom: 52px solid transparent;
+}
 /* 手機的提示會蓋到它一半，先讓位 */
 @media (max-width: 899px) {
   body:has(.ui-toast) .ui-dl-bub {

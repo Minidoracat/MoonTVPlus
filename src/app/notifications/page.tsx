@@ -184,7 +184,7 @@ export default function NotificationsPage() {
   const favorites = useFavorites();
   const { data: wished } = useLoad<{ requests: MovieRequest[] }>(
     items?.some(({ metadata }) => metadata?.requestId)
-      ? '/api/movie-requests'
+      ? '/api/movie-requests?detail=false'
       : null
   );
   const covers = useMemo(

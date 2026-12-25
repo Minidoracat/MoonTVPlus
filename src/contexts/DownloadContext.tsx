@@ -436,10 +436,13 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
 
     let dirHandle: FileSystemDirectoryHandle | undefined;
     if (downloadMode === 'filesystem') {
-      dirHandle = await openDownloadDir().catch((error: Error) => {
-        toast(error.message, { bad: true });
-        throw error;
-      });
+      try {
+        dirHandle = await openDownloadDir();
+      } catch (error) {
+        // 原因已經說了；丟出去的話，呼叫的頁面會再用一句籠統的蓋掉
+        toast((error as Error).message, { bad: true });
+        return false;
+      }
       if (!dirHandle) {
         downloadMode = 'browser';
         toast('找不到你選的下載資料夾，這次先存成一個影片檔', {

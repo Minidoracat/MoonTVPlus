@@ -541,9 +541,9 @@ export default function MangaSourceManagerPanel() {
           <div className='ui-mg-more'>
             <Note
               title='成人來源誰看得到'
-              acts={<Btn href='/admin?s=user'>去後台開放</Btn>}
+              acts={<Btn href='/admin?s=user'>去開放</Btn>}
             >
-              站長一定看得到。家人要看，請到後台的「使用者」一個一個開放。
+              站長一定看得到。家人要看，請到「使用者」一個一個開放。
             </Note>
           </div>
         </>

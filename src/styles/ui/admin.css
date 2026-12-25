@@ -9,7 +9,8 @@
   min-width: 0;
 }
 .ui-aa-cols .ui-sec,
-.ui-aa-cols > div > .ui-lt:first-child {
+.ui-aa-cols > div > .ui-lt:first-child,
+.ui-aa-cols > div > :first-child > .ui-lt:first-child {
   margin-top: 0;
 }
 .ui-aa-lnk,
@@ -43,6 +44,7 @@
   height: 16px;
 }
 .ui-aa-tip .ui-ok .ui-ic {
+  display: inline;
   margin-right: 5px;
   vertical-align: -3px;
 }
@@ -428,6 +430,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .ui-aa-with .ui-btn {
+    align-self: start;
     margin-top: 30px;
     min-height: 50px;
   }

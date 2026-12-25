@@ -51,8 +51,23 @@ const SHOWN: Record<string, string> = {
   意大利: '義大利',
   澳大利亚: '澳洲',
 };
+
+/**
+ * 畫面上直接寫繁體，不等瀏覽器轉：主機先送出簡體的話會閃一下，
+ * React 接手時字又被改過，整塊會丟掉重畫
+ */
+const TRADITIONAL = new Map(
+  '剧劇 爱愛 动動 悬懸 惊驚 险險 乐樂 历歷 战戰 争爭 传傳 记記 侠俠 灾災 难難 纪紀 录錄 装裝 脱脫 愈癒 恋戀 运運 励勵 恶惡 后後 宫宮 儿兒 画畫 华華 语語 欧歐 韩韓 国國 罗羅 尔爾 兰蘭 麦麥 腾騰 讯訊 视視 频頻 优優 艺藝 卫衛'
+    .split(' ')
+    .map((pair) => [pair[0], pair[1]] as const)
+);
 const options = (values: string) =>
-  values.split(' ').map((value) => ({ value, label: SHOWN[value] ?? value }));
+  values.split(' ').map((value) => ({
+    value,
+    label:
+      SHOWN[value] ??
+      Array.from(value, (char) => TRADITIONAL.get(char) ?? char).join(''),
+  }));
 
 const year = new Date().getFullYear();
 const decade = year - (year % 10);

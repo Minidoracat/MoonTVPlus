@@ -242,7 +242,10 @@ function PushPart() {
           />
         </List>
       )}
-      <small>iPhone 要先把網站加到主畫面才能用。</small>
+      <small>
+        iPhone 要先把網站加到主畫面才能用：在 Safari
+        按「分享」，選「加入主畫面」。
+      </small>
     </>
   );
 }

@@ -27,6 +27,7 @@ import {
   cacheBookDetail,
   getBookRouteCache,
 } from '@/lib/book-route-cache.client';
+import { replaceUrl } from '@/lib/layers';
 
 import { Btn, Empty, toast } from '@/components/ui';
 
@@ -475,7 +476,8 @@ async function downloadBookWithProgress(
 
 function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
   const searchParams = useSearchParams();
-  const initialChapterHref = searchParams.get('chapterHref') || '';
+  /** 從介紹頁挑的那一章，只決定第一次打開讀哪裡 */
+  const [initialChapterHref] = useState(searchParams.get('chapterHref') || '');
   const [chapters, setChapters] = useState<BookChapter[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [chapter, setChapter] = useState<BookChapterContent | null>(null);
@@ -728,6 +730,13 @@ function ChapterReader({ manifest }: { manifest: BookReadManifest }) {
     if (savedRatio === null) {
       restoredChapterPositionRef.current = true;
       persistChapterProgress();
+      if (initialChapterHref) {
+        // 還留在網址上的話，讀到後面再重新整理會退回這一章，把進度蓋掉
+        const { pathname, search } = window.location;
+        const params = new URLSearchParams(search);
+        params.delete('chapterHref');
+        replaceUrl(`${pathname}?${params}`);
+      }
       return;
     }
 
@@ -1134,10 +1143,20 @@ export default function BookReadPage() {
   );
 }
 
-function BookFailed({ onRetry }: { onRetry: () => void }) {
+function BookFailed({
+  noReader,
+  onRetry,
+}: {
+  /** 看書用的程式沒載到，還沒跟書庫要檔案 */
+  noReader?: boolean;
+  onRetry: () => void;
+}) {
   return (
     <ReadFailed title='這本書打不開' onRetry={onRetry}>
-      書庫沒有把檔案傳過來，可能是檔案移走了，或網路剛好斷了。你讀到哪裡都還留著。
+      {noReader
+        ? '看書用的程式沒有載入完成，可能是網路剛好斷了。'
+        : '書庫沒有把檔案傳過來，可能是檔案移走了，或網路剛好斷了。'}
+      你讀到哪裡都還留著。
     </ReadFailed>
   );
 }
@@ -1232,7 +1251,7 @@ function PdfReader({ manifest }: { manifest: BookReadManifest }) {
 }
 
 function EpubReader({ manifest }: { manifest: BookReadManifest }) {
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<false | 'book' | 'reader'>(false);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -1532,8 +1551,10 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
           undefined
         : currentSessionCfi || manifest.lastRecord?.locator?.value || undefined;
 
+    let hasReader = false;
     loadEpubScript()
       .then(async () => {
+        hasReader = true;
         if (!window.ePub || destroyed || !viewerRef.current) return;
 
         const cacheKey =
@@ -1588,7 +1609,7 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
         book.on?.('openFailed', () => {
           // 檔案是壞的就不要留著，再試一次才會重新下載
           void deleteCachedBookFile(cacheKey).catch(() => undefined);
-          if (!destroyed) setFailed(true);
+          if (!destroyed) setFailed('book');
         });
         const readyFallbackTimer = window.setTimeout(() => {
           if (!destroyed) setReady(true);
@@ -1659,7 +1680,7 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
           // 書換過版本，上次的位置可能已經不在了，從頭開始
           .catch(() => navigateToTarget())
           .catch(() => {
-            if (!destroyed) setFailed(true);
+            if (!destroyed) setFailed('book');
           });
 
         void (async () => {
@@ -1692,7 +1713,7 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
         })();
       })
       .catch(() => {
-        if (!destroyed) setFailed(true);
+        if (!destroyed) setFailed(hasReader ? 'book' : 'reader');
       });
 
     return () => {
@@ -1900,7 +1921,10 @@ function EpubReader({ manifest }: { manifest: BookReadManifest }) {
           )}
         </div>
         {failed ? (
-          <BookFailed onRetry={() => setAttempt((count) => count + 1)} />
+          <BookFailed
+            noReader={failed === 'reader'}
+            onRetry={() => setAttempt((count) => count + 1)}
+          />
         ) : (
           !ready && (
             <Opening

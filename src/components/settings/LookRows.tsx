@@ -76,6 +76,7 @@ export function LanguageRow() {
     <div className='ui-li ui-sa-in'>
       <span className='ui-li-t'>
         <b>介面語言</b>
+        <small>只改這台裝置</small>
       </span>
       {/* 兩個語言的名字各用自己的字，不跟著繁簡轉換 */}
       <span className='ui-sa-lg' translate='no'>

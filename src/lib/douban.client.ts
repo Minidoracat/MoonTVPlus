@@ -126,7 +126,8 @@ async function fetchWithTimeout(
   proxyUrl: string
 ): Promise<Response> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
+  // 快取站常常卡住不回，等 5 秒就換備用的（備用的通常不到 1 秒）
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
 
   // 检查是否使用代理
   const finalUrl =

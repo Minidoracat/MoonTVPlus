@@ -379,8 +379,10 @@ function Detail({ mangaId, sourceId }: { mangaId: string; sourceId: string }) {
         status: detail?.status,
         description: detail?.description,
         ...(detail && {
-          latestChapterCount: chapters.length,
-          latestChapterName: latestChapter?.name,
+          // 和這一頁上面寫的一樣，只算話，不算單行本
+          latestChapterCount: talks.length || volumes.length,
+          latestChapterName: (talks.length ? talks : volumes).slice(-1)[0]
+            ?.name,
         }),
       }}
       hrefFor={(version) =>

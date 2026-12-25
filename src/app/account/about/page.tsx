@@ -118,7 +118,11 @@ export default function AboutPage() {
   useEffect(() => {
     const config = window.RUNTIME_CONFIG;
     const type = config?.DISPLAY_STORAGE_TYPE || config?.STORAGE_TYPE;
-    setStorage(!type || type === 'localstorage' ? '這台裝置的瀏覽器' : type);
+    setStorage(
+      !type || type === 'localstorage'
+        ? '這台裝置的瀏覽器'
+        : `網站的伺服器（${type}）`
+    );
   }, []);
 
   return (

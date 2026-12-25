@@ -55,7 +55,11 @@ export default function AppsPage() {
   const [statement, setStatement] = useState(false);
   return (
     <AccountFrame page='apps'>
-      <p className='ui-sa-tip'>直接用瀏覽器就能看，下面是想裝程式時才需要。</p>
+      <p className='ui-sa-tip'>
+        直接用瀏覽器就能看，下面是想裝程式時才需要。想在手機桌面放一個圖示，iPhone
+        在 Safari 按「分享」選「加入主畫面」，Android 在 Chrome
+        按右上角的三個點選「加到主畫面」。
+      </p>
       <List>
         {APPS.map(([icon, name, sub, href, changed]) => (
           <Li

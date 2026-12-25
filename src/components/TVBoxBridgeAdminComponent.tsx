@@ -13,7 +13,7 @@ import {
 } from '@/lib/tvbox-bridge.shared';
 
 import { AdminHead } from './admin/frame';
-import { FormSheet, postAdmin, Secret } from './admin/kit';
+import { FormSheet, postAdmin, Secret, useDraft } from './admin/kit';
 import TVBoxBridgeDeployDialog from './TVBoxBridgeDeployDialog';
 import {
   Area,
@@ -65,21 +65,15 @@ export default function TVBoxBridgeAdminComponent({
   refreshConfig: () => Promise<void>;
 }) {
   const bridge = config?.TVBoxBridgeConfig;
-  const saved = {
+  const { draft, set, changes, reset, settle } = useDraft({
     Enabled: !!bridge?.Enabled,
     BaseUrl: bridge?.BaseUrl || '',
     Token: bridge?.Token || '',
-  };
-  const [edits, setEdits] = useState<Partial<typeof saved>>({});
-  const draft = { ...saved, ...edits };
-  const [urlEdit, setUrlEdit] = useState<string | null>(null);
-  const configUrl = urlEdit ?? bridge?.ConfigUrl ?? '';
-  // 網址清空也要按儲存才會拿掉
-  const cleared = !!bridge?.ConfigUrl && !configUrl.trim();
-  const changes =
-    (['Enabled', 'BaseUrl', 'Token'] as const).filter(
-      (key) => draft[key] !== saved[key]
-    ).length + Number(cleared);
+  });
+  // 網址按「載入設定」就生效，不算在要儲存的裡面；清空才要按儲存拿掉
+  const link = useDraft({ url: bridge?.ConfigUrl || '' });
+  const configUrl = link.draft.url.trim();
+  const cleared = link.changed('url') && !configUrl;
 
   const [live, setLive] = useState<{
     endpoint: unknown;
@@ -129,13 +123,13 @@ export default function TVBoxBridgeAdminComponent({
     const done = await postAdmin(API, {
       action: 'save',
       ...draft,
-      ConfigUrl: configUrl.trim() ? undefined : '',
+      ConfigUrl: cleared ? '' : undefined,
     });
     if (done) {
-      await refreshConfig();
-      setEdits({});
-      if (cleared) setUrlEdit(null);
+      settle();
+      if (cleared) link.settle();
       toast('已經儲存');
+      await refreshConfig();
       await load();
     }
     setBusy('');
@@ -166,8 +160,8 @@ export default function TVBoxBridgeAdminComponent({
           } 個直播來源`
         );
       }
+      link.settle();
       await refreshConfig();
-      setUrlEdit(null);
       await load();
     }
     setBusy('');
@@ -265,6 +259,11 @@ export default function TVBoxBridgeAdminComponent({
 
   const enter = async (login: Login) => {
     const value = secret.trim();
+    // 空的送出去，橋接程式會當成登出
+    if (!value) {
+      toast(`${LOGIN_HINTS[login.provider][0]} 還沒填`, { bad: true });
+      return false;
+    }
     let body: Record<string, string | undefined> = {
       action: 'credentials-bili-set',
       cookie: value,
@@ -302,8 +301,18 @@ export default function TVBoxBridgeAdminComponent({
     await loadLogin();
   };
 
-  const depot = bridge?.Depot;
-  const picked = bridge?.SelectedDepotUrl || '';
+  // 選了哪個倉庫，重新載入的是那一個。清單要重抓得先放掉選好的
+  const reloadDepots = async () => {
+    const sure = await confirmBox({
+      title: '重新抓倉庫清單？',
+      text: '抓完要再選一次倉庫。選好之前，TVBox 的站點和直播來源會先不見。',
+      yes: '重新抓清單',
+    });
+    if (sure) await loadConfig({ action: 'load-config', url: configUrl });
+  };
+
+  const depot = link.changed('url') ? undefined : bridge?.Depot;
+  const picked = (depot && bridge?.SelectedDepotUrl) || '';
   const skipped = bridge?.BlockedLocalSites?.length ?? 0;
   const lives = config?.LiveConfig?.filter((source) => source.tvbox).length;
 
@@ -319,7 +328,7 @@ export default function TVBoxBridgeAdminComponent({
       </>
     );
   } else if (live) {
-    state = <>{saved.Enabled ? '還沒填橋接網址' : '沒有打開'}</>;
+    state = <>{bridge?.Enabled ? '還沒填橋接網址' : '沒有打開'}</>;
   }
 
   return (
@@ -355,7 +364,7 @@ export default function TVBoxBridgeAdminComponent({
               name='使用 TVBox 橋接'
               sub='關掉後，搜尋和詳情頁不會出現 TVBox 的來源'
               checked={draft.Enabled}
-              onChange={(Enabled) => setEdits({ ...edits, Enabled })}
+              onChange={(Enabled) => set({ Enabled })}
             />
           </List>
           <div className='ui-aa-gap ui-aa-form'>
@@ -367,9 +376,7 @@ export default function TVBoxBridgeAdminComponent({
                 autoCapitalize='none'
                 value={draft.BaseUrl}
                 placeholder='http://127.0.0.1:8787'
-                onChange={(event) =>
-                  setEdits({ ...edits, BaseUrl: event.target.value })
-                }
+                onChange={(event) => set({ BaseUrl: event.target.value })}
               />
             </div>
             <div className='ui-aa-full'>
@@ -377,7 +384,7 @@ export default function TVBoxBridgeAdminComponent({
                 label='密碼（選填）'
                 hint='和安裝時設的 BRIDGE_TOKEN 一樣。只存在伺服器，一般使用者拿不到'
                 value={draft.Token}
-                onChange={(Token) => setEdits({ ...edits, Token })}
+                onChange={(Token) => set({ Token })}
               />
             </div>
           </div>
@@ -432,15 +439,15 @@ export default function TVBoxBridgeAdminComponent({
                 type='url'
                 inputMode='url'
                 autoCapitalize='none'
-                value={configUrl}
+                value={link.draft.url}
                 placeholder='https://example.com/tvbox.json'
                 disabled={busy === 'load-config' || busy === 'depot-pick'}
                 hint={
                   cleared ? '按「儲存」就會拿掉 TVBox 設定和站點' : undefined
                 }
-                onChange={(event) => setUrlEdit(event.target.value)}
+                onChange={(event) => link.set({ url: event.target.value })}
               />
-              {depot && urlEdit === null && (
+              {depot && (
                 <div className='ui-fd'>
                   <span className='ui-fd-l'>用哪個倉庫</span>
                   <Sel
@@ -469,16 +476,25 @@ export default function TVBoxBridgeAdminComponent({
             <div className='ui-acts'>
               <Btn
                 icon={CloudDownload}
-                busy={busy === 'load-config'}
-                disabled={!configUrl.trim() || !!busy}
+                busy={busy === 'load-config' || busy === 'depot-pick'}
+                disabled={!configUrl || !!busy}
                 onClick={() =>
-                  loadConfig({ action: 'load-config', url: configUrl.trim() })
+                  loadConfig(
+                    picked
+                      ? { action: 'depot-pick', url: picked }
+                      : { action: 'load-config', url: configUrl }
+                  )
                 }
               >
-                {status.configLoaded && urlEdit === null
+                {status.configLoaded && !link.changed('url')
                   ? '重新載入設定'
                   : '載入設定'}
               </Btn>
+              {picked && (
+                <Btn icon={RefreshCw} disabled={!!busy} onClick={reloadDepots}>
+                  重新抓倉庫清單
+                </Btn>
+              )}
             </div>
             <p className='ui-dim ui-aa-tip'>
               {status.configLoaded
@@ -637,12 +653,12 @@ export default function TVBoxBridgeAdminComponent({
       )}
 
       <SaveBar
-        changes={changes}
+        changes={changes + Number(cleared)}
         busy={busy === 'save'}
         onSave={save}
         onReset={() => {
-          setEdits({});
-          setUrlEdit(null);
+          reset();
+          link.reset();
         }}
       />
 

@@ -332,13 +332,18 @@ export async function POST(request: NextRequest) {
         break;
       }
       case 'toggle_proxy_mode': {
-        const { key } = body as { key?: string };
+        const { key, proxyMode } = body as {
+          key?: string;
+          proxyMode?: boolean;
+        };
         if (!key)
           return NextResponse.json({ error: '缺少 key 参数' }, { status: 400 });
         const entry = adminConfig.SourceConfig.find((s) => s.key === key);
         if (!entry)
           return NextResponse.json({ error: '源不存在' }, { status: 404 });
-        entry.proxyMode = !entry.proxyMode;
+        // 有給就照給的設，重送一次也不會反過來
+        entry.proxyMode =
+          typeof proxyMode === 'boolean' ? proxyMode : !entry.proxyMode;
         break;
       }
 

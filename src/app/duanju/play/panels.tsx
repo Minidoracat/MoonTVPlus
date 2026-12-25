@@ -166,6 +166,7 @@ export function MoreSheet({
   onAdBlock,
   onClean,
   playerHref,
+  onPlayer,
 }: {
   open: boolean;
   onClose: () => void;
@@ -177,6 +178,7 @@ export function MoreSheet({
   onClean: () => void;
   /** 一般播放頁 */
   playerHref: string;
+  onPlayer: () => void;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title='更多'>
@@ -224,6 +226,7 @@ export function MoreSheet({
             name='用一般播放頁看'
             sub='要彈幕、字幕、一起看時用'
             href={playerHref}
+            onClick={onPlayer}
           />
         </List>
       </div>

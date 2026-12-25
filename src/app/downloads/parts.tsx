@@ -11,6 +11,7 @@ import {
   secondsLeft,
 } from '@/lib/downloads';
 import { playHref, recordTarget } from '@/lib/play-link';
+import { isSpecialSourceKey } from '@/lib/special-source.client';
 import {
   type SavedFavorite,
   type SavedRecord,
@@ -70,7 +71,9 @@ export const playLink = (
     saved && 'play_time' in saved
       ? { ...recordTarget(key, saved), isDuanju: false }
       : { source, id: videoId, title };
-  return `${playHref(target)}&episode=${episodeIndex + 1}`;
+  // playHref 只在特殊來源的頁面裡才會加，少了它播放頁拿不到這個來源
+  const special = isSpecialSourceKey(source) ? '&special=1' : '';
+  return `${playHref(target)}&episode=${episodeIndex + 1}${special}`;
 };
 
 /** 「還要 4 分鐘」；沒在下載或還估不出來是空字串 */

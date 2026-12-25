@@ -102,6 +102,12 @@ export const groupByVideo = <
   }));
 };
 
+type Permission = (options: { mode: string }) => Promise<string>;
+type PickedDir = FileSystemDirectoryHandle & {
+  queryPermission: Permission;
+  requestPermission: Permission;
+};
+
 /**
  * 選好的下載資料夾；沒選過是 undefined，沒有權限會丟出可以直接給人看的說明。
  * 重開瀏覽器後權限要重新問，而且只有在使用者剛按下按鈕時才問得出來。
@@ -109,11 +115,7 @@ export const groupByVideo = <
 export const openDownloadDir = async (
   mode: 'read' | 'readwrite' = 'readwrite'
 ) => {
-  const dir = (await downloadDB.readDownloadDir()) as
-    | (FileSystemDirectoryHandle & {
-        requestPermission: (options: { mode: string }) => Promise<string>;
-      })
-    | undefined;
+  const dir = (await downloadDB.readDownloadDir()) as PickedDir | undefined;
   if (!dir) return undefined;
   const answer = await dir.requestPermission({ mode }).catch(() => 'denied');
   if (answer !== 'granted') {
@@ -156,8 +158,12 @@ const removeFiles = async (task: CompletedTask) => {
       task.episodeIndex
     );
   } else if (task.downloadMode === 'filesystem') {
-    const dir = await openDownloadDir();
+    const dir = (await downloadDB.readDownloadDir()) as PickedDir | undefined;
     if (!dir) return;
+    // 只看有沒有，不問：清檔案時使用者不一定剛按了按鈕，這時問一定被拒絕
+    if ((await dir.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+      throw new Error('還沒有資料夾的權限');
+    }
     try {
       const video = await videoDir(dir, task);
       await video.removeEntry(`ep${task.episodeIndex + 1}`, {
@@ -192,25 +198,42 @@ export const markRemoved = (ids: string[]) =>
 export const undoRemoved = (ids: string[]) =>
   writeRemoved(readRemoved().filter((id) => !ids.includes(id)));
 
-/** 真的把檔案和紀錄刪掉。刪不掉的留著紀錄，會回到清單上；回傳有幾集 */
-export const purgeRemoved = async () => {
-  const ids = readRemoved();
-  if (!ids.length) return 0;
-  const tasks = (await downloadDB.getCompletedTasks()).filter((task) =>
-    ids.includes(task.id)
-  );
-  const gone: string[] = [];
-  for (const task of tasks) {
+const purge = async (only?: string[]) => {
+  const ids = readRemoved().filter((id) => only?.includes(id) ?? true);
+  const left: string[] = [];
+  let gone = 0;
+  if (!ids.length) return { gone, left };
+  const tasks = await downloadDB.getCompletedTasks();
+  for (const id of ids) {
+    // 刪前面幾集的時候，這一集可能剛按了復原
+    if (!readRemoved().includes(id)) continue;
+    const task = tasks.find((item) => item.id === id);
     try {
-      await removeFiles(task);
-      gone.push(task.id);
+      if (task) {
+        await removeFiles(task);
+        await downloadDB.deleteCompletedTasks([id]);
+        gone += 1;
+      }
+      undoRemoved([id]);
     } catch (error) {
-      console.error('刪除下載的檔案失敗:', task.title, error);
+      console.error('刪除下載的檔案失敗:', task?.title, error);
+      left.push(id);
     }
   }
-  await downloadDB.deleteCompletedTasks(gone);
-  undoRemoved(ids);
-  return tasks.length - gone.length;
+  return { gone, left };
+};
+
+let purging: Promise<unknown> = Promise.resolve();
+
+/**
+ * 真的把按過刪除的檔案和紀錄刪掉；only 是只刪這幾集。
+ * gone 是刪了幾集，left 是刪不掉的，仍然算按過刪除。
+ */
+export const purgeRemoved = (only?: string[]) => {
+  // 排隊做：離開又馬上回來時，兩次同時刪同一個資料夾，後面那次會出錯
+  const run = purging.then(() => purge(only));
+  purging = run.catch(() => undefined);
+  return run;
 };
 
 /** 新的在前。同一集重抓過會有兩筆指到同一份檔案，只留新的，不然刪舊的會把檔案一起刪掉 */

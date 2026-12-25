@@ -42,6 +42,12 @@ export function isSpecialSourceContext(): boolean {
   return new URLSearchParams(search).get('special') === '1';
 }
 
+/** 用片名重新搜尋的網址。從特殊來源進來的要回 /under，不能搜到一般來源去 */
+export const searchHref = (query: string) =>
+  `${
+    isSpecialSourceContext() ? SPECIAL_SOURCE_PATH : '/search'
+  }?q=${encodeURIComponent(query)}`;
+
 export function appendSpecialSourceParam(url: string): string {
   if (!isSpecialSourceContext()) return url;
   if (/[?&]special=1(&|$)/.test(url)) return url;

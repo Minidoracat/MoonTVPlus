@@ -543,6 +543,10 @@ html.dark .ui-when-l {
 .ui-im img[data-bad] {
   visibility: hidden;
 }
+/* 還在載入不是壞掉 */
+.ui-im-i:has(~ img:not([data-bad])) {
+  display: none;
+}
 .ui-im.ui-p {
   aspect-ratio: 2/3;
 }
@@ -686,6 +690,10 @@ html.dark .ui-when-l {
   position: relative;
   min-width: 0;
 }
+.ui-hero-c > :is(a, button) {
+  display: block;
+  width: 100%;
+}
 .ui-hero-c .ui-im {
   border-radius: var(--r-card);
 }
@@ -738,6 +746,11 @@ html.dark .ui-when-l {
 .ui-hero-t p {
   font-size: 0.9375rem;
   margin-top: 1px;
+}
+.ui-hero-t p.ui-num {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
 }
 .ui-hero-t p .ui-dim {
   white-space: nowrap;

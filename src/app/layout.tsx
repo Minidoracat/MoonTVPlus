@@ -91,7 +91,7 @@ export default async function RootLayout({
   let enableComments = false;
   let danmakuAutoLoadDefault = true;
   let recommendationDataSource = 'Mixed';
-  let tmdbApiKey = '';
+  let tmdbApiKey = process.env.TMDB_API_KEY || '';
   let tmdbImageBaseUrl = 'https://image.tmdb.org';
   let bangumiDataSource =
     (process.env.NEXT_PUBLIC_BANGUMI_DATA_SOURCE as any) || 'direct';
@@ -505,7 +505,6 @@ export default async function RootLayout({
             siteName={siteName}
             announcement={announcement}
             announcementDisplayMode={announcementDisplayMode}
-            tmdbApiKey={tmdbApiKey}
             features={{
               live: runtimeConfig.LIVE_ENABLED,
               webLive: runtimeConfig.WEB_LIVE_ENABLED,
@@ -518,6 +517,7 @@ export default async function RootLayout({
               ai: runtimeConfig.AI_ENABLED && aiEnableHomepageEntry,
               request: enableMovieRequest,
               tv: runtimeConfig.ENABLE_TV_MODE,
+              tmdb: Boolean(tmdbApiKey.trim()),
               admin: role === 'owner' || role === 'admin',
             }}
           >

@@ -397,7 +397,7 @@ export default function WebLivePage() {
   // 如果功能未启用，显示提示
   if (isWebLiveEnabled === false) {
     return (
-      <PageLayout activePath='/web-live'>
+      <PageLayout title='網路直播' back='/more' wide>
         <div className='flex items-center justify-center min-h-screen bg-transparent'>
           <div className='text-center max-w-md mx-auto px-6'>
             <div className='relative mb-8'>
@@ -423,7 +423,7 @@ export default function WebLivePage() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/web-live'>
+      <PageLayout title='網路直播' back='/more' wide>
         {/* fixed 铺满视口：main 在移动端有 3rem 顶距和底部安全区，
             用 min-h-screen 会把内容整体压到视口中心偏下 */}
         <div className='mtv-load-overlay fixed inset-0 flex items-center justify-center pointer-events-none'>
@@ -500,7 +500,7 @@ export default function WebLivePage() {
   }
 
   return (
-    <PageLayout activePath='/web-live'>
+    <PageLayout title='網路直播' back='/more' wide>
       <div className='flex flex-col gap-3 py-4 px-5 lg:px-[3rem] 2xl:px-20'>
         <div className='py-1'>
           <h1 className='text-xl font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2 max-w-[80%]'>

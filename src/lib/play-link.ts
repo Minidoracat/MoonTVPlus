@@ -1,0 +1,92 @@
+import type { PlayRecord } from './db.client';
+import { isDuanjuVerticalDisabled } from './duanju.client';
+import { appendSpecialSourceParam } from './special-source.client';
+
+export interface PlayTarget {
+  title: string;
+  /** 沒有來源和代號就照片名去找 */
+  source?: string;
+  id?: string;
+  year?: string;
+  type?: string;
+  /** 搜尋時用的片名 */
+  query?: string;
+  /** 同一部片有好幾個來源，先挑最快的 */
+  prefer?: boolean;
+  origin?: 'vod' | 'live';
+  line?: string;
+  isDuanju?: boolean;
+}
+
+/** 播放頁的網址。inRoom：觀影室裡的短劇走一般播放頁，直式播放頁不能同步 */
+export const playHref = (target: PlayTarget, inRoom = false) => {
+  const { title, source, id, year, type, query, prefer, line } = target;
+  if (target.origin === 'live' && source && id) {
+    return `/live?source=${source.replace('live_', '')}&id=${id.replace(
+      'live_',
+      ''
+    )}`;
+  }
+  const found = source && id;
+  const params = new URLSearchParams();
+  if (found) {
+    params.set('source', source);
+    params.set('id', id);
+  }
+  params.set('title', title.trim());
+  if (year) params.set('year', year);
+  if (type) params.set('stype', type);
+  if (prefer) params.set('prefer', 'true');
+  if (query) params.set('stitle', query.trim());
+  if (found && line && source.startsWith('tvbox:')) params.set('line', line);
+  const vertical =
+    found && target.isDuanju && !inRoom && !isDuanjuVerticalDisabled();
+  return appendSpecialSourceParam(
+    `${vertical ? '/duanju/play' : '/play'}?${params}`
+  );
+};
+
+/** 去播放。已經在播放頁時要整頁重開，播放器才會換片 */
+export const goPlay = (
+  router: { push: (href: string) => void },
+  href: string
+) => {
+  if (window.location.pathname === href.split('?')[0]) {
+    window.location.href = `${href}&_reload=${Date.now()}`;
+  } else {
+    router.push(href);
+  }
+};
+
+/** 紀錄的 key 是「來源+代號」，代號裡可能也有加號 */
+export const recordTarget = (key: string, record: PlayRecord): PlayTarget => {
+  const split = key.indexOf('+');
+  return {
+    source: key.slice(0, split),
+    id: key.slice(split + 1),
+    title: record.title,
+    year: record.year,
+    query: record.search_title,
+    type: record.total_episodes > 1 ? 'tv' : '',
+    origin: record.origin,
+    line: record.line,
+    isDuanju: record.is_duanju,
+  };
+};
+
+/**
+ * 看到哪裡的說法，首頁、紀錄、介紹頁、搜尋結果都用這一份。
+ * 例：{ episode: '第 8 集', left: '還有 33 分鐘', progress: 0.27 }
+ */
+export const recordProgress = (record: PlayRecord) => {
+  const { play_time: at, total_time: total } = record;
+  const progress = total > 0 ? Math.min(1, at / total) : 0;
+  const minutes = Math.ceil((total - at) / 60);
+  let left = `看到 ${Math.max(1, Math.floor(at / 60))} 分鐘`;
+  if (total > 0) left = minutes > 1 ? `還有 ${minutes} 分鐘` : '看完了';
+  return {
+    episode: record.total_episodes > 1 ? `第 ${record.index} 集` : '',
+    left: record.origin === 'live' ? '直播' : left,
+    progress: record.origin === 'live' ? 0 : progress,
+  };
+};

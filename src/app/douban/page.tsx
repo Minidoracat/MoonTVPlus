@@ -924,17 +924,8 @@ function DoubanPageClient() {
     return '来自豆瓣的精选内容';
   };
 
-  const getActivePath = () => {
-    const params = new URLSearchParams();
-    if (type) params.set('type', type);
-
-    const queryString = params.toString();
-    const activePath = `/douban${queryString ? `?${queryString}` : ''}`;
-    return activePath;
-  };
-
   return (
-    <PageLayout activePath={getActivePath()}>
+    <PageLayout>
       <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible'>
         {/* 页面标题和选择器 */}
         <div className='mb-6 sm:mb-8 space-y-4 sm:space-y-6'>

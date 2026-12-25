@@ -136,7 +136,7 @@ export default function AdvancedRecommendationPage() {
   }, [error, hasMore, isLoadingVideos]);
 
   return (
-    <PageLayout activePath='/advanced-recommendation'>
+    <PageLayout title='進階推薦' back='/more'>
       <div className='px-4 sm:px-10 py-4 sm:py-8 mb-10'>
         <div className='mb-6'>
           <h1 className='text-2xl font-bold text-gray-800 dark:text-gray-200 flex items-center gap-2'>

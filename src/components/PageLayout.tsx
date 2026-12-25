@@ -1,132 +1,403 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import clsx from 'clsx';
+import {
+  ArrowLeft,
+  ChevronDown,
+  CircleUserRound,
+  Languages,
+  LayoutGrid,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  Search,
+  Sun,
+} from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTheme } from 'next-themes';
+import {
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import { BackButton } from './BackButton';
-import { LanguageToggle } from './LanguageToggle';
-import MobileBottomNav from './MobileBottomNav';
-import MobileHeader from './MobileHeader';
-import Sidebar from './Sidebar';
-import { ThemeToggle } from './ThemeToggle';
-import { UpdateNotification } from './UpdateNotification';
-import { UserMenu } from './UserMenu';
-import { VersionCheckProvider } from './VersionCheckProvider';
+import { setSidebarCollapsed } from '@/lib/appearance';
+import { goBack, useLayer } from '@/lib/layers';
+import { useUnread } from '@/lib/notifications.client';
+import { SPECIAL_SOURCE_PATH } from '@/lib/special-source.client';
+import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 
-interface PageLayoutProps {
-  children: React.ReactNode;
-  activePath?: string;
-  hideNavigation?: boolean; // 控制是否隐藏顶部和底部导航栏
+import { type NavItem, activeKey, BOTTOM, useNav } from './shell/nav';
+import { useSite } from './SiteProvider';
+import {
+  isTraditionalChineseEnabled,
+  setTraditionalChineseEnabled,
+} from './TraditionalChineseProvider';
+
+/** 站名旁邊的標誌：月亮和播放鍵 */
+export function Logo() {
+  return (
+    <svg className='ui-logo' viewBox='0 0 24 24' fill='currentColor' aria-hidden>
+      <path d='M20.4 14.6A9 9 0 1 1 9.4 3.6a7.2 7.2 0 0 0 11 11z' />
+      <path d='M15.2 4.4v5.2l4.4-2.6z' />
+    </svg>
+  );
 }
 
-const PageLayout = ({ children, activePath = '/', hideNavigation = false }: PageLayoutProps) => {
+function Brand() {
+  const { siteName } = useSite();
+  return (
+    <Link className='ui-brand' href='/' prefetch={false}>
+      <Logo />
+      <span>{siteName}</span>
+    </Link>
+  );
+}
+
+function Row({ item, on }: { item: NavItem; on: boolean }) {
+  return (
+    <Link
+      href={item.href}
+      prefetch={false}
+      className={on ? 'ui-on' : undefined}
+      aria-current={on ? 'page' : undefined}
+    >
+      <item.icon className='ui-ic' aria-hidden />
+      <span>{item.label}</span>
+    </Link>
+  );
+}
+
+/** 電腦左側選單 */
+function SideMenu({
+  active,
+  onCollapse,
+}: {
+  active: string;
+  onCollapse: () => void;
+}) {
+  const nav = useNav();
+  const tools = [...nav.find, ...nav.browse, ...nav.other];
+  const rows = (items: NavItem[]) =>
+    items.map((item) => (
+      <Row key={item.key} item={item} on={item.key === active} />
+    ));
+  return (
+    <>
+      <Brand />
+      <div className='ui-sg'>{rows([nav.home])}</div>
+      <div className='ui-sg'>
+        <h3>看片</h3>
+        {rows(nav.watch)}
+      </div>
+      {nav.read.length > 0 && (
+        <div className='ui-sg'>
+          <h3>讀和聽</h3>
+          {rows(nav.read)}
+        </div>
+      )}
+      <div className='ui-sg'>
+        <h3>我的</h3>
+        {rows(nav.mine)}
+      </div>
+      <details
+        className='ui-sg'
+        open={tools.some((item) => item.key === active)}
+      >
+        <summary>
+          <LayoutGrid className='ui-ic' aria-hidden />
+          <span>更多功能</span>
+          <ChevronDown className='ui-ic' aria-hidden />
+        </summary>
+        {rows(tools)}
+      </details>
+      <div className='ui-sg ui-end'>
+        {rows([nav.settings, ...(nav.admin ? [nav.admin] : [])])}
+        <button type='button' onClick={onCollapse}>
+          <PanelLeftClose className='ui-ic' aria-hidden />
+          <span>收起選單</span>
+        </button>
+      </div>
+    </>
+  );
+}
+
+function AccountIcon() {
+  const unread = useUnread();
+  return (
+    <span className={unread ? 'ui-un' : undefined}>
+      <CircleUserRound className='ui-ic' aria-hidden />
+      {unread > 0 && <span className='ui-vh'>有新通知</span>}
+    </span>
+  );
+}
+
+/** 電腦右上角：語言、深淺色、帳號。手機的在「設定」和頂欄左邊 */
+function TopButtons() {
+  const { resolvedTheme, setTheme } = useTheme();
+  const [traditional, setTraditional] = useState(true);
+  useEffect(() => setTraditional(isTraditionalChineseEnabled()), []);
+  return (
+    <div className='ui-top-r'>
+      <button
+        type='button'
+        className='ui-btn'
+        aria-label='換成另一種中文'
+        onClick={() => setTraditionalChineseEnabled(!traditional)}
+      >
+        <Languages className='ui-ic' aria-hidden />
+        <span translate='no'>{traditional ? '繁體中文' : '简体中文'}</span>
+      </button>
+      <button
+        type='button'
+        className='ui-btn'
+        aria-label='切換深色和淺色'
+        onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+      >
+        <Sun className='ui-ic ui-when-l' aria-hidden />
+        <Moon className='ui-ic ui-when-d' aria-hidden />
+        <span className='ui-when-l'>淺色</span>
+        <span className='ui-when-d'>深色</span>
+      </button>
+      <Link className='ui-btn' href='/account' prefetch={false}>
+        <AccountIcon />
+        <span>帳號</span>
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * 一區的標題列：電腦的大標題、分頁、右邊的按鈕。
+ * 手機的標題在頂欄，這裡只剩分頁。
+ */
+export function Zone({
+  title,
+  tabs,
+  right,
+}: {
+  title: ReactNode;
+  tabs?: ReactNode;
+  right?: ReactNode;
+}) {
+  return (
+    <div className={clsx('ui-zone', !tabs && !right && 'ui-bare')}>
+      <h1>{title}</h1>
+      {tabs}
+      {right && <div className='ui-zr'>{right}</div>}
+    </div>
+  );
+}
+
+interface PageLayoutProps {
+  children: ReactNode;
+  /** 手機頂欄的字；不給就放網站名稱 */
+  title?: string;
+  /** 標題下面的小字，例：第 8 集 */
+  sub?: ReactNode;
+  /** 給了才有「返回」：站內有上一頁就退一頁，沒有就去這裡 */
+  back?: string;
+  /** 標題列；不給就照 title 畫一個，不要就給 null */
+  zone?: ReactNode;
+  /** none 全螢幕播放和閱讀：沒有底部五格和左側選單；off 只拿掉底部五格（後台） */
+  nav?: 'none' | 'off';
+  /** 播放、直播頁：手機留著底部五格、電腦先收起左側選單 */
+  wide?: boolean;
+  /** 搜尋去哪一頁；頁面裡已經有搜尋框就給 null */
+  find?: string | null;
+  placeholder?: string;
+  /** 換掉左側選單的內容（後台） */
+  side?: ReactNode;
+  /** 選單亮哪一項；不給就照網址 */
+  active?: string;
+  /** 網頁全螢幕：外框全部藏起來，但不能把內容拆掉重畫（播放器會斷） */
+  hideNavigation?: boolean;
+  className?: string;
+}
+
+const PageLayout = ({
+  children,
+  title,
+  sub,
+  back,
+  zone,
+  nav,
+  wide,
+  find,
+  placeholder = '找影片、漫畫、電子書、音樂',
+  side,
+  active,
+  hideNavigation,
+  className,
+}: PageLayoutProps) => {
   const router = useRouter();
-  const [backgroundImage, setBackgroundImage] = useState('');
-  const shouldShowSharedBackground = !hideNavigation && activePath !== '/play';
+  const pathname = usePathname();
+  const type = useSearchParams().get('type');
+  const key = active ?? activeKey(pathname, type);
+  const noSide = nav === 'none' || wide;
+  const seek =
+    find === undefined
+      ? pathname.startsWith(SPECIAL_SOURCE_PATH)
+        ? SPECIAL_SOURCE_PATH
+        : '/search'
+      : find;
+
+  // 左側選單收起來的頁，按「選單」才滑出來
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLElement>(null);
+  const closeMenu = () => setMenuOpen(false);
+  useLayer(menuOpen, closeMenu);
+  useOverlayFocus(menuOpen, menu);
 
   useEffect(() => {
     router.prefetch('/search');
     router.prefetch('/play');
   }, [router]);
 
+  // 站長設了首頁背景圖：每次隨機一張，蓋一層底色讓字看得清楚
+  const [background, setBackground] = useState<string>();
+  const plain = hideNavigation || pathname === '/play' || nav === 'none';
   useEffect(() => {
-    if (typeof window === 'undefined' || !shouldShowSharedBackground) {
-      setBackgroundImage('');
-      return;
-    }
-
-    const homeBg = (
-      window as Window & {
-        RUNTIME_CONFIG?: {
-          HOME_BACKGROUND_IMAGE?: string;
-        };
-      }
-    ).RUNTIME_CONFIG?.HOME_BACKGROUND_IMAGE;
-    if (!homeBg) {
-      setBackgroundImage('');
-      return;
-    }
-
-    const urls = homeBg
+    const urls = String(window.RUNTIME_CONFIG?.HOME_BACKGROUND_IMAGE ?? '')
       .split('\n')
-      .map((url: string) => url.trim())
-      .filter((url: string) => url !== '');
+      .map((url) => url.trim())
+      .filter(Boolean);
+    const url = urls[Math.floor(Math.random() * urls.length)];
+    const veil = 'color-mix(in srgb, var(--bg) 78%, transparent)';
+    setBackground(
+      url && !plain
+        ? `linear-gradient(${veil}, ${veil}), url(${JSON.stringify(
+            url
+          )}) center / cover no-repeat`
+        : undefined
+    );
+  }, [plain]);
 
-    if (urls.length === 0) {
-      setBackgroundImage('');
-      return;
-    }
+  const leave = (event: MouseEvent) => {
+    if (event.metaKey || event.ctrlKey || !back) return;
+    event.preventDefault();
+    goBack(router, back);
+  };
+  const backLink = (classes: string) =>
+    back && (
+      <Link className={classes} href={back} prefetch={false} onClick={leave}>
+        <ArrowLeft className='ui-ic' aria-hidden />
+        <span>返回</span>
+      </Link>
+    );
 
-    const randomIndex = Math.floor(Math.random() * urls.length);
-    setBackgroundImage(urls[randomIndex]);
-  }, [shouldShowSharedBackground]);
+  let bottom = key;
+  if (!BOTTOM.some((entry) => entry.key === key)) {
+    // 帳號從左上角進來，底部不亮任何一格
+    bottom = key === 'account' ? '' : 'more';
+  }
 
   return (
-    <VersionCheckProvider>
-      <div className='relative w-full min-h-dvh overflow-hidden'>
-        {shouldShowSharedBackground && backgroundImage && (
-          <>
-            <div
-              className='absolute inset-0 pointer-events-none bg-cover bg-center bg-no-repeat opacity-45'
-              style={{ backgroundImage: `url(${backgroundImage})` }}
-            />
-            <div className='absolute inset-0 pointer-events-none bg-white/50 dark:bg-gray-950/50' />
-          </>
+    <div
+      className={clsx(
+        'ui ui-app',
+        nav && 'ui-no-nav',
+        noSide && 'ui-no-side',
+        menuOpen && 'ui-open',
+        hideNavigation && 'ui-full',
+        className
+      )}
+      style={background ? { background } : undefined}
+    >
+      {menuOpen && <div className='ui-scrim' onClick={closeMenu} />}
+      <aside
+        ref={menu}
+        className='ui-side'
+        aria-label='主選單'
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest('a')) closeMenu();
+        }}
+      >
+        {side ?? (
+          <SideMenu
+            active={key}
+            onCollapse={() =>
+              noSide ? closeMenu() : setSidebarCollapsed(true)
+            }
+          />
         )}
-
-        {/* 移动端头部 */}
-        {!hideNavigation && (
-          <MobileHeader showBackButton={['/play', '/live'].includes(activePath)} />
-        )}
-
-        {/* 主要布局容器 */}
-        <div className='relative z-10 flex md:grid md:grid-cols-[auto_1fr] w-full min-h-dvh md:min-h-auto'>
-          {/* 侧边栏 - 桌面端显示，移动端隐藏 */}
-          {!hideNavigation && (
-            <div className='hidden md:block'>
-              <Sidebar activePath={activePath} />
-            </div>
+      </aside>
+      <div className='ui-main'>
+        <header className='ui-hd'>
+          {backLink('ui-hb') || (
+            <Link className='ui-hb' href='/account' prefetch={false}>
+              <AccountIcon />
+              <span>帳號</span>
+            </Link>
           )}
-
-          {/* 主内容区域 */}
-          <div className='relative min-w-0 flex-1 transition-all duration-300'>
-            {/* 桌面端左上角返回按钮 */}
-            {!hideNavigation && ['/play', '/live'].includes(activePath) && (
-              <div className='absolute top-3 left-1 z-20 hidden md:flex'>
-                <BackButton />
-              </div>
-            )}
-
-            {/* 桌面端顶部按钮 */}
-            {!hideNavigation && (
-              <div className='absolute top-2 right-4 z-20 hidden md:flex items-center gap-2'>
-                <LanguageToggle />
-                <ThemeToggle />
-                <UserMenu />
-                <UpdateNotification />
-              </div>
-            )}
-
-            {/* 主内容 */}
-            <main
-              className='flex-1 md:min-h-0 mb-14 md:mb-0 md:mt-0 mt-[calc(3rem+var(--safe-top))]'
-              style={{
-                paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom))',
-              }}
+          {title ? (
+            <div className='ui-ht'>
+              <b>{title}</b>
+              {sub && <small>{sub}</small>}
+            </div>
+          ) : (
+            <Brand />
+          )}
+          {seek ? (
+            <Link className='ui-hb ui-r' href={seek} prefetch={false}>
+              <Search className='ui-ic' aria-hidden />
+              <span>搜尋</span>
+            </Link>
+          ) : (
+            <span />
+          )}
+        </header>
+        <header className='ui-top'>
+          <span className='ui-top-m'>
+            <button
+              type='button'
+              className='ui-btn ui-q'
+              onClick={() =>
+                noSide ? setMenuOpen(true) : setSidebarCollapsed(false)
+              }
             >
-              {children}
-            </main>
-          </div>
-        </div>
-
-        {/* 移动端底部导航 */}
-        {!hideNavigation && (
-          <div className='md:hidden'>
-            <MobileBottomNav activePath={activePath} />
-          </div>
-        )}
+              <Menu className='ui-ic' aria-hidden />
+              <span>選單</span>
+            </button>
+            <Brand />
+          </span>
+          {backLink('ui-btn ui-q')}
+          {seek && (
+            <Link className='ui-find' href={seek} prefetch={false}>
+              <Search className='ui-ic' aria-hidden />
+              <span>{placeholder}</span>
+            </Link>
+          )}
+          <TopButtons />
+        </header>
+        {zone === undefined ? title && <Zone title={title} /> : zone}
+        <main className='ui-page'>{children}</main>
       </div>
-    </VersionCheckProvider>
+      {!nav && (
+        <nav className='ui-nav' aria-label='主要分頁'>
+          {BOTTOM.map((entry) => {
+            const on = entry.key === bottom;
+            return (
+              <Link
+                key={entry.key}
+                href={entry.href}
+                prefetch={false}
+                className={on ? 'ui-on' : undefined}
+                aria-current={on ? 'page' : undefined}
+              >
+                <span className='ui-ni'>
+                  <entry.icon className='ui-ic' aria-hidden />
+                </span>
+                <span>{entry.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
+    </div>
   );
 };
 

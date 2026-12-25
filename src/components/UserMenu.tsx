@@ -51,6 +51,7 @@ import { clearBangumiImageFallbackCache } from '@/lib/utils';
 import { CURRENT_VERSION } from '@/lib/version';
 import { UpdateStatus } from '@/lib/version_check';
 import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
+import { useVersionCheck } from '@/hooks/useVersionCheck';
 
 import {
   isTraditionalChineseEnabled,
@@ -61,7 +62,6 @@ import {
 import LazyPanelFallback from './LazyPanelFallback';
 import LazyPanelBoundary from './LazyPanelBoundary';
 import Toast, { ToastProps } from './Toast';
-import { useVersionCheck } from './VersionCheckProvider';
 
 const DeviceManagementPanel = dynamic(
   () =>

@@ -11374,7 +11374,7 @@ function PlayPageClient() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/play' hideNavigation={isWebFullscreen}>
+      <PageLayout back='/' zone={null} wide hideNavigation={isWebFullscreen}>
         {/* fixed 铺满视口：main 在移动端有 3rem 顶距和底部安全区，
             用 min-h-screen 会把内容整体压到视口中心偏下 */}
         <div className='mtv-load-overlay fixed inset-0 flex items-center justify-center pointer-events-none'>
@@ -11475,7 +11475,7 @@ function PlayPageClient() {
 
   if (error) {
     return (
-      <PageLayout activePath='/play' hideNavigation={isWebFullscreen}>
+      <PageLayout back='/' zone={null} wide hideNavigation={isWebFullscreen}>
         <div className='flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-transparent px-4 py-6'>
           <div className='flex w-full flex-col items-center'>
             <div className='w-full max-w-md text-center'>
@@ -11607,7 +11607,7 @@ function PlayPageClient() {
 
 
   return (
-    <PageLayout activePath='/play' hideNavigation={isWebFullscreen}>
+    <PageLayout back='/' zone={null} wide hideNavigation={isWebFullscreen}>
       {/* TMDB背景图 */}
       {tmdbBackdrop && (
         <div

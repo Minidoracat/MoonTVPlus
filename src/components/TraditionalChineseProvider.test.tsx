@@ -10,7 +10,7 @@ import { TraditionalChineseProvider } from '@/components/TraditionalChineseProvi
 
 let calls = 0;
 jest.mock('@/lib/opencc-client', () => ({
-  getS2TConverter: () =>
+  getInterfaceConverter: () =>
     Promise.resolve((text: string) => {
       // 迴圈時不讓 jest 卡死：轉太多次直接失敗
       if (++calls > 50) throw new Error('converter called in a loop');

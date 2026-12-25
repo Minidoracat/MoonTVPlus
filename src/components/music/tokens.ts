@@ -16,7 +16,7 @@
  *     而**不是** music-theme——换站内主题，套面不该整体变色。
  *
  * 二、**不复用 bg-white / bg-zinc-* / bg-gray-***。管理端主题层会对这些类名做
- *     !important 覆盖（src/styles/themes.ts），音乐区只能自成一套命名。
+ *     !important 覆盖，音乐区只能自成一套命名。
  */
 
 import type { CSSProperties } from 'react';

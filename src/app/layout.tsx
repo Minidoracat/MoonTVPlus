@@ -1,34 +1,37 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { Metadata, Viewport } from 'next';
-import { Inter } from 'next/font/google';
 import { cookies } from 'next/headers';
 
 import './globals.css';
+import '../styles/ui/kit.css';
 
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
+import { appearanceBootScript, paletteAttributes } from '@/lib/appearance-boot';
 import { parseAuthInfo } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import type { MangaAdultView } from '@/lib/manga.types';
 import { getMangaAdultView, getUserFeatureAccess } from '@/lib/permissions';
 import { listEnabledSourceScripts } from '@/lib/source-script';
 
+import { fontVariables } from './fonts';
 import ActivityLogger from '../components/ActivityLogger';
 import { StartupCacheCleanup } from '../components/DanmakuCacheCleanup';
 import { DownloadBubble } from '../components/DownloadBubble';
 import { DownloadPanel } from '../components/DownloadPanel';
-import { GlobalErrorIndicator } from '../components/GlobalErrorIndicator';
 import RouteScrollReset from '../components/RouteScrollReset';
+import { RootJobs } from '../components/shell/RootJobs';
 import { SiteProvider } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
 import { TokenRefreshManager } from '../components/TokenRefreshManager';
 import TopProgressBar from '../components/TopProgressBar';
 import { TraditionalChineseProvider } from '../components/TraditionalChineseProvider';
+import { UiHost } from '../components/ui/overlay';
 import ChatFloatingWindow from '../components/watch-room/ChatFloatingWindow';
 import { WatchRoomProvider } from '../components/WatchRoomProvider';
 import { DownloadProvider } from '../contexts/DownloadContext';
+import { getPalette, paletteCss } from '../styles/palettes';
 
-const inter = Inter({ subsets: ['latin'] });
 export const dynamic = 'force-dynamic';
 
 // 动态生成 metadata，支持配置更新后的标题变化
@@ -42,7 +45,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     title: siteName,
-    description: '影视聚合',
+    description: '影視聚合',
     manifest: '/manifest.json',
     // 供配套浏览器扩展（moontvplus-extension）识别本站部署（勿删）
     other: {
@@ -115,6 +118,9 @@ export default async function RootLayout({
   let loginBackgroundImage = '';
   let registerBackgroundImage = '';
   let homeBackgroundImage = '';
+  // 沒選過顏色的人看到的配色；自訂 CSS 疊在上面
+  let palette = getPalette().id;
+  let customCssVersion: number | null = null;
   let progressThumbType = 'default';
   let progressThumbPresetId = '';
   let progressThumbCustomUrl = '';
@@ -162,6 +168,7 @@ export default async function RootLayout({
   // getConfig() 有模块级缓存，generateMetadata 里已经调过一次，这里不产生额外读取。
   const specialSourceApis = (await getConfig()).SpecialSourceApis || [];
   const localOwner = process.env.USERNAME || 'localstorage-owner';
+  let role = 'user';
   let userFeatureAccess =
     storageType === 'localstorage'
       ? await getUserFeatureAccess(localOwner)
@@ -176,6 +183,7 @@ export default async function RootLayout({
   if (storageType !== 'localstorage') {
     const cookieStore = await cookies();
     const authInfo = parseAuthInfo(cookieStore.get('auth')?.value);
+    role = authInfo?.role ?? 'user';
     userFeatureAccess = await getUserFeatureAccess(authInfo?.username);
     mangaAdultView = await getMangaAdultView(authInfo?.username);
 
@@ -217,6 +225,13 @@ export default async function RootLayout({
     loginBackgroundImage = config.ThemeConfig?.loginBackgroundImage || '';
     registerBackgroundImage = config.ThemeConfig?.registerBackgroundImage || '';
     homeBackgroundImage = config.ThemeConfig?.homeBackgroundImage || '';
+    palette = getPalette(config.ThemeConfig?.builtInTheme).id;
+    if (
+      !config.ThemeConfig?.enableBuiltInTheme &&
+      config.ThemeConfig?.customCSS?.trim()
+    ) {
+      customCssVersion = config.ThemeConfig.cacheVersion;
+    }
     progressThumbType = config.ThemeConfig?.progressThumbType || 'default';
     progressThumbPresetId = config.ThemeConfig?.progressThumbPresetId || '';
     progressThumbCustomUrl = config.ThemeConfig?.progressThumbCustomUrl || '';
@@ -399,13 +414,16 @@ export default async function RootLayout({
     FESTIVE_EFFECT_ENABLED: process.env.FESTIVE_EFFECT_ENABLED === 'true',
     SPECIAL_SOURCE_APIS: specialSourceApis,
     RATE_BADGE_STYLE: rateBadgeStyle,
+    UI_PALETTE: palette,
   };
 
   return (
     <html
-      lang='zh-CN'
+      lang='zh-TW'
+      className={fontVariables}
       data-moontvplus='1'
       data-loading-style={loadingStyle}
+      {...paletteAttributes(palette)}
       suppressHydrationWarning
     >
       <head>
@@ -416,8 +434,15 @@ export default async function RootLayout({
           content='width=device-width, initial-scale=1.0, viewport-fit=cover'
         />
         <link rel='apple-touch-icon' href='/icons/icon-192x192.png' />
-        {/* 主题CSS */}
-        <link rel='stylesheet' href='/api/theme/css' />
+        <style dangerouslySetInnerHTML={{ __html: paletteCss() }} />
+        {customCssVersion !== null && (
+          <link
+            rel='stylesheet'
+            href={`/api/theme/css?v=${customCssVersion}`}
+          />
+        )}
+        {/* 第一次繪製前換成這個人選的顏色和字的大小，才不會閃 */}
+        <script dangerouslySetInnerHTML={{ __html: appearanceBootScript }} />
         {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
         <script
@@ -464,9 +489,7 @@ export default async function RootLayout({
           />
         )}
       </head>
-      <body
-        className={`${inter.className} bg-white text-gray-900 dark:bg-black dark:text-gray-200`}
-      >
+      <body>
         <ThemeProvider
           attribute='class'
           defaultTheme='system'
@@ -483,16 +506,31 @@ export default async function RootLayout({
             announcement={announcement}
             announcementDisplayMode={announcementDisplayMode}
             tmdbApiKey={tmdbApiKey}
+            features={{
+              live: runtimeConfig.LIVE_ENABLED,
+              webLive: runtimeConfig.WEB_LIVE_ENABLED,
+              library: runtimeConfig.PRIVATE_LIBRARY_ENABLED,
+              recommend: advancedRecommendationEnabled,
+              custom: customCategories.length > 0,
+              manga: runtimeConfig.SUWAYOMI_ENABLED,
+              books: runtimeConfig.BOOKS_ENABLED,
+              music: runtimeConfig.MUSIC_ENABLED,
+              ai: runtimeConfig.AI_ENABLED && aiEnableHomepageEntry,
+              request: enableMovieRequest,
+              tv: runtimeConfig.ENABLE_TV_MODE,
+              admin: role === 'owner' || role === 'admin',
+            }}
           >
             <WatchRoomProvider>
               <DownloadProvider>
                 <StartupCacheCleanup />
                 {children}
-                <GlobalErrorIndicator />
                 <ChatFloatingWindow />
                 <DownloadBubble />
                 <DownloadPanel />
               </DownloadProvider>
+              <RootJobs />
+              <UiHost />
             </WatchRoomProvider>
           </SiteProvider>
         </ThemeProvider>

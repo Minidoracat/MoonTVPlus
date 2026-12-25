@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 
-import { getS2TConverter, OpenCCConverter } from '@/lib/opencc-client';
+import { getInterfaceConverter, OpenCCConverter } from '@/lib/opencc-client';
 
 export const TRADITIONAL_CHINESE_STORAGE_KEY = 'interfaceTraditionalChinese';
 export const TRADITIONAL_CHINESE_CHANGE_EVENT =
@@ -16,22 +16,14 @@ const TEXT_ATTRIBUTES = ['title', 'placeholder', 'alt', 'aria-label'];
 
 const CHINESE_CHAR_REGEX = /[一-鿿]/;
 
-// 浏览器系统语系为繁体中文（台湾/香港/澳门或 zh-Hant 变体）
+// 畫面文字本來就是台灣繁體；只有瀏覽器明確設成簡體的人才預設轉成簡體
 function detectTraditionalLocale(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const langs =
-    navigator.languages && navigator.languages.length > 0
-      ? navigator.languages
-      : [navigator.language];
-  return langs.some((lang) => {
-    const lower = (lang || '').toLowerCase();
-    return (
-      lower.startsWith('zh-tw') ||
-      lower.startsWith('zh-hk') ||
-      lower.startsWith('zh-mo') ||
-      lower.includes('hant')
-    );
-  });
+  if (typeof navigator === 'undefined') return true;
+  const langs = navigator.languages?.length
+    ? navigator.languages
+    : [navigator.language];
+  const chinese = langs.find((lang) => /^zh/i.test(lang || ''));
+  return !chinese || !/^zh-(cn|sg|my|hans)|^zh$/i.test(chinese);
 }
 
 /**
@@ -39,14 +31,14 @@ function detectTraditionalLocale(): boolean {
  * 用户手动设置过则以设置为准，否则按浏览器系统语系自动判断
  */
 export function isTraditionalChineseEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
   const saved = localStorage.getItem(TRADITIONAL_CHINESE_STORAGE_KEY);
   if (saved !== null) return saved === 'true';
   return detectTraditionalLocale();
 }
 
 /**
- * 切换繁体中文界面设置（UserMenu 开关与 LanguageToggle 快捷按钮共用）
+ * 切换繁体中文界面设置（頂欄按鈕與帳號頁共用）
  * 开启时联动开启「搜索繁体转简体」，繁体关键词才能搜到简体片源
  */
 export function setTraditionalChineseEnabled(enabled: boolean) {
@@ -62,11 +54,11 @@ export function setTraditionalChineseEnabled(enabled: boolean) {
 }
 
 /**
- * 全站简体 → 繁体（台湾正体）界面转换
+ * 全站繁簡轉換：繁體介面把簡體資料轉成繁體，簡體介面把繁體畫面轉成簡體
  *
- * 启用后对整个 DOM 做一次初始转换，并通过 MutationObserver
+ * 对整个 DOM 做一次初始转换，并通过 MutationObserver
  * 持续转换后续动态插入/更新的内容（搜索结果、豆瓣数据、弹窗等）。
- * 不修改用户输入内容（input/textarea 值、contenteditable）。
+ * 不修改用户输入内容（input/textarea 值、contenteditable）和 translate="no" 的文字。
  */
 export function TraditionalChineseProvider() {
   useEffect(() => {
@@ -78,8 +70,6 @@ export function TraditionalChineseProvider() {
     // 记录我们刚写入的值，避免 observer 对自身写入再次触发造成循环
     const lastWritten = new WeakMap<Node, string>();
     const lastWrittenAttrs = new WeakMap<Element, Map<string, string>>();
-
-    const isEnabled = isTraditionalChineseEnabled;
 
     const convertTextNode = (node: Text) => {
       const original = node.nodeValue;
@@ -95,7 +85,7 @@ export function TraditionalChineseProvider() {
         return;
       }
       const converted = (convert as OpenCCConverter)(original);
-      if (converted !== original) {
+      if (converted !== original && !parent?.closest('[translate="no"]')) {
         lastWritten.set(node, converted);
         node.nodeValue = converted;
       }
@@ -173,17 +163,22 @@ export function TraditionalChineseProvider() {
     };
 
     const start = async () => {
-      if (convert || disposed) return;
-      const converter = await getS2TConverter();
+      const traditional = isTraditionalChineseEnabled();
+      document.documentElement.lang = traditional ? 'zh-TW' : 'zh-CN';
+      const converter = await getInterfaceConverter(
+        traditional ? 'traditional' : 'simplified'
+      );
       if (!converter || disposed) return;
       convert = converter;
 
-      // 系统语系自动启用时也联动搜索繁转简（用户明确设置过则不动）
-      if (localStorage.getItem('searchTraditionalToSimplified') === null) {
+      // 繁體介面联动搜索繁转简（用户明确设置过则不动）
+      if (
+        traditional &&
+        localStorage.getItem('searchTraditionalToSimplified') === null
+      ) {
         localStorage.setItem('searchTraditionalToSimplified', 'true');
       }
 
-      document.documentElement.lang = 'zh-TW';
       // 初始全页转换（含 <title>）
       convertTree(document.documentElement);
 
@@ -197,19 +192,14 @@ export function TraditionalChineseProvider() {
       });
     };
 
-    // 设置变更：开启时即时生效，关闭时刷新页面还原简体
-    const handleSettingChange = () => {
-      if (isEnabled()) {
-        start();
-      } else if (convert) {
-        window.location.reload();
-      }
-    };
+    // 轉過的字沒辦法原地轉回來，換語言一律重新整理
+    const handleSettingChange = () => window.location.reload();
 
-    if (isEnabled()) {
-      start();
-    }
-    window.addEventListener(TRADITIONAL_CHINESE_CHANGE_EVENT, handleSettingChange);
+    start();
+    window.addEventListener(
+      TRADITIONAL_CHINESE_CHANGE_EVENT,
+      handleSettingChange
+    );
 
     return () => {
       disposed = true;

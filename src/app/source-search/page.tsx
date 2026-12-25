@@ -496,7 +496,7 @@ function SourceSearchPageClient() {
     : apiSites;
 
   return (
-    <PageLayout activePath='/source-search'>
+    <PageLayout title='按來源逛片' back='/more'>
       <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
         {/* 页面标题 */}
         <div className='mb-6'>

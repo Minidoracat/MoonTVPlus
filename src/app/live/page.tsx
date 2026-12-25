@@ -2455,7 +2455,7 @@ function LivePageClient() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/live'>
+      <PageLayout title='直播' back='/more' wide>
         {/* fixed 铺满视口：main 在移动端有 3rem 顶距和底部安全区，
             用 min-h-screen 会把内容整体压到视口中心偏下 */}
         <div className='mtv-load-overlay fixed inset-0 flex items-center justify-center pointer-events-none'>
@@ -2535,7 +2535,7 @@ function LivePageClient() {
 
   if (error) {
     return (
-      <PageLayout activePath='/live'>
+      <PageLayout title='直播' back='/more' wide>
         <div className='flex items-center justify-center min-h-screen bg-transparent'>
           <div className='text-center max-w-md mx-auto px-6'>
             {/* 错误图标 */}
@@ -2589,7 +2589,7 @@ function LivePageClient() {
   }
 
   return (
-    <PageLayout activePath='/live'>
+    <PageLayout title='直播' back='/more' wide>
       <div className='flex flex-col gap-3 py-4 px-5 lg:px-[3rem] 2xl:px-20'>
         {/* 第一行：页面标题 */}
         <div className='py-1'>

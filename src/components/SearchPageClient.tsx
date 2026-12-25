@@ -1880,7 +1880,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   };
 
   return (
-    <PageLayout activePath={searchBase}>
+    <PageLayout title='搜尋' back='/' find={null}>
       <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
         {/* 搜索框 */}
         <div className='mb-0'>

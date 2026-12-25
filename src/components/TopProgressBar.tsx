@@ -4,6 +4,8 @@ import { usePathname, useRouter,useSearchParams } from 'next/navigation';
 import NProgress from 'nprogress';
 import { useEffect, useRef } from 'react';
 
+import { finishNavigation, startNavigation } from '@/lib/layers';
+
 // 创建全局钩子来拦截 router
 let globalRouterRef: any = null;
 
@@ -52,7 +54,7 @@ export default function TopProgressBar() {
       const targetPathname = new URL(targetUrl, window.location.href).pathname;
       const currentPathname = window.location.pathname;
       beginNavigation(targetPathname, currentPathname === '/play' || currentPathname === '/live');
-      return originalPush.apply(this, args);
+      return (startNavigation(targetUrl) ? originalReplace : originalPush).apply(this, args);
     };
 
     // 拦截 router.replace
@@ -61,6 +63,7 @@ export default function TopProgressBar() {
       const targetPathname = new URL(targetUrl, window.location.href).pathname;
       const currentPathname = window.location.pathname;
       beginNavigation(targetPathname, currentPathname === '/play' || currentPathname === '/live');
+      startNavigation(targetUrl);
       return originalReplace.apply(this, args);
     };
 
@@ -125,6 +128,7 @@ export default function TopProgressBar() {
       NProgress.done();
       isNavigatingRef.current = false;
     }
+    finishNavigation(previousPathnameRef.current !== pathname);
     previousPathnameRef.current = pathname;
   }, [pathname, searchParams]);
 

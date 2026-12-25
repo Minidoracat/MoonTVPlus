@@ -18,7 +18,6 @@ import {
 } from '@/components/media/library';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { ThemeToggle } from '@/components/ThemeToggle';
-import { UpdateNotification } from '@/components/UpdateNotification';
 import { UserMenu } from '@/components/UserMenu';
 
 export interface MediaShellTab {
@@ -138,7 +137,6 @@ export default function MediaShell({
                 <LanguageToggle />
                 <ThemeToggle />
                 <UserMenu />
-                <UpdateNotification />
               </div>
             </>
           )}

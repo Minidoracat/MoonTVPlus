@@ -365,7 +365,7 @@ function WatchRoomPageContent() {
   ];
 
   return (
-    <PageLayout activePath="/watch-room">
+    <PageLayout title='觀影室' back='/more'>
       <div className="flex flex-col gap-4 py-4 px-5 lg:px-[3rem] 2xl:px-20">
         {/* 房员等待提示 */}
         {currentRoom && !isOwner && (

@@ -204,7 +204,7 @@ export default function MovieRequestPage() {
   };
 
   return (
-    <PageLayout activePath='/movie-request'>
+    <PageLayout title='求片' back='/more'>
       <div className='container mx-auto px-4 py-6'>
         <div className='mb-6'>
           <h1 className='text-2xl font-bold text-gray-900 dark:text-gray-100'>

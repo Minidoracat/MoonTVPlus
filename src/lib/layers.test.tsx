@@ -1,0 +1,111 @@
+import { act, render } from '@testing-library/react';
+import { useState } from 'react';
+import { setTimeout as sleep } from 'timers/promises';
+
+import { finishNavigation, startNavigation, useLayer } from './layers';
+
+const wait = () => act(() => sleep(60));
+const set: Record<string, (open: boolean) => void> = {};
+
+function Panel({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  set[name] = setOpen;
+  useLayer(open, () => setOpen(false));
+  return open ? <p>{name}</p> : null;
+}
+
+const start = async () => {
+  window.history.pushState({}, '', '/movie?type=hot');
+  const view = render(
+    <>
+      <Panel name='篩選' />
+      <Panel name='更多' />
+    </>
+  );
+  finishNavigation(true);
+  await wait();
+  return { view, before: window.history.length };
+};
+const open = async (name: string) => {
+  act(() => set[name](true));
+  await wait();
+};
+
+it('按返回只關最上面那層，留在同一頁', async () => {
+  const { view, before } = await start();
+  const popped = jest.fn();
+  window.addEventListener('popstate', popped);
+  await open('篩選');
+  await open('更多');
+  expect(window.history.length).toBe(before + 2);
+
+  window.history.back();
+  await wait();
+  expect(view.queryByText('更多')).toBeNull();
+  expect(view.queryByText('篩選')).not.toBeNull();
+
+  window.history.back();
+  await wait();
+  expect(view.queryByText('篩選')).toBeNull();
+  expect(window.location.pathname).toBe('/movie');
+  expect(document.body.style.overflow).toBe('');
+  // 路由器不會收到「只是關面板」的返回
+  expect(popped).not.toHaveBeenCalled();
+  window.removeEventListener('popstate', popped);
+});
+
+it('按關閉會把多放的那筆退掉；關一層同時開一層共用同一筆', async () => {
+  const { before } = await start();
+  await open('篩選');
+  act(() => {
+    set['篩選'](false);
+    set['更多'](true);
+  });
+  await wait();
+  expect(window.history.length).toBe(before + 1);
+  expect(window.history.state.uiLayer).toBe(1);
+
+  act(() => set['更多'](false));
+  await wait();
+  expect(window.history.state.uiLayer).toBeUndefined();
+});
+
+it('面板開著時網址變了，關掉面板後留在新的網址', async () => {
+  await start();
+  await open('篩選');
+  window.history.replaceState({}, '', '/movie?type=new');
+  finishNavigation(false);
+  await wait();
+  act(() => set['篩選'](false));
+  await wait();
+  expect(window.location.search).toBe('?type=new');
+});
+
+it('在面板裡換頁：用取代的，返回直接回到原本那頁', async () => {
+  await start();
+  await open('篩選');
+  expect(startNavigation('/detail')).toBe(true);
+  act(() => set['篩選'](false));
+  await wait();
+  window.history.replaceState({}, '', '/detail');
+  finishNavigation(true);
+  await wait();
+  expect(window.location.pathname).toBe('/detail');
+
+  window.history.back();
+  await wait();
+  expect(window.location.pathname).toBe('/movie');
+  expect(window.history.state.uiLayer).toBeUndefined();
+});
+
+it('Esc 關最上面那層', async () => {
+  const { view } = await start();
+  await open('篩選');
+  await open('更多');
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await wait();
+  expect(view.queryByText('更多')).toBeNull();
+  expect(view.queryByText('篩選')).not.toBeNull();
+});

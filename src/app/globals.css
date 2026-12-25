@@ -8,14 +8,13 @@
 }
 
 #nprogress .bar {
-  background: #3b82f6;
+  background: var(--accentText);
   position: fixed;
   z-index: 9999;
   top: 0;
   left: 0;
   width: 100%;
   height: 3px;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.8), 0 0 5px rgba(59, 130, 246, 0.6);
 }
 
 #nprogress .peg {
@@ -24,19 +23,9 @@
   right: 0px;
   width: 100px;
   height: 100%;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.8), 0 0 5px rgba(59, 130, 246, 0.6);
+  box-shadow: 0 0 10px var(--accentText);
   opacity: 1.0;
   transform: rotate(3deg) translate(0px, -4px);
-}
-
-/* 暗色模式下的进度条样式 */
-.dark #nprogress .bar {
-  background: #60a5fa;
-  box-shadow: 0 0 10px rgba(96, 165, 250, 0.8), 0 0 5px rgba(96, 165, 250, 0.6);
-}
-
-.dark #nprogress .peg {
-  box-shadow: 0 0 10px rgba(96, 165, 250, 0.8), 0 0 5px rgba(96, 165, 250, 0.6);
 }
 
 @layer utilities {
@@ -51,7 +40,6 @@
 }
 
 :root {
-  --foreground-rgb: 255, 255, 255;
   /* 顶部安全区：只在"装到主屏(独立窗口)"的沉浸式场景才留。
      普通浏览器里状态栏在视口之外，但升级后的部分 WebView 仍会上报
      env(safe-area-inset-top)，直接照用会凭空多出一条留白。 */
@@ -77,23 +65,6 @@ body {
    用动态视口高度让可滚范围 = 可视范围。 */
 html {
   height: 100dvh;
-}
-
-body {
-  color: rgb(var(--foreground-rgb));
-}
-
-html:not(.dark) body {
-  background: linear-gradient(
-    180deg,
-    #e6f3fb 0%,
-    #eaf3f7 18%,
-    #f7f7f3 38%,
-    #e9ecef 60%,
-    #dbe3ea 80%,
-    #d3dde6 100%
-  );
-  background-attachment: fixed;
 }
 
 /* 自定义滚动条样式 */
@@ -1052,18 +1023,6 @@ html[data-loading-style='grid'] .mtv-err-box {
     max-width: 300px;
     padding: 10px 17px;
     font-size: 15px;
-  }
-}
-
-/* 加载遮罩用 fixed 铺满整个视口，桌面端要把左侧固定侧边栏的宽度让出来，
-   否则内容会按「含侧边栏的整屏」居中，看起来偏左。左偏移跟随侧边栏展开/收起：
-   Sidebar 收起时会在 <html> 上写 data-sidebar-collapsed。移动端无侧边栏，不偏移。 */
-@media (min-width: 768px) {
-  .mtv-load-overlay {
-    left: 16rem; /* 侧边栏展开 = w-64 */
-  }
-  html[data-sidebar-collapsed] .mtv-load-overlay {
-    left: 4rem; /* 侧边栏收起 = w-16 */
   }
 }
 

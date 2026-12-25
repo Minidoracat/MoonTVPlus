@@ -19508,7 +19508,7 @@ function AdminPageClient() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/admin'>
+      <PageLayout title='後台' nav='off'>
         <div className='px-2 sm:px-10 py-4 sm:py-8'>
           <div className='max-w-[95%] mx-auto'>
             <h1 className='text-2xl font-bold text-gray-900 dark:text-gray-100 mb-8'>
@@ -19531,7 +19531,7 @@ function AdminPageClient() {
   if (error) {
     // 显示无权限提示页面
     return (
-      <PageLayout activePath='/admin'>
+      <PageLayout title='後台' nav='off'>
         <div className='min-h-screen flex items-center justify-center px-4'>
           <div className='max-w-md w-full'>
             <div className='bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8 text-center'>
@@ -19882,7 +19882,7 @@ function AdminPageClient() {
   const activeItem = findNavItem(activeKey);
 
   return (
-    <PageLayout activePath='/admin'>
+    <PageLayout title='後台' nav='off'>
       <div className='px-2 sm:px-10 py-4 sm:py-8'>
         <div className='max-w-[95%] mx-auto'>
           {/* 标题 + 重置配置按钮 */}

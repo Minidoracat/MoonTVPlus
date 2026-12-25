@@ -23,7 +23,6 @@ import MangaSourceManagerPanel from '@/components/manga/MangaSourceManagerPanel'
 import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 import { useSite } from '@/components/SiteProvider';
 import { ThemeToggle } from '@/components/ThemeToggle';
-import { UpdateNotification } from '@/components/UpdateNotification';
 import { UserMenu } from '@/components/UserMenu';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { buildMangaDetailHref } from '@/lib/manga-reader';
@@ -286,7 +285,6 @@ export default function MangaLayout({ children, adultView }: MangaLayoutProps) {
                   </span>
                   <ThemeToggle />
                   <UserMenu />
-                  <UpdateNotification />
                 </>
               )}
             </div>

@@ -1,0 +1,67 @@
+import type { PlayRecord } from './db.client';
+import { playHref, recordProgress, recordTarget } from './play-link';
+
+const record = {
+  title: '夜航燈塔',
+  source_name: '來源一',
+  cover: '',
+  year: '2026',
+  index: 8,
+  total_episodes: 12,
+  play_time: 750,
+  total_time: 2700,
+  save_time: 1,
+  search_title: '夜航燈塔 ',
+} as PlayRecord;
+
+describe('播放頁網址', () => {
+  it('有來源就指定來源，代號裡的加號要留著', () => {
+    const url = playHref(recordTarget('src+a+b', record));
+    const params = new URLSearchParams(url.split('?')[1]);
+    expect(url.startsWith('/play?')).toBe(true);
+    expect(params.get('source')).toBe('src');
+    expect(params.get('id')).toBe('a+b');
+    expect(params.get('stitle')).toBe('夜航燈塔');
+    expect(params.get('stype')).toBe('tv');
+  });
+
+  it('只有片名就照片名找', () => {
+    const params = new URLSearchParams(
+      playHref({ title: 'A&B', prefer: true }).split('?')[1]
+    );
+    expect(params.get('title')).toBe('A&B');
+    expect(params.get('source')).toBeNull();
+    expect(params.get('prefer')).toBe('true');
+  });
+
+  it('短劇走直式播放頁，在觀影室裡走一般播放頁', () => {
+    const target = { title: 'x', source: 's', id: '1', isDuanju: true };
+    expect(playHref(target).startsWith('/duanju/play?')).toBe(true);
+    expect(playHref(target, true).startsWith('/play?')).toBe(true);
+  });
+
+  it('直播去直播頁', () => {
+    expect(
+      playHref({ title: 'x', source: 'live_a', id: 'live_b', origin: 'live' })
+    ).toBe('/live?source=a&id=b');
+  });
+});
+
+describe('看到哪裡', () => {
+  it('寫第幾集、還有幾分鐘', () => {
+    expect(recordProgress(record)).toEqual({
+      episode: '第 8 集',
+      left: '還有 33 分鐘',
+      progress: 750 / 2700,
+    });
+  });
+
+  it('電影不寫集數；不知道片長就寫看到幾分鐘；看完寫看完了', () => {
+    const movie = { ...record, total_episodes: 1 };
+    expect(recordProgress(movie).episode).toBe('');
+    expect(recordProgress({ ...movie, total_time: 0 }).left).toBe(
+      '看到 12 分鐘'
+    );
+    expect(recordProgress({ ...movie, play_time: 2690 }).left).toBe('看完了');
+  });
+});

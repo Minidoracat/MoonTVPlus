@@ -421,7 +421,7 @@ function DuanjuPageClient() {
   };
 
   return (
-    <PageLayout activePath='/duanju'>
+    <PageLayout title='短劇' back='/more'>
       <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
         <div className='mb-6 flex items-start justify-between gap-4'>
           <div>

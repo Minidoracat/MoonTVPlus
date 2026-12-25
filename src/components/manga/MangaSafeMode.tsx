@@ -9,7 +9,7 @@ import type { MangaAdultView } from '@/lib/manga.types';
 import { MANGA_BROWSE_STATE_KEY, MANGA_SEARCH_STATE_KEY } from '@/lib/manga-browse-state';
 import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 
-import { triggerGlobalError } from '@/components/GlobalErrorIndicator';
+import { toast } from '@/components/ui';
 
 /** 詳情／閱讀頁收到 403 code=safe_mode 時顯示的訊息，也拿來判斷要不要給「关闭安全模式」 */
 export const MANGA_SAFE_MODE_MESSAGE = '这部漫画在安全模式下不显示。';
@@ -66,7 +66,7 @@ function SafeModeOffDialog({
     try {
       await setSafeMode(false);
     } catch {
-      triggerGlobalError('无法关闭安全模式，请检查网络后重试');
+      toast('安全模式關不掉，看看網路是不是斷了，再試一次', { bad: true });
       setPending(false);
     }
   };
@@ -147,7 +147,7 @@ export function MangaSafeModeButton({ view }: { view: MangaAdultView }) {
     try {
       await setSafeMode(true);
     } catch {
-      triggerGlobalError('无法开启安全模式，请检查网络后重试');
+      toast('安全模式打不開，看看網路是不是斷了，再試一次', { bad: true });
       setPending(false);
     }
   };

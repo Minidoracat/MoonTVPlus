@@ -29,7 +29,11 @@ export function useOverlayFocus(
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const inerted = modal
       ? Array.from(document.body.children).filter(
-          (el) => !el.contains(layer) && !el.hasAttribute('inert')
+          (el) =>
+            !el.contains(layer) &&
+            !el.hasAttribute('inert') &&
+            // 提示（「已移除　復原」）在面板打開時也要按得到
+            !el.hasAttribute('data-toast')
         )
       : [];
     inerted.forEach((el) => el.setAttribute('inert', ''));

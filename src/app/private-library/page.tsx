@@ -596,7 +596,7 @@ export default function PrivateLibraryPage() {
   }, [hasMore, loadingMore, loading, page]);
 
   return (
-    <PageLayout activePath='/private-library'>
+    <PageLayout title='私人影庫' back='/more'>
       <div className='container mx-auto px-4 py-6'>
         <div className='mb-6 flex justify-between items-start'>
           <div>

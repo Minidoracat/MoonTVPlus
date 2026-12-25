@@ -3,17 +3,14 @@ import { useSyncExternalStore } from 'react';
 import { applyAppearance } from '@/lib/appearance';
 import { PALETTE_KEY, TEXT_SIZE_KEY } from '@/lib/appearance-boot';
 import {
-  pushSettings,
   SETTINGS_APPLIED_EVENT,
   settingsBackupMode,
+  syncSettings,
 } from '@/lib/local-settings-cloud.client';
 import { LOCAL_SETTINGS_KEYS } from '@/lib/local-settings-sync';
 import { clearBangumiImageFallbackCache } from '@/lib/utils';
 
-import {
-  isTraditionalChineseEnabled,
-  TRADITIONAL_CHINESE_STORAGE_KEY,
-} from '@/components/TraditionalChineseProvider';
+import { isTraditionalChineseEnabled } from '@/components/TraditionalChineseProvider';
 import { toast } from '@/components/ui';
 
 const CHANGED_EVENT = 'settingsChanged';
@@ -121,7 +118,7 @@ const HOME_KEYS: SettingKey[] = [
 
 let pushTimer: number | undefined;
 
-/** 通知開著的畫面重讀；站長設成自動同步時，停手一秒後存進帳號 */
+/** 通知開著的畫面重讀；站長設成自動同步時，停手一秒後存進帳號（提早離開由 syncSettings 補送） */
 const announce = (keys: string[]) => {
   if (keys.some((key) => key.startsWith('anime'))) {
     clearBangumiImageFallbackCache();
@@ -139,8 +136,8 @@ const announce = (keys: string[]) => {
   if (settingsBackupMode() !== 'auto') return;
   window.clearTimeout(pushTimer);
   pushTimer = window.setTimeout(async () => {
-    if ((await pushSettings()) === 'fail') {
-      toast('這台改好了，但沒有同步到帳號。下次改設定時會再試', { bad: true });
+    if ((await syncSettings()) === 'fail') {
+      toast('這台改好了，但沒有同步到帳號。下次打開網站會再試', { bad: true });
     }
   }, 1000);
 };
@@ -168,9 +165,7 @@ export const resetSettings = () => {
   localStorage.removeItem(PALETTE_KEY);
   localStorage.removeItem(TEXT_SIZE_KEY);
   applyAppearance();
-  putBack(
-    LOCAL_SETTINGS_KEYS.filter((key) => key !== TRADITIONAL_CHINESE_STORAGE_KEY)
-  );
+  putBack([...LOCAL_SETTINGS_KEYS, 'crossRegionTitleSearch']);
 };
 
 const subscribe = (listener: () => void) => {

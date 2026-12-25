@@ -57,7 +57,7 @@ const ITEMS = {
   show: item('show', '/douban?type=show', Clover, '綜藝'),
   more: item('more', '/more', LayoutGrid, '更多'),
   duanju: item('duanju', '/duanju', GalleryVerticalEnd, '短劇'),
-  live: item('live', '/live', Radio, '直播'),
+  live: item('live', '/live', Radio, '電視直播'),
   manga: item('manga', '/manga', BookImage, '漫畫'),
   books: item('books', '/books', BookOpen, '電子書'),
   music: item('music', '/music', Music, '音樂'),
@@ -67,7 +67,7 @@ const ITEMS = {
     '/private-library',
     FolderOpen,
     '私人影庫',
-    '家裡硬碟和 Emby 裡的片'
+    '家裡硬碟裡的片'
   ),
   downloads: item(
     'downloads',

@@ -168,10 +168,13 @@ export const useFade = (ref: RefObject<HTMLElement>) => {
     };
     const on = box.querySelector<HTMLElement>('.ui-on, [aria-current]');
     if (on && on !== last.current && box.scrollWidth > box.clientWidth) {
-      box.scrollLeft +=
-        on.getBoundingClientRect().left -
-        box.getBoundingClientRect().left -
-        (box.clientWidth - on.offsetWidth) / 2;
+      const cell = on.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      // 已經看得清楚（兩側 44px 是淡出的地方）就不動，前面的才不會被捲走
+      if (cell.left < view.left + 44 || cell.right > view.right - 44) {
+        box.scrollLeft +=
+          cell.left - view.left - (box.clientWidth - on.offsetWidth) / 2;
+      }
     }
     last.current = on;
     paint();

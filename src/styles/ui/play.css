@@ -1900,13 +1900,14 @@ body:has(.ui-pb-mini) .ui-page {
   }
   .ui-pb-gp {
     display: flex;
+    gap: 8px;
     margin-bottom: 8px;
   }
   .ui-pb-gp .ui-nw {
     flex: 1;
     min-width: 0;
     margin-inline-start: 0;
-    padding: 0 16px 0 8px;
+    padding: 0 16px 0 0;
   }
   .ui-pb-gp .ui-nw:first-child {
     margin-inline-start: -16px;

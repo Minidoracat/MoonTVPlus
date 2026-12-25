@@ -15,7 +15,7 @@ export interface SiteFeatures {
   ai: boolean;
   request: boolean;
   tv: boolean;
-  /** 站長填了 TMDB 金鑰，才有 TMDB 熱門和 Netflix 官方榜單 */
+  /** 站長填了 TMDB 金鑰，才有全球熱門和 Netflix 官方榜單 */
   tmdb: boolean;
   admin: boolean;
 }

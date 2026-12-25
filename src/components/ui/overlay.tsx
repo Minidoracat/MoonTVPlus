@@ -4,7 +4,9 @@ import clsx from 'clsx';
 import { X } from 'lucide-react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
   Suspense,
   useEffect,
   useId,
@@ -159,7 +161,7 @@ interface ToastOptions {
 }
 type ToastState = ToastOptions & { text: string; key: number };
 
-let showToast: (toast: ToastState | null) => void = () => undefined;
+let showToast: Dispatch<SetStateAction<ToastState | null>> = () => undefined;
 let askQuestion:
   | ((question: Question, answer: (answer: Answer) => void) => void)
   | null = null;
@@ -171,6 +173,10 @@ let toastKey = 0;
  */
 export const toast = (text: string, options: ToastOptions = {}) =>
   showToast({ ...options, text, key: ++toastKey });
+
+/** 收掉一般的提示；有「復原」和出錯的留著 */
+export const hideToast = () =>
+  showToast((now) => (now?.onAct || now?.bad ? now : null));
 
 /** 三個選擇的問題：true 是 yes、false 是 no、'other' 是第三個 */
 export const askBox = (question: Question) =>

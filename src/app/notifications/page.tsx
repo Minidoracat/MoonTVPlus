@@ -146,7 +146,7 @@ function Aside({ isAdmin }: { isAdmin: boolean }) {
     '收藏的影片出新集數',
     features.manga && '書架上的漫畫更新',
     features.request && '你求的片可以看了',
-    features.library && '追番下載好了',
+    features.library && '訂閱的動漫下載好了',
     isAdmin && features.request && '有人求片',
   ].filter(Boolean);
   return (
@@ -156,7 +156,7 @@ function Aside({ isAdmin }: { isAdmin: boolean }) {
           href='/settings/mail'
           icon={BellRing}
           name='在手機或信箱也收到'
-          sub='選要寄信、跳通知，還是傳到 Telegram'
+          sub='選要寄信，還是在手機上跳通知'
         />
       </List>
       <h3>會通知你的事</h3>

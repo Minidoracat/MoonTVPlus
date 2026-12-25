@@ -33,6 +33,7 @@ import {
   Btn,
   Empty,
   Fold,
+  hideToast,
   Note,
   Pic,
   Range,
@@ -77,7 +78,11 @@ export function useReaderPanel(
     if (panel) setPanel(null);
     else if (!flow && x < 0.28) turnPage(-1);
     else if (!flow && x > 0.72) turnPage(1);
-    else setPanel('menu');
+    else {
+      // 「點一下畫面中間」的提示會蓋住選單
+      hideToast();
+      setPanel('menu');
+    }
   };
   return { panel, setPanel, tap };
 }

@@ -10212,9 +10212,11 @@ function PlayPageClient() {
       active={
         isDirectPlay
           ? 'direct'
-          : (detail ? series : searchType === 'tv')
-            ? 'tv'
-            : 'movie'
+          : detail
+            ? series
+              ? 'tv'
+              : 'movie'
+            : searchType
       }
       hideNavigation={isWebFullscreen}
       className={clsx('ui-v-play', room && 'ui-pb-w')}

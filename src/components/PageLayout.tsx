@@ -16,13 +16,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
-import {
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { setSidebarCollapsed } from '@/lib/appearance';
 import { goBack, useLayer } from '@/lib/layers';
@@ -299,14 +293,18 @@ const PageLayout = ({
     );
   }, [plain]);
 
-  const leave = (event: MouseEvent) => {
-    if (event.metaKey || event.ctrlKey || !back) return;
-    event.preventDefault();
-    goBack(router, back);
-  };
-  const backLink = (classes: string) =>
-    back && (
-      <Link className={classes} href={back} prefetch={false} onClick={leave}>
+  const backLink = (classes: string, to = back) =>
+    to && (
+      <Link
+        className={classes}
+        href={to}
+        prefetch={false}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey) return;
+          event.preventDefault();
+          goBack(router, to);
+        }}
+      >
         <ArrowLeft className='ui-ic' aria-hidden />
         <span>返回</span>
       </Link>
@@ -314,9 +312,12 @@ const PageLayout = ({
 
   let bottom = key;
   if (!BOTTOM.some((entry) => entry.key === key)) {
-    // 帳號從左上角進來，底部不亮任何一格
-    bottom = key === 'account' ? '' : 'more';
+    // 帳號從左上角進來，底部不亮任何一格；還不知道是哪一類的也先不亮
+    bottom = !key || key === 'account' ? '' : 'more';
   }
+  // 手機從「更多」進去的頁，左上角也要有返回；電腦有左側選單，不用
+  const phoneBack =
+    back ?? (bottom === 'more' && key !== 'more' ? '/more' : undefined);
 
   return (
     <div
@@ -349,7 +350,7 @@ const PageLayout = ({
       </aside>
       <div className='ui-main'>
         <header className='ui-hd'>
-          {backLink('ui-hb') || (
+          {backLink('ui-hb', phoneBack) || (
             <Link className='ui-hb' href='/account' prefetch={false}>
               <AccountIcon />
               <span>帳號</span>

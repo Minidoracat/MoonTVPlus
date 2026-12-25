@@ -503,6 +503,11 @@ function Favorites({
 
   const list = (
     <>
+      {films.length > 0 && !picked && (
+        <p className='ui-dim ui-only-m ui-fb-gp'>
+          長按海報有更多選擇，例如移除收藏
+        </p>
+      )}
       {films.length > 0 && (
         <div className='ui-grid'>
           {films.map((favorite) => (

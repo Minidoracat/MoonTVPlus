@@ -57,7 +57,7 @@ interface Category {
 
 const RANKS = [
   { value: 'netflix', label: 'Netflix' },
-  { value: 'tmdb', label: 'TMDB 熱門' },
+  { value: 'tmdb', label: '全球熱門' },
 ];
 
 /** 每一類有哪些分頁，第一個是打開時看到的 */
@@ -451,7 +451,7 @@ function Category() {
   else if (view === 'day' || view === 'week') from = 'Bangumi';
   const label = tabs.find(({ value }) => value === view)?.label ?? '';
   const other = tmdb && (kind === 'movie' || kind === 'tv') && view !== 'tmdb' && (
-    <Btn href={to('tmdb')}>先看 TMDB 熱門</Btn>
+    <Btn href={to('tmdb')}>先看全球熱門</Btn>
   );
 
   const body = () => {

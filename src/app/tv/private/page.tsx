@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
-import { goBack } from '@/lib/layers';
+import { goBack, replaceUrl } from '@/lib/layers';
 import { base58Encode } from '@/lib/utils';
 
 import { useTVKeys } from '@/components/tv/keys';
@@ -58,7 +58,7 @@ const libraryHref = (params: Record<string, string>) =>
 
 /** 換影庫只改網址，不換頁：整頁重來的話焦點會離開剛按的那一顆 */
 const showLibrary = (params: Record<string, string>) =>
-  window.history.replaceState(null, '', libraryHref(params));
+  replaceUrl(libraryHref(params));
 
 const detailHref = (params: Record<string, string>) =>
   `/tv/detail?${new URLSearchParams(params)}`;

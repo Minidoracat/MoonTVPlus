@@ -152,8 +152,8 @@ export function EntryField({
   );
 }
 
-/** 站內換過頁的記號，由 lib/layers.ts 寫入，整頁重開就會清掉 */
-const INNER = 'uiInner';
+/** 前一筆也是站內的頁；記號由 lib/layers.ts 寫入 */
+const hasInner = () => Boolean(window.history.state?.uiInner);
 
 /** 回上一頁；直接打開這一頁、站內沒有上一頁時不出現 */
 export function BackBtn({ fallback = '/' }: { fallback?: string }) {
@@ -164,16 +164,14 @@ export function BackBtn({ fallback = '/' }: { fallback?: string }) {
     const linked =
       window.history.length > 1 &&
       document.referrer.startsWith(`${window.location.origin}/`);
-    setShown(Boolean(sessionStorage.getItem(INNER)) || linked);
+    setShown(hasInner() || linked);
   }, []);
   if (!shown) return null;
   return (
     <Btn
       icon={ArrowLeft}
       onClick={() =>
-        sessionStorage.getItem(INNER)
-          ? goBack(router, fallback)
-          : window.history.back()
+        hasInner() ? goBack(router, fallback) : window.history.back()
       }
     >
       回上一頁

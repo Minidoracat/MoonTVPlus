@@ -563,18 +563,6 @@
   width: 100%;
   margin-top: 14px;
 }
-/* 名字有的一行有的兩行，都從頭像下面開始排 */
-.ui-ps {
-  align-content: start;
-}
-/* 人像照是直的，裁成跟沒照片時一樣的圓 */
-.ui-ps .ui-av img {
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  object-fit: cover;
-  object-position: top;
-}
 .ui-fa-cs .ui-sk {
   width: 76px;
 }
@@ -1398,10 +1386,6 @@
 }
 .ui-fb-f .ui-sel {
   flex: 1 0 auto;
-}
-.ui-fb-f .ui-sel .ui-ic:last-of-type,
-.ui-fb-f2 .ui-sel .ui-ic:last-of-type {
-  margin-left: auto;
 }
 .ui-fb-sl {
   display: none;

@@ -21,6 +21,7 @@ import {
   Music,
   Palette,
   Search,
+  SearchX,
   Send,
   Server,
   Settings,
@@ -33,12 +34,17 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import '@/styles/ui/admin.css';
 
+import { getInterfaceConverter } from '@/lib/opencc-client';
+
 import PageLayout from '@/components/PageLayout';
-import { Li, List } from '@/components/ui';
+import { isTraditionalChineseEnabled } from '@/components/TraditionalChineseProvider';
+import { Btn, Empty, Field, Li, List, SearchBox } from '@/components/ui';
+
+import { findSettings } from './find-index';
 
 interface AdminSection {
   /** 網址 /admin?s=… 用的代號 */
@@ -113,8 +119,11 @@ export const ADMIN_GROUPS: { title: string; items: AdminSection[] }[] = [
 export const useAdminSection = () => useSearchParams().get('s') || 'home';
 
 const labelOf = (key: string) =>
-  ADMIN_GROUPS.flatMap((group) => group.items).find((item) => item.key === key)
-    ?.label ?? '後台首頁';
+  key === 'find'
+    ? '找設定'
+    : ADMIN_GROUPS.flatMap((group) => group.items).find(
+        (item) => item.key === key
+      )?.label ?? '後台首頁';
 
 const groupsFor = (owner: boolean) =>
   ADMIN_GROUPS.map((group) => ({
@@ -122,7 +131,169 @@ const groupsFor = (owner: boolean) =>
     items: group.items.filter((item) => owner || !item.ownerOnly),
   }));
 
-function AdminMenu({ active, owner }: { active: string; owner: boolean }) {
+/**
+ * 「找設定」的字。左側選單和那一頁的搜尋框共用：在別頁打字就過去，
+ * 在那一頁打字只改網址，重新整理還在。
+ */
+const useFindText = (active: string) => {
+  const q = useSearchParams().get('q') ?? '';
+  const [text, setText] = useState(active === 'find' ? q : '');
+  const link = useRef<HTMLAnchorElement>(null);
+  const href = `/admin?s=find&q=${encodeURIComponent(text)}`;
+  useEffect(() => {
+    setText((now) => (active === 'find' ? now || q : ''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+  useEffect(() => {
+    if (active === 'find') {
+      window.history.replaceState(window.history.state, '', href);
+      return undefined;
+    }
+    if (!text) return undefined;
+    // 按連結才會經過 SaveBar 的「還沒儲存，要離開嗎」
+    const timer = window.setTimeout(() => link.current?.click(), 200);
+    return () => window.clearTimeout(timer);
+  }, [text, active, href]);
+  return { text, setText, link, href };
+};
+
+/** 從「找設定」過來：捲到那一欄，閃一下讓人看到在哪裡 */
+const useScrollToSetting = () => {
+  const params = useSearchParams();
+  const at = params.get('at');
+  const place = params.toString();
+  useEffect(() => {
+    if (!at) return undefined;
+    let timer = 0;
+    let tries = 0;
+    const look = (wanted: string) => {
+      const names = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.ui-page :is(.ui-fd-l, .ui-li-t > b, .ui-lt, h2, th, .ui-btn, .ui-seg a)'
+        )
+      ).filter((element) => element.textContent?.trim().startsWith(wanted));
+      const same = names.filter(
+        (element) => element.textContent?.trim() === wanted
+      );
+      // 收在摺疊裡的還沒畫出來，看得到的優先
+      const found =
+        [...same, ...names].find(
+          (element) => element.getClientRects().length
+        ) ??
+        same[0] ??
+        names[0];
+      if (!found) {
+        // 有些項目要先讀資料才畫得出來
+        if (++tries < 40) timer = window.setTimeout(look, 150, wanted);
+        return;
+      }
+      const fold = found.closest('details');
+      if (fold) fold.open = true;
+      const box =
+        found.closest<HTMLElement>('.ui-fd, .ui-li, .ui-fold, .ui-btn') ??
+        found;
+      box.scrollIntoView({ block: 'center' });
+      box.animate(
+        [
+          { boxShadow: 'inset 0 0 0 3px var(--accentText)' },
+          { boxShadow: 'inset 0 0 0 3px transparent' },
+        ],
+        { duration: 2000, easing: 'ease-in' }
+      );
+    };
+    if (isTraditionalChineseEnabled()) look(at);
+    else {
+      void getInterfaceConverter('simplified').then((convert) =>
+        look(convert?.(at) ?? at)
+      );
+    }
+    return () => {
+      tries = 40;
+      window.clearTimeout(timer);
+    };
+  }, [at, place]);
+};
+
+/** 找設定：打字就列出後台的設定，按了直接到那一欄 */
+function AdminFind({
+  text,
+  onText,
+  owner,
+}: {
+  text: string;
+  onText: (text: string) => void;
+  owner: boolean;
+}) {
+  // 用簡體打也找得到：名稱都是繁體，先把打的字轉成繁體再比
+  const [traditional, setTraditional] = useState(text);
+  useEffect(() => {
+    let alive = true;
+    void getInterfaceConverter('traditional').then((convert) => {
+      if (alive) setTraditional(convert?.(text) ?? text);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [text]);
+  let groups = findSettings(text, owner);
+  if (!groups.length) groups = findSettings(traditional, owner);
+  return (
+    <>
+      <AdminHead sub='後台全部的設定都在這裡，按了直接過去' />
+      <SearchBox
+        value={text}
+        placeholder='輸入設定的名稱，例：公告'
+        autoFocus={!text}
+        onChange={onText}
+        onSubmit={() => (document.activeElement as HTMLElement | null)?.blur()}
+      />
+      {groups.length > 0 ? (
+        <div className='ui-aa-all'>
+          {groups.map((group) => (
+            <div key={group.title}>
+              <List title={group.title}>
+                {group.items.map((item) => (
+                  <Li
+                    key={item.page + item.name}
+                    name={item.name}
+                    sub={item.sub}
+                    href={item.href}
+                    right={<span className='ui-val'>{item.page}</span>}
+                  />
+                ))}
+              </List>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Empty
+          icon={SearchX}
+          title={`後台沒有「${text.trim()}」`}
+          acts={
+            <>
+              <Btn href='/settings'>打開設定</Btn>
+              <Btn onClick={() => onText('')}>看後台全部設定</Btn>
+            </>
+          }
+        >
+          播放（先存多少影片、跳過片頭）、字幕、彈幕由每個人自己設，在主站的「設定」和播放時的「播放設定」裡。
+        </Empty>
+      )}
+    </>
+  );
+}
+
+function AdminMenu({
+  active,
+  owner,
+  text,
+  onText,
+}: {
+  active: string;
+  owner: boolean;
+  text: string;
+  onText: (text: string) => void;
+}) {
   const row = (href: string, Icon: LucideIcon, label: string, on = false) => (
     <Link
       key={href}
@@ -140,7 +311,17 @@ function AdminMenu({ active, owner }: { active: string; owner: boolean }) {
       <div className='ui-sg'>
         {row('/', ArrowLeft, '回主站')}
         {row('/admin', LayoutDashboard, '後台首頁', active === 'home')}
-        {row('/admin?s=find', Search, '找設定', active === 'find')}
+        <div className='ui-adm-q'>
+          <Field
+            type='search'
+            icon={Search}
+            placeholder='找設定'
+            aria-label='找設定'
+            autoComplete='off'
+            value={text}
+            onChange={(event) => onText(event.target.value)}
+          />
+        </div>
       </div>
       {groupsFor(owner).map((group) => (
         <div key={group.title} className='ui-sg'>
@@ -191,6 +372,8 @@ export function AdminFrame({
   children: ReactNode;
 }) {
   const active = useAdminSection();
+  const { text, setText, link, href } = useFindText(active);
+  useScrollToSetting();
   return (
     <PageLayout
       title={title ?? labelOf(active)}
@@ -199,11 +382,18 @@ export function AdminFrame({
       nav='off'
       find={active === 'find' ? null : '/admin?s=find'}
       placeholder='找設定'
-      side={<AdminMenu active={active} owner={owner} />}
+      side={
+        <AdminMenu active={active} owner={owner} text={text} onText={setText} />
+      }
       active='admin'
       className='ui-adm'
     >
-      {children}
+      <Link ref={link} href={href} prefetch={false} hidden tabIndex={-1} />
+      {active === 'find' ? (
+        <AdminFind text={text} onText={setText} owner={owner} />
+      ) : (
+        children
+      )}
     </PageLayout>
   );
 }

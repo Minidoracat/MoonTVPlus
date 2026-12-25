@@ -1,7 +1,11 @@
 import {
   type LiveChannel,
   clock,
+  fetchGuide,
+  HOUR,
+  knownShows,
   lineName,
+  loadShows,
   mergeChannels,
   minutes,
   played,
@@ -73,6 +77,68 @@ describe('節目', () => {
     expect(played(show, at('20:15'))).toBe(0.25);
     expect(minutes(show.end - at('20:18'))).toBe(42);
     expect(minutes(5000)).toBe(1);
+  });
+});
+
+describe('問節目單', () => {
+  const midnight = new Date('2026-08-02T00:00:00+08:00').getTime();
+  let now: number;
+  const reply = (epgUrl: string, programs: unknown[]) => ({
+    ok: true,
+    json: async () => ({ success: true, data: { epgUrl, programs } }),
+  });
+  const day = (date: string, title: string) => ({
+    start: `${date}000000 +0800`,
+    end: `${date}235959 +0800`,
+    title,
+  });
+  const server = jest.fn();
+  beforeEach(() => {
+    now = midnight - HOUR;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    server.mockReset();
+    global.fetch = server;
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('來源沒設節目表，問過一台就不再問', async () => {
+    server.mockResolvedValue(reply('', []));
+    await fetchGuide('none', 'a');
+    await expect(loadShows('none', 'b')).resolves.toEqual([]);
+    expect(server).toHaveBeenCalledTimes(1);
+  });
+
+  it('一次好幾台要問，同時最多三台，每一台都會問到', async () => {
+    let active = 0;
+    let most = 0;
+    server.mockImplementation(async () => {
+      most = Math.max(most, (active += 1));
+      await Promise.resolve();
+      active -= 1;
+      return reply('x', []);
+    });
+    await Promise.all('abcdefgh'.split('').map((id) => loadShows('many', id)));
+    expect([most, server.mock.calls.length]).toEqual([3, 8]);
+  });
+
+  it('過了午夜再問；伺服器還是昨天的，一小時後再問', async () => {
+    const title = async () => (await loadShows('day', 'a'))[0].title;
+    server.mockResolvedValue(reply('x', [day('20260801', '今天')]));
+    expect(await title()).toBe('今天');
+    now = midnight - 60000;
+    await loadShows('day', 'a');
+    expect(server).toHaveBeenCalledTimes(1);
+
+    now = midnight;
+    expect(knownShows('day', 'a')).toBeUndefined();
+    await loadShows('day', 'a');
+    now += HOUR - 1;
+    await loadShows('day', 'a');
+    expect(server).toHaveBeenCalledTimes(2);
+
+    now += 1;
+    server.mockResolvedValue(reply('x', [day('20260802', '明天')]));
+    expect(await title()).toBe('明天');
   });
 });
 

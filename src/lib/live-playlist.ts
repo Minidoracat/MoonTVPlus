@@ -165,7 +165,13 @@ export function parseM3U(
       )
         next++;
       if (next < lines.length && !lines[next].startsWith('#')) {
-        const url = baseUrl ? new URL(lines[next], baseUrl).href : lines[next];
+        let url = lines[next];
+        try {
+          if (baseUrl) url = new URL(url, baseUrl).href;
+        } catch {
+          // 一行網址寫壞了只略過這一台，不要整個來源都讀不到
+          url = '';
+        }
 
         // 只有当有名称和URL时才添加到结果中
         if (name && url) {

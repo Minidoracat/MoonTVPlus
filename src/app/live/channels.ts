@@ -123,25 +123,66 @@ export const clock = (time: number) => {
     .join(':');
 };
 
-const known = new Map<string, Show[]>();
+/** 排隊問，同時最多 size 件 */
+export const queue = (size: number) => {
+  const lanes = Array.from({ length: size }, () => Promise.resolve<unknown>(0));
+  let turn = 0;
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const lane = (turn += 1) % size;
+    const run = lanes[lane].then(task);
+    lanes[lane] = run.catch(() => undefined);
+    return run;
+  };
+};
 
-/**
- * 一台的節目單。同一次開著網頁只問一次；讀取失敗不記，下次再問。
- * shortcut: 記住之後不會過期，節目單只給當天的來源過了午夜會看不到新節目，有人反映再加期限
- */
-export const loadShows = async (sourceKey: string, tvgId: string) => {
-  const key = `${sourceKey}:${tvgId}`;
-  const saved = known.get(key);
-  if (saved) return saved;
+/** 伺服器給的節目單 */
+export interface Guide {
+  tvgId: string;
+  source: string;
+  /** 來源沒設節目表就是空的 */
+  epgUrl: string;
+  programs: Program[];
+}
+
+export const HOUR = 60 * 60 * 1000;
+const known = new Map<string, { shows: Show[]; until: number }>();
+const noGuide = new Set<string>();
+
+/** 記住的節目單。最後一個節目播完就不算，過了午夜才會去問新的一天 */
+export const knownShows = (
+  sourceKey: string,
+  tvgId: string
+): Show[] | undefined => {
+  if (noGuide.has(sourceKey)) return [];
+  const entry = known.get(`${sourceKey}:${tvgId}`);
+  return entry && Date.now() < entry.until ? entry.shows : undefined;
+};
+
+/** 問一台的節目單，問到就記著 */
+export const fetchGuide = async (
+  sourceKey: string,
+  tvgId: string
+): Promise<Guide> => {
   const response = await fetch(
     `/api/live/epg?${new URLSearchParams({ source: sourceKey, tvgId })}`
   );
   const result = response.ok ? await response.json() : null;
-  if (!result?.success) throw new Error('讀不到節目單');
-  const shows = toShows(result.data?.programs ?? []);
-  known.set(key, shows);
-  return shows;
+  if (!result?.success) throw new Error(`HTTP ${response.status}`);
+  const guide: Guide = result.data;
+  if (!guide.epgUrl) noGuide.add(sourceKey);
+  const shows = toShows(guide.programs);
+  const end = Math.max(...shows.map((show) => show.end));
+  // 伺服器隔幾小時才更新節目單，拿到的已經播完就一小時後再問
+  const until = end > Date.now() ? end : Date.now() + HOUR;
+  known.set(`${sourceKey}:${tvgId}`, { shows, until });
+  return guide;
 };
 
-export const knownShows = (sourceKey: string, tvgId: string) =>
-  known.get(`${sourceKey}:${tvgId}`);
+const ask = queue(3);
+
+/** 頻道清單每一列用的。來源沒設節目表的，問過一台就不再問 */
+export const loadShows = (sourceKey: string, tvgId: string) =>
+  ask(async () => {
+    if (!knownShows(sourceKey, tvgId)) await fetchGuide(sourceKey, tvgId);
+    return knownShows(sourceKey, tvgId) ?? [];
+  });

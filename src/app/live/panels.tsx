@@ -88,9 +88,11 @@ export function ChannelRow({
 }: RowContext & { item: ChannelItem }) {
   const ref = useRef<HTMLElement>(null);
   const { tvgId } = item.channels[0];
+  // 記住的節目單播完了也要重新問
+  const fresh = Boolean(knownShows(sourceKey, tvgId));
   const shows = useSeen(
     ref,
-    `${sourceKey}:${tvgId}`,
+    `${sourceKey}:${tvgId}:${fresh}`,
     () => knownShows(sourceKey, tvgId),
     () => loadShows(sourceKey, tvgId)
   );

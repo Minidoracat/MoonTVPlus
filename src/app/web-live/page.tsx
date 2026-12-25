@@ -56,6 +56,7 @@ import {
   type Room,
   type RoomInfo,
   fetchRoom,
+  isOff,
   knownRoom,
   people,
   platformName,
@@ -93,6 +94,7 @@ export default function WebLivePage() {
   const [isWebLiveEnabled, setIsWebLiveEnabled] = useState<boolean | null>(null);
   const [librariesLoaded, setLibrariesLoaded] = useState(false);
   const askRef = useRef(0); // 连点几个房间时，只认最后一次的回应
+  const ownerKeyRef = useRef(''); // 房主換到哪一間；房間清單、播放器還沒載好就先記著
 
   // 观影室同步功能
   const webLiveSync = useWebLiveSync({
@@ -102,14 +104,20 @@ export default function WebLivePage() {
     currentSourceRoomId: currentSource?.roomId || '',
     onSourceChange: (sourceKey) => {
       // 房员接收到直播源切换指令
-      if (!sources || !Array.isArray(sources)) return;
-      const source = sources.find(s => s.key === sourceKey);
-      // 房主会重复广播同一间，已经在看就不重新加载
-      if (source && source.key !== currentSource?.key) {
-        handleSourceClick(source);
-      }
+      ownerKeyRef.current = sourceKey;
+      if (sources.length && librariesLoaded) followOwner();
     },
   });
+
+  /** 跟到房主那一間，有換才回 true */
+  const followOwner = () => {
+    const source = sources.find(s => s.key === ownerKeyRef.current);
+    ownerKeyRef.current = '';
+    // 房主会重复广播同一间，已经在看就不重新加载
+    if (!source || source.key === currentSource?.key) return false;
+    handleSourceClick(source);
+    return true;
+  };
 
   useEffect(() => {
     const meta = document.createElement('meta');
@@ -174,6 +182,7 @@ export default function WebLivePage() {
   useEffect(() => {
     if (!sources || sources.length === 0) return;
     if (!librariesLoaded) return; // 等待库加载完成
+    if (followOwner()) return; // 載入時房主已經換房，網址上那間不用看了
 
     // 直接从 searchParams 读取，而不是从 useState
     const needLoadPlatform = searchParams.get('platform');
@@ -319,6 +328,7 @@ export default function WebLivePage() {
   // 组件卸载时清理
   useEffect(() => {
     return () => {
+      askRef.current += 1; // 還在等的回應都不要了
       cleanupPlayer();
     };
   }, []);
@@ -390,7 +400,7 @@ export default function WebLivePage() {
     } catch (err) {
       if (ask !== askRef.current) return;
       console.error('获取直播流失败:', err);
-      setTrouble(knownRoom(source)?.off ? 'idle' : 'off');
+      setTrouble(isOff(err) ? 'idle' : 'off');
       setIsVideoLoading(false);
     }
   };
@@ -596,7 +606,7 @@ export default function WebLivePage() {
       >
         {trouble === 'idle'
           ? '開播後再回來看，也可以先看其他房間。'
-          : '平台沒有給畫面。等一下再試，也可以先看其他房間。'}
+          : '現在讀不到畫面。等一下再試，也可以先看其他房間。'}
       </Off>
     );
   }

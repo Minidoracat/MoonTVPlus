@@ -223,6 +223,10 @@ export function Tabs<T extends string>({
   const ref = useRef<HTMLDivElement>(null);
   useFade(ref);
   const links = items.some((item) => item.href);
+  // 沒有選中的時候（value 是 null），鍵盤也要進得來
+  const entry =
+    items.find((item) => item.value === value) ??
+    items.find((item) => !item.disabled);
 
   const move = (event: KeyboardEvent) => {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
@@ -261,7 +265,11 @@ export function Tabs<T extends string>({
           ? ({ 'aria-current': on ? 'page' : undefined } as const)
           : seg
           ? { 'aria-pressed': on }
-          : { role: 'tab', 'aria-selected': on, tabIndex: on ? 0 : -1 };
+          : {
+              role: 'tab',
+              'aria-selected': on,
+              tabIndex: item === entry ? 0 : -1,
+            };
         return (
           <Act
             key={item.value}

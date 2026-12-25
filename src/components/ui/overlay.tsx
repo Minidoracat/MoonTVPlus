@@ -194,7 +194,9 @@ export function UiHost() {
       });
     // 資料層（db.client）沒有畫面，出錯時用這個事件通知
     const onError = (event: Event) =>
-      toast((event as CustomEvent<{ message: string }>).detail.message);
+      toast((event as CustomEvent<{ message: string }>).detail.message, {
+        bad: true,
+      });
     window.addEventListener('globalError', onError);
     return () => {
       showToast = () => undefined;

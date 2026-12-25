@@ -104,7 +104,7 @@ function Basic({
         })}
         <SelField
           label='新使用者放進哪個群組'
-          hint='沒有群組就什麼都能看'
+          hint='沒有群組，全部來源和功能都能用。成人漫畫要另外打開'
           value={group}
           options={groupOptions(groups, group, '不放進群組')}
           onChange={(name) => set({ DefaultUserTags: name ? [name] : [] })}

@@ -29,6 +29,14 @@ import {
 import TVLayout from '@/components/tv/TVLayout';
 import { TVBtn, TVHead, TVKeyHint, TVNone } from '@/components/tv/ui';
 
+/** 選到的分類寫在網址上，看完一台按返回才回得到同一個分類 */
+const rememberGroup = (key: string | null) =>
+  window.history.replaceState(
+    window.history.state,
+    '',
+    key ? `/tv/live?group=${encodeURIComponent(key)}` : '/tv/live'
+  );
+
 export default function TVLivePage() {
   const [last, setLast] = useState<LastChannel | null>(null);
   const live = useLive(last?.source);
@@ -43,14 +51,19 @@ export default function TVLivePage() {
   const columns = useRef<HTMLDivElement>(null);
 
   // 伺服器先畫好的那一版不知道這台電視上次看什麼
-  useEffect(() => setLast(lastChannel()), []);
+  useEffect(() => {
+    setLast(lastChannel());
+    setPicked(new URLSearchParams(window.location.search).get('group'));
+  }, []);
 
   const groups = useMemo(
     () => (channels && marks ? groupsOf(channels, marks) : null),
     [channels, marks]
   );
   // 沒有常用的就先看全部
-  const group = picked ?? (groups?.[0].count ? COMMON : ALL);
+  const group =
+    groups?.find(({ key }) => key === picked)?.key ??
+    (groups?.[0].count ? COMMON : ALL);
   const list = useMemo(
     () => (channels && marks ? channelsIn(channels, marks, group, query) : []),
     [channels, marks, group, query]
@@ -123,6 +136,7 @@ export default function TVLivePage() {
                 now={query.trim() ? '' : group}
                 onPick={(key) => {
                   setPicked(key);
+                  rememberGroup(key);
                   setQuery('');
                   setFinding(false);
                 }}
@@ -212,6 +226,7 @@ export default function TVLivePage() {
           now={source?.key}
           onPick={(key) => {
             setPicked(null);
+            rememberGroup(null);
             setQuery('');
             setFinding(false);
             setAt(null);

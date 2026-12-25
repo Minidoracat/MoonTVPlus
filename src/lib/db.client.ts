@@ -1450,6 +1450,19 @@ export async function getSearchHistory(): Promise<string[]> {
   }
 }
 
+/** 同一個詞的繁體、簡體寫法只留剛找的那個，不然「最近找過」會出現兩個一樣的 */
+async function forgetOtherScript(keyword: string): Promise<void> {
+  const simplify = await loadTraditionalToSimplifiedConverter();
+  if (!simplify) return;
+  const plain = simplify(keyword);
+  const history = await getSearchHistory();
+  for (const old of history) {
+    if (old !== keyword && simplify(old) === plain) {
+      await deleteSearchHistory(old);
+    }
+  }
+}
+
 /**
  * 将关键字添加到搜索历史。
  * 数据库存储模式下使用乐观更新：先更新缓存，再异步同步到数据库。
@@ -1457,6 +1470,7 @@ export async function getSearchHistory(): Promise<string[]> {
 export async function addSearchHistory(keyword: string): Promise<void> {
   const trimmed = keyword.trim();
   if (!trimmed) return;
+  void forgetOtherScript(trimmed);
 
   // 特殊源（/under）上下文：只写本机特殊源历史，不落服务端
   if (isSpecialSourceContext()) {

@@ -1,7 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
-import { RefreshCw, Search } from 'lucide-react';
+import { ListVideo, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
@@ -16,7 +16,7 @@ import { parseTVBoxBridgeEpisodeCount } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 
 import { focusTV } from '@/components/tv/keys';
-import { searchTV } from '@/components/tv/searchStream';
+import { namedLike, searchTV } from '@/components/tv/searchStream';
 import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
 import { tvBlanks } from '@/components/tv/TVRow';
@@ -42,6 +42,8 @@ interface Found {
   query: string;
   /** null 是一部都還沒找到 */
   results: SearchResult[] | null;
+  /** 來源給的全部，片名對不上的也在：找演員名字時會用到 */
+  all?: SearchResult[];
   state: 'busy' | 'done' | 'failed';
 }
 
@@ -152,23 +154,36 @@ export default function TVSearchPage() {
     const show = (
       query: string,
       results: SearchResult[] | null,
-      state: Found['state'] = 'busy'
+      state: Found['state'] = 'busy',
+      all?: SearchResult[]
     ) => {
-      if (!signal.aborted) setFound({ text: wanted, query, results, state });
+      if (!signal.aborted)
+        setFound({ text: wanted, query, results, state, all });
     };
-    const find = (query: string) =>
-      searchTV(query, (results) => show(query, results), signal);
     show(wanted, null);
     try {
-      const simplify = await loadTraditionalToSimplifiedConverter();
-      let query = simplify?.(wanted) ?? wanted;
-      let results = await find(query);
+      const simplify =
+        (await loadTraditionalToSimplifiedConverter()) ??
+        ((value: string) => value);
+      const plain = simplify(wanted);
+      const find = async (query: string) => {
+        const all = await searchTV(
+          query,
+          (some) => {
+            const named = namedLike(some, plain, simplify);
+            show(query, named.length ? named : null);
+          },
+          signal
+        );
+        return { query, all, named: namedLike(all, plain, simplify, true) };
+      };
+      let last = await find(plain);
       // 少數來源的片名本來就是繁體
-      if (!results.length && query !== wanted) {
-        query = wanted;
-        results = await find(query);
+      if (!last.named.length && plain !== wanted) {
+        const other = await find(wanted);
+        if (other.named.length || !last.all.length) last = other;
       }
-      show(query, results, 'done');
+      show(last.query, last.named, 'done', last.all);
     } catch {
       show(wanted, null, 'failed');
     }
@@ -278,7 +293,7 @@ export default function TVSearchPage() {
           </form>
           {phase === 'idle' && (
             <p className='ui-tv-note'>
-              按確定打開鍵盤，邊打邊出現結果。繁體、簡體都找得到。
+              按確定打開鍵盤，邊打邊出現結果，繁體、簡體都找得到。鍵盤沒出來的話，用手機打字。
             </p>
           )}
           {phase === 'idle' && (
@@ -363,6 +378,18 @@ export default function TVSearchPage() {
                   >
                     改一下再找
                   </TVBtn>
+                  {Boolean(found.all?.length) && (
+                    <TVBtn
+                      icon={ListVideo}
+                      onClick={() => {
+                        input.current?.focus();
+                        toFirst.current = true;
+                        setFound({ ...found, results: found.all ?? [] });
+                      }}
+                    >
+                      片名對不上的也看看
+                    </TVBtn>
+                  )}
                 </div>
                 <TVHead>大家在找</TVHead>
                 <Words words={HOT} onPick={pick} />

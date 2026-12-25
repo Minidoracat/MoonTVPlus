@@ -8,6 +8,7 @@ import type TVSources from '@/components/tv/TVSources';
 import TVPlayPage from './page';
 
 const mockSave = jest.fn();
+const mockMove = jest.fn();
 let mockRecords: Record<string, unknown> = {};
 let mockSkip: object | null = null;
 let mockSearch = '';
@@ -23,6 +24,10 @@ jest.mock('@/lib/db.client', () => ({
   generateStorageKey: (source: string, id: string) => `${source}+${id}`,
   getAllPlayRecords: () => Promise.resolve(mockRecords),
   getSkipConfig: () => Promise.resolve(mockSkip),
+  migratePlayRecord: (...args: unknown[]) => {
+    mockMove(...args);
+    return Promise.resolve();
+  },
   savePlayRecord: (...args: unknown[]) => {
     mockSave(...args);
     return Promise.resolve();
@@ -105,6 +110,7 @@ const play = async (current: number) => {
 
 beforeEach(() => {
   mockSave.mockClear();
+  mockMove.mockClear();
   mockSkip = null;
   mockRecords = { 'a+7': record };
   video = null;
@@ -151,6 +157,59 @@ it('選了某一集、真的播出來之後，網址不再寫著那一集，重�
   await play(5);
   await act(() => new Promise((done) => setTimeout(done, 350)));
   expect(window.location.search).not.toContain('index=');
+});
+
+const openPane = () =>
+  fireEvent.click(screen.getByRole('button', { name: '換來源' }));
+const pick = (item: SearchResult) =>
+  act(async () => sources?.onPick({ ...item, title: '長片' }));
+
+it('換來源：新的播出來才把紀錄搬過去，不留兩筆', async () => {
+  await open(65);
+  await play(601);
+  await act(async () => video?.onTime?.(650, 2700));
+  openPane();
+  // 這個還沒播出來就又換掉，紀錄還在一開始那個來源
+  await pick({ ...sourceOf(65), source: 'b' });
+  await act(async () => video?.onLoadingChange?.(false));
+  openPane();
+  await pick({ ...sourceOf(65), source: 'c' });
+  expect(mockMove).not.toHaveBeenCalled();
+  await play(651);
+  expect(mockMove).toHaveBeenCalledTimes(1);
+  expect(mockMove.mock.calls[0]).toEqual([
+    'a',
+    '7',
+    'c',
+    '7',
+    expect.objectContaining({ index: 40, play_time: 651 }),
+  ]);
+});
+
+it('換到集數少的來源又自己選別集，原本看到哪裡的那筆留著', async () => {
+  await open(65);
+  await play(601);
+  openPane();
+  await pick({ ...sourceOf(3), source: 'b' });
+  await act(async () => video?.onLoadingChange?.(false));
+  fireEvent.click(screen.getByRole('button', { name: '選集' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /第 2 集/ }));
+  });
+  await play(30);
+  expect(mockMove).not.toHaveBeenCalled();
+  expect(mockSave.mock.calls.pop()).toEqual([
+    'b',
+    '7',
+    expect.objectContaining({ index: 2 }),
+  ]);
+});
+
+it('詳情頁換了來源才進來，播出來也要把原本那筆搬過來', async () => {
+  mockRecords = { 'z+9': record };
+  await open(65, '&index=39&t=600&from=z%2B9');
+  await play(601);
+  expect(mockMove.mock.calls[0].slice(0, 4)).toEqual(['z', '9', 'a', '7']);
 });
 
 it('設了跳過片尾，來源只給一分鐘廣告時不會一路往下跳', async () => {

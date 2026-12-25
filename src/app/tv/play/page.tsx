@@ -26,10 +26,11 @@ import {
   generateStorageKey,
   getAllPlayRecords,
   getSkipConfig,
+  migratePlayRecord,
   savePlayRecord,
 } from '@/lib/db.client';
 import { isDuanjuTypeName } from '@/lib/duanju.client';
-import { spaced } from '@/lib/film';
+import { spaced, splitKey } from '@/lib/film';
 import { goBack, replaceUrl } from '@/lib/layers';
 import { type Spot, fewerText, landOn, resumeSpot } from '@/lib/play-link';
 import {
@@ -194,6 +195,8 @@ function TVPlayClient() {
   const playedRef = useRef(false);
   /** 把現在看到哪裡寫進紀錄 */
   const saveRef = useRef(() => undefined as void);
+  /** 換來源前的那筆紀錄；新的來源真的播出來才搬過去，首頁不會同一部出現兩張 */
+  const movingRef = useRef<string | null>(null);
   const lastRepeatRef = useRef(0);
   /** 換來源的號碼牌：又換了一次、或離開了，舊的就作廢 */
   const switchRef = useRef(0);
@@ -224,6 +227,8 @@ function TVPlayClient() {
     ? Math.max(0, Number(searchParams.get('t')) || 0)
     : 0;
   const requestedLine = searchParams.get('line');
+  /** 詳情頁換了來源時，原本那個來源的紀錄 */
+  const recordFrom = searchParams.get('from');
   const year = searchParams.get('year');
   const stype = searchParams.get('stype');
   const searchQuery = searchParams.get('q');
@@ -305,6 +310,7 @@ function TVPlayClient() {
     // 換成另一部片：先把這一部看到哪裡寫好，下面會換成新的時間
     saveRef.current();
     playedRef.current = false;
+    movingRef.current = recordFrom;
     timeRef.current = { current: initialTime, duration: 0 };
     setTime(timeRef.current);
     setLoading(true);
@@ -415,6 +421,7 @@ function TVPlayClient() {
     initialTime,
     carried,
     requestedLine,
+    recordFrom,
     year,
     stype,
     searchQuery,
@@ -494,7 +501,8 @@ function TVPlayClient() {
     setBar(true);
     setButton('play');
     setSeek(null);
-    // 自己選了集數，之後就照這一集記
+    // 自己選了集數，之後就照這一集記；原本看到哪裡的那筆留著
+    if (kept) movingRef.current = null;
     setKept(null);
     // 最後一集播到片尾、或選到正在看的那一集：不要從頭來
     if (index === episodeIndex) return;
@@ -609,9 +617,25 @@ function TVPlayClient() {
         is_duanju: isDuanju || undefined,
         line,
       };
+      const from = movingRef.current;
+      // 換走之前最後一次寫的還是原本那個來源，那次不用搬
+      const move =
+        from && from !== generateStorageKey(detail.source, detail.id);
+      const old = move ? splitKey(from) : null;
+      if (move) movingRef.current = null;
       // 旧线路的清理保存先完成，避免覆盖刚选中的线路记录。
       progressSaveQueueRef.current = progressSaveQueueRef.current
-        .then(() => savePlayRecord(detail.source, detail.id, record))
+        .then(() =>
+          old
+            ? migratePlayRecord(
+                old.source,
+                old.id,
+                detail.source,
+                detail.id,
+                record
+              )
+            : savePlayRecord(detail.source, detail.id, record)
+        )
         .catch(() => undefined);
     };
 
@@ -657,6 +681,7 @@ function TVPlayClient() {
     if (!spot) {
       nextUrl.searchParams.delete('index');
       nextUrl.searchParams.delete('t');
+      nextUrl.searchParams.delete('from');
     } else if (nextUrl.searchParams.has('index')) {
       nextUrl.searchParams.set('index', String(spot.index));
       if (nextUrl.searchParams.has('t'))
@@ -682,6 +707,9 @@ function TVPlayClient() {
   const playFrom = (item: SearchResult, label: string) => {
     const count = item.episodes.length;
     const land = landOn(count, place);
+    const old = detail ?? { source, id };
+    if (old.source && old.id)
+      movingRef.current ??= generateStorageKey(old.source, old.id);
     startRef.current = land.startTime;
     setDetail(item);
     setEpisodeIndex(land.index);

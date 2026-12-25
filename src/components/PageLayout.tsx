@@ -261,6 +261,17 @@ const PageLayout = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLElement>(null);
   const closeMenu = () => setMenuOpen(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  /** 按下去的那顆會跟著藏起來，焦點交給換出來的那一邊，用鍵盤才接得下去 */
+  const collapse = (collapsed: boolean) => {
+    setSidebarCollapsed(collapsed);
+    const box = menu.current;
+    const next = collapsed
+      ? menuButton.current
+      : box?.querySelector<HTMLElement>('[aria-current]') ??
+        box?.querySelector('a');
+    next?.focus({ preventScroll: true });
+  };
   useLayer(menuOpen, closeMenu);
   useOverlayFocus(menuOpen, menu);
 
@@ -332,9 +343,7 @@ const PageLayout = ({
         {side ?? (
           <SideMenu
             active={key}
-            onCollapse={() =>
-              noSide ? closeMenu() : setSidebarCollapsed(true)
-            }
+            onCollapse={() => (noSide ? closeMenu() : collapse(true))}
           />
         )}
       </aside>
@@ -366,11 +375,10 @@ const PageLayout = ({
         <header className='ui-top'>
           <span className='ui-top-m'>
             <button
+              ref={menuButton}
               type='button'
               className='ui-btn ui-q'
-              onClick={() =>
-                noSide ? setMenuOpen(true) : setSidebarCollapsed(false)
-              }
+              onClick={() => (noSide ? setMenuOpen(true) : collapse(false))}
             >
               <Menu className='ui-ic' aria-hidden />
               <span>選單</span>

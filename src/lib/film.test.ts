@@ -1,4 +1,11 @@
-import { filmRef, findSaved, matchTmdb, savedFilm, splitKey } from './film';
+import {
+  filmRef,
+  findSaved,
+  likelyHits,
+  matchTmdb,
+  savedFilm,
+  splitKey,
+} from './film';
 
 const saved = [
   { key: 'lib+a+1', title: '夜航燈塔', year: '2026', total_episodes: 12 },
@@ -28,6 +35,30 @@ it('在 TMDB 只認片名、類型、年份都對得上的', () => {
   // 第四季的年份比第一季晚
   expect(find({ type: 'tv', year: '2026', season: 4 })).toBe(2);
   expect(find({ titles: ['燈塔'] })).toBeUndefined();
+});
+
+it('只知道片名時，片名一樣的優先；都不一樣又對不上年份的不算', () => {
+  const movie = {
+    id: 1,
+    media_type: 'movie',
+    title: '你的名字。',
+    release_date: '2016-08-26',
+  };
+  const other = {
+    id: 2,
+    media_type: 'tv',
+    name: '你的名字我的姓氏',
+    first_air_date: '2021-05-01',
+  };
+  const find = (hits: (typeof movie | typeof other)[], ...film: string[]) =>
+    likelyHits(hits, film[0], film[1]).map(({ id }) => id);
+  expect(find([other, movie], '你的名字', '2016')).toEqual([1]);
+  expect(find([other], '你的名字', '2016')).toEqual([]);
+  expect(find([other], '你的名字', '2021')).toEqual([2]);
+  // 不知道年份就沒有根據說它不是
+  expect(find([other], '你的名字')).toEqual([2]);
+  // 來源的片名多寫了版本
+  expect(find([movie], '你的名字 HD國語', '2024')).toEqual([1]);
 });
 
 it('有來源就用來源，沒有就用資料站的編號', () => {

@@ -1,4 +1,7 @@
+import { letters } from '@/lib/film';
 import type { SearchResult } from '@/lib/types';
+
+import { partlyMatches } from '@/components/search/filter';
 
 import {
   cacheTVSearchResults,
@@ -7,6 +10,25 @@ import {
 } from './player/utils';
 
 const FLUSH_MS = 200;
+
+/**
+ * 有些來源找不到時會亂給一堆，只留片名對得上的。
+ * 一部都沒有時，loose 會放寬成只對到一部分的；還在找的時候先不要放寬，才不會一下多一下少。
+ */
+export const namedLike = (
+  results: SearchResult[],
+  query: string,
+  simplify: (text: string) => string,
+  loose = false
+) => {
+  if (localStorage.getItem('exactSearch') === 'false') return results;
+  const wanted = letters(query);
+  const names = results.map(({ title }) => simplify(title));
+  const exact = results.filter((_, at) => letters(names[at]).includes(wanted));
+  return exact.length || !loose
+    ? exact
+    : results.filter((_, at) => partlyMatches(names[at], [query]));
+};
 
 /** 站長或這台電視關掉「邊找邊出現」時，等全部找完才顯示 */
 const wantsStream = () => {

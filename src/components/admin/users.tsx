@@ -567,6 +567,8 @@ function UserSheet({
   };
 
   const manage = role !== 'owner' && !self;
+  // 管理員的功能不受群組限制
+  const scope = role === 'user' ? '來源和功能' : '來源';
   const sub = [
     role === 'user' ? '一般使用者' : ROLES[role],
     role === 'owner' && '一定看得到成人漫畫',
@@ -598,9 +600,9 @@ function UserSheet({
       <SelField
         label='群組'
         hint={
-          role === 'user'
-            ? '只能用群組裡的來源和功能'
-            : '選了群組，就只看得到群組裡的來源'
+          draft.group
+            ? `只能用群組裡的${scope}`
+            : `沒有群組，全部${scope}都能用`
         }
         value={draft.group}
         options={groupOptions(groups, draft.group)}
@@ -778,7 +780,7 @@ function NewUserSheet({
         />
         <SelField
           label='群組（選填）'
-          hint='沒有群組就什麼都能看'
+          hint='沒有群組，全部來源和功能都能用。成人漫畫要另外打開'
           value={group}
           options={groupOptions(groups, group)}
           onChange={setGroup}

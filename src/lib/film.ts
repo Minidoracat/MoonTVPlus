@@ -106,6 +106,9 @@ export const daysUntil = (date = '') => {
 };
 
 const plain = (title = '') => title.replace(/\s+/g, '').toLowerCase();
+/** 只看字：各個網站的空格和標點寫法不一樣，TMDB 是「你的名字。」 */
+export const letters = (title = '') =>
+  plain(title).replace(/\p{P}/gu, '') || plain(title);
 const yearOf = (year = '') => Number(year.match(/\d{4}/)?.[0]) || 0;
 
 const SEASON =
@@ -131,8 +134,7 @@ const nameParts = ({ title, year, season }: Film) => {
   name = name.replace(/[([（【]\s*[)\]）】]/g, ' ');
   while (VERSION.test(name)) name = name.replace(VERSION, '');
   return {
-    // 各個來源的標點有全形也有半形
-    name: plain(name).replace(/\p{P}/gu, '') || plain(title),
+    name: letters(name) || plain(title),
     season: season ?? written ?? undefined,
     year: made,
   };
@@ -149,6 +151,35 @@ export interface TmdbHit {
   first_air_date?: string;
 }
 
+const namesOf = (hit: TmdbHit) =>
+  [hit.title, hit.name, hit.original_title, hit.original_name]
+    .filter(Boolean)
+    .map(letters);
+const firstYear = (hit: TmdbHit) =>
+  yearOf(hit.release_date || hit.first_air_date);
+
+/**
+ * 只知道片名時，TMDB 找到的哪幾部有可能是它：片名一樣的優先。
+ * 都不一樣的話，要嘛名字是它的一段（多寫了哪一季、哪一版），要嘛年份差不多；
+ * 搜「你的名字」找到的《你的名字我的姓氏》不是它，寧可說沒有這部片。
+ */
+export const likelyHits = <T extends TmdbHit>(
+  hits: T[],
+  title: string,
+  year?: string
+): T[] => {
+  const wanted = letters(title);
+  const same = hits.filter((hit) => namesOf(hit).includes(wanted));
+  if (same.length) return same;
+  const made = yearOf(year);
+  return hits.filter(
+    (hit) =>
+      !made ||
+      Math.abs(firstYear(hit) - made) <= 1 ||
+      namesOf(hit).some((name) => wanted.includes(name))
+  );
+};
+
 /**
  * 別的資料站的片在 TMDB 上是哪一部，用來補集數、劇照和預告。
  * 寧可找不到也不要配錯：片名要一樣、類型不衝突、年份最多差一年。
@@ -162,15 +193,12 @@ export const matchTmdb = <T extends TmdbHit>(
     season?: number;
   }
 ): T | undefined => {
-  const titles = film.titles.filter(Boolean).map(plain);
+  const titles = film.titles.filter(Boolean).map(letters);
   const year = yearOf(film.year);
   return hits.find((hit) => {
     if (film.type && hit.media_type !== film.type) return false;
-    const names = [hit.title, hit.name, hit.original_title, hit.original_name];
-    if (!names.some((name) => name && titles.includes(plain(name)))) {
-      return false;
-    }
-    const first = yearOf(hit.release_date || hit.first_air_date);
+    if (!namesOf(hit).some((name) => titles.includes(name))) return false;
+    const first = firstYear(hit);
     if (!year || !first) return true;
     // 第二季以後的年份是那一季的，會比整部劇第一次播的晚
     return (film.season ?? 1) > 1 ? first <= year : Math.abs(year - first) <= 1;

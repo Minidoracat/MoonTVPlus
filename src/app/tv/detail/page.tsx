@@ -256,6 +256,10 @@ function TVDetail() {
       params.set('t', String(Math.floor(spot.at)));
     }
     if (line) params.set('line', line.name);
+    // 播出來之後，原本那個來源的紀錄要搬過來
+    if (record && savedKey(current) !== record.key) {
+      params.set('from', record.key);
+    }
     if (
       asked.fileName &&
       current.source === asked.source &&

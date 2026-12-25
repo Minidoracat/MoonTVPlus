@@ -1,5 +1,5 @@
 import { getBangumiSubject } from '@/lib/bangumi.client';
-import type { TmdbHit } from '@/lib/film';
+import { type TmdbHit, likelyHits } from '@/lib/film';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import type { TitleFix } from '@/hooks/useTitleFix';
@@ -259,8 +259,9 @@ export const fetchTmdbData = async (subject: Subject): Promise<Loaded> => {
   const { results } = await getJson(
     `/api/tmdb/search?query=${encodeURIComponent(searchTitle)}`
   );
-  if (!results?.length) throw new Error(NOT_FOUND);
-  const best = pickBestTmdbResult(results, {
+  const likely = likelyHits<TmdbHit>(results ?? [], searchTitle, year);
+  if (!likely.length) throw new Error(NOT_FOUND);
+  const best = pickBestTmdbResult(likely, {
     mediaTypeHint: getMediaTypeHint(subject),
     year,
   });

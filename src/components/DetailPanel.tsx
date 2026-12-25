@@ -877,7 +877,8 @@ export default function DetailPanel({
       own: fix.tmdbId || fix.doubanId ? undefined : fix,
     };
   }
-  const kind = getMediaTypeHint(subject) ?? found;
+  // 電影分國語、中字好幾個檔時會先猜成劇集，查到資料就照資料的
+  const kind = found ?? getMediaTypeHint(subject);
   const { current } = fixing ?? {};
 
   return (

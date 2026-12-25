@@ -4,12 +4,12 @@ import { Check, ChevronDown, Download, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { downloadDB, CompletedTask } from '@/lib/download-db';
+import { CompletedTask, downloadDB } from '@/lib/download-db';
 import {
   buildIndexedDBVideoCacheKey,
+  deleteIndexedDBVideoCacheByEpisode,
   getIndexedDBVideoManifestByEpisode,
   getIndexedDBVideoSegments,
-  deleteIndexedDBVideoCacheByEpisode,
 } from '@/lib/indexeddb-video-cache';
 
 import { ConfirmDialog } from './ConfirmDialog';
@@ -122,47 +122,7 @@ export function DownloadManagementPanel({
       for (const task of tasksToDelete) {
         if (task.downloadMode === 'filesystem') {
           try {
-            // 从 IndexedDB 读取目录句柄
-            const dbName = 'MoonTVPlus';
-            const storeName = 'dirHandles';
-
-            const dirHandle = await new Promise<
-              FileSystemDirectoryHandle | undefined
-            >((resolve) => {
-              const request = indexedDB.open(dbName, 2); // 使用版本 2
-
-              request.onsuccess = (event) => {
-                const db = (event.target as IDBOpenDBRequest).result;
-
-                if (!db.objectStoreNames.contains(storeName)) {
-                  db.close();
-                  resolve(undefined);
-                  return;
-                }
-
-                const transaction = db.transaction([storeName], 'readonly');
-                const store = transaction.objectStore(storeName);
-                const getRequest = store.get('downloadDir');
-
-                getRequest.onsuccess = () => {
-                  const handle = getRequest.result as
-                    | FileSystemDirectoryHandle
-                    | undefined;
-                  db.close();
-                  resolve(handle);
-                };
-
-                getRequest.onerror = () => {
-                  db.close();
-                  resolve(undefined);
-                };
-              };
-
-              request.onerror = () => {
-                resolve(undefined);
-              };
-            });
-
+            const dirHandle = await downloadDB.readDownloadDir();
             if (dirHandle) {
               // 请求写权限
               const permission = await (dirHandle as any).requestPermission({
@@ -279,46 +239,6 @@ export function DownloadManagementPanel({
     return filename;
   };
 
-  const getStoredDownloadDirHandle = async (): Promise<
-    FileSystemDirectoryHandle | undefined
-  > => {
-    const dbName = 'MoonTVPlus';
-    const storeName = 'dirHandles';
-
-    return new Promise<FileSystemDirectoryHandle | undefined>((resolve) => {
-      const request = indexedDB.open(dbName, 2);
-
-      request.onsuccess = (event) => {
-        const db = (event.target as IDBOpenDBRequest).result;
-
-        if (!db.objectStoreNames.contains(storeName)) {
-          db.close();
-          resolve(undefined);
-          return;
-        }
-
-        const transaction = db.transaction([storeName], 'readonly');
-        const store = transaction.objectStore(storeName);
-        const getRequest = store.get('downloadDir');
-
-        getRequest.onsuccess = () => {
-          const handle = getRequest.result as
-            | FileSystemDirectoryHandle
-            | undefined;
-          db.close();
-          resolve(handle);
-        };
-
-        getRequest.onerror = () => {
-          db.close();
-          resolve(undefined);
-        };
-      };
-
-      request.onerror = () => resolve(undefined);
-    });
-  };
-
   const readFilesystemTaskAsBlobParts = async (
     task: CompletedTask,
     dirHandle: FileSystemDirectoryHandle
@@ -406,7 +326,7 @@ export function DownloadManagementPanel({
 
       let dirHandle: FileSystemDirectoryHandle | undefined;
       if (tasksToExport.some((task) => task.downloadMode === 'filesystem')) {
-        dirHandle = await getStoredDownloadDirHandle();
+        dirHandle = await downloadDB.readDownloadDir();
         if (!dirHandle) {
           alert('无法读取下载目录授权，请先在下载设置中重新选择保存目录。');
           return;

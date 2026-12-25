@@ -1,74 +1,158 @@
 'use client';
 
-import { CheckCircle, Loader2, LogIn, XCircle } from 'lucide-react';
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { House, LogIn, Tv } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 
-function QrLoginClient() {
-  const searchParams = useSearchParams();
-  const token = searchParams.get('token') || '';
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
-  const authed = Boolean(getAuthInfoFromBrowserCookie());
+import { Avatar, Btn, Note, toast } from '@/components/ui';
+
+import { type Problem, NO_NET } from '../login/entry';
+import { EntryFrame } from '../login/frame';
+
+type Step = 'ask' | 'login' | 'done' | 'old';
+
+const HOME = (
+  <Btn icon={House} wide href='/'>
+    手機回首頁
+  </Btn>
+);
+
+const tell = (action: 'scan' | 'confirm' | 'cancel', token: string) =>
+  fetch(`/api/auth/qr/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  }).catch(() => null);
+
+function QrLogin() {
+  const router = useRouter();
+  const token = useSearchParams().get('token') || '';
+  const [step, setStep] = useState<Step | null>(null);
+  const [name, setName] = useState('');
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const account = getAuthInfoFromBrowserCookie();
+    // 只用密碼的站台沒有帳號名稱
+    setName(account?.username || '站長');
+    if (!token) setStep('old');
+    else {
+      setStep(account ? 'ask' : 'login');
+      // 電視收到後會改寫「手機掃到了」；沒送到也不影響登入
+      void tell('scan', token);
+    }
+  }, [token]);
 
   const confirm = async () => {
-    setLoading(true);
-    setMessage('');
-    const res = await fetch('/api/auth/qr/confirm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-    const data = await res.json();
-    setLoading(false);
-    if (res.ok) {
-      setMessage('确认成功，正在返回上一页...');
-      window.setTimeout(() => {
-        window.history.back();
-      }, 700);
-      return;
+    setProblem(null);
+    setBusy(true);
+    const response = await tell('confirm', token);
+    setBusy(false);
+    if (response?.ok) setStep('done');
+    else if (response?.status === 401) setStep('login');
+    else if (response && response.status < 500) setStep('old');
+    else {
+      setProblem(
+        response
+          ? { title: '電視沒有登入成功', text: '等一下再按一次。' }
+          : NO_NET
+      );
     }
-    setMessage(data.error || '确认失败');
   };
 
   const cancel = async () => {
-    await fetch('/api/auth/qr/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
-    setMessage('已取消本次电视登录，正在返回上一页...');
-    window.setTimeout(() => {
-      window.history.back();
-    }, 500);
+    await tell('cancel', token);
+    toast('沒有讓電視登入');
+    router.replace('/');
   };
 
+  const who = (
+    <div className='ui-yb-who'>
+      <Avatar name={name} />
+      <span>
+        <b>{name}</b>
+        <small className='ui-dim'>電視會用這個帳號看片，進度也記在這裡</small>
+      </span>
+    </div>
+  );
+
+  if (!step) return null;
+  if (step === 'login') {
+    return (
+      <EntryFrame
+        title='這支手機還沒登入'
+        sub='先在手機上登入，再回來這裡讓電視登入。'
+      >
+        <Btn
+          kind='p'
+          icon={LogIn}
+          wide
+          href={`/login?redirect=${encodeURIComponent(
+            `/qr-login?token=${encodeURIComponent(token)}`
+          )}`}
+        >
+          先登入手機
+        </Btn>
+        <p className='ui-dim'>登入後會自動回到這一頁，不用重新掃。</p>
+      </EntryFrame>
+    );
+  }
+  if (step === 'done') {
+    return (
+      <EntryFrame title='電視登入好了' sub='回頭看電視，已經進到首頁了。'>
+        {who}
+        {HOME}
+      </EntryFrame>
+    );
+  }
+  if (step === 'old') {
+    return (
+      <EntryFrame title='QR 碼過期了' sub='電視上會換一張新的。'>
+        <ol className='ui-yb-ol'>
+          <li>看電視上的 QR 碼，沒有換新就按「換一張」。</li>
+          <li>用手機相機再掃一次。</li>
+        </ol>
+        {HOME}
+      </EntryFrame>
+    );
+  }
   return (
-    <main className='min-h-screen bg-black px-5 py-10 text-white'>
-      <section className='mx-auto max-w-md rounded-[32px] border border-white/10 bg-slate-950 p-7 shadow-2xl shadow-black'>
-        <h1 className='text-3xl font-black'>确认登录电视端</h1>
-        <p className='mt-3 text-slate-300'>请确认电视屏幕上的二维码来自你正在使用的设备。</p>
-        {!authed ? (
-          <div className='mt-8 rounded-3xl bg-white/5 p-5'>
-            <LogIn className='h-12 w-12 text-rose-400' />
-            <p className='mt-4 text-lg font-bold'>当前手机未登录，请先登录后再确认电视登录。</p>
-            <Link href={`/login?redirect=${encodeURIComponent(`/qr-login?token=${token}`)}`} className='mt-5 block rounded-2xl bg-rose-600 px-5 py-4 text-center text-lg font-black'>去登录</Link>
-          </div>
-        ) : (
-          <div className='mt-8 grid gap-3'>
-            <button onClick={confirm} disabled={loading || !token} className='flex items-center justify-center gap-2 rounded-2xl bg-rose-600 px-5 py-4 text-lg font-black disabled:opacity-60'>
-              {loading ? <Loader2 className='h-5 w-5 animate-spin' /> : <CheckCircle className='h-5 w-5' />} 确认登录
-            </button>
-            <button onClick={cancel} className='flex items-center justify-center gap-2 rounded-2xl bg-white/10 px-5 py-4 text-lg font-bold'>
-              <XCircle className='h-5 w-5' /> 取消
-            </button>
-          </div>
-        )}
-        {message && <p className='mt-5 rounded-2xl bg-white/10 p-4 text-center text-lg font-bold'>{message}</p>}
-      </section>
-    </main>
+    <EntryFrame
+      title={
+        <>
+          要讓客廳電視
+          <br />
+          登入你的帳號嗎？
+        </>
+      }
+      sub='先看一下電視，QR 碼是不是正顯示在上面。'
+    >
+      {who}
+      {problem && (
+        <Note kind='bad' title={problem.title}>
+          {problem.text}
+        </Note>
+      )}
+      <div className='ui-yb-a'>
+        <Btn kind='p' icon={Tv} busy={busy} onClick={confirm}>
+          讓電視登入
+        </Btn>
+        <Btn disabled={busy} onClick={cancel}>
+          不要登入
+        </Btn>
+      </div>
+      <p className='ui-dim'>不是你自己掃的，請按「不要登入」。</p>
+    </EntryFrame>
   );
 }
 
 export default function QrLoginPage() {
-  return <Suspense fallback={null}><QrLoginClient /></Suspense>;
+  return (
+    <Suspense>
+      <QrLogin />
+    </Suspense>
+  );
 }

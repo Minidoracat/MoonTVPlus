@@ -1,0 +1,119 @@
+import {
+  getTVSearchYear,
+  inferTVSearchType,
+  selectTVSearchSources,
+} from '@/lib/tv-search';
+import type { SearchResult } from '@/lib/types';
+
+import { fetchTVSourceDetail } from './player/utils';
+import { searchTV } from './searchStream';
+
+export interface TVAsked {
+  source: string | null;
+  id: string | null;
+  title: string | null;
+  fileName: string | null;
+  line: string | null;
+  year: string | null;
+  stype: string | null;
+  searchQuery: string | null;
+}
+
+/** 指定的來源這麼久沒回，就同時找別的 */
+const SLOW_MS = 5000;
+
+/** 同一部片的來源；網址指定的那個排第一 */
+const matching = (
+  list: SearchResult[],
+  { source, id, title, year, stype }: TVAsked,
+  direct?: SearchResult
+) => {
+  const selected =
+    list.find((item) => item.source === source && item.id === id) ??
+    direct ??
+    selectTVSearchSources(list, { title: title ?? '', year, stype })[0];
+  if (!selected) return [];
+  return selectTVSearchSources(
+    list,
+    {
+      title: selected.title,
+      year: year || getTVSearchYear(selected),
+      stype: stype || inferTVSearchType(selected),
+    },
+    direct ?? selected
+  );
+};
+
+/**
+ * 找這部片有哪些來源。網址指定的那個先交出來就能播，其他的邊找邊補，
+ * 不用等全部來源回話（慢的要十幾秒）。指定的那個很慢時，它晚點回來再補進清單。
+ * 都找不到才 reject。
+ */
+export const loadTVDetail = async (
+  asked: TVAsked,
+  /** pending：網址指定的那個還沒回話，清單裡先只有別的 */
+  onFound: (sources: SearchResult[], pending: boolean) => void,
+  signal: AbortSignal
+) => {
+  const { source, id } = asked;
+  let direct: SearchResult | undefined;
+  let list: SearchResult[] = [];
+  let pending = false;
+  let problem = new Error('找不到這部片的來源，等一下再試，或用別的片名搜尋');
+  const show = (wanted = asked) => {
+    const sources = matching(list, wanted, direct);
+    if (sources.length && !signal.aborted) onFound(sources, pending);
+    return sources.length > 0;
+  };
+
+  let pointed = Promise.resolve();
+  if (source && id) {
+    pending = true;
+    pointed = fetchTVSourceDetail({ ...asked, source, id }).then(
+      (detail) => {
+        direct = detail;
+        pending = false;
+        show();
+      },
+      (error: Error) => {
+        problem = error;
+        pending = false;
+        show();
+      }
+    );
+    // 沒有片名就沒辦法找別的，只能等它
+    await (asked.title
+      ? Promise.race([
+          pointed,
+          new Promise((done) => window.setTimeout(done, SLOW_MS)),
+        ])
+      : pointed);
+  }
+  if (signal.aborted) return;
+
+  const query = asked.searchQuery || asked.title || direct?.title;
+  if (!query) {
+    throw source && id
+      ? problem
+      : new Error('不知道要播哪一部，返回重新選一次');
+  }
+  try {
+    list = await searchTV(
+      query,
+      (results) => {
+        list = results;
+        show();
+      },
+      signal
+    );
+  } catch (error) {
+    await pointed;
+    if (direct || signal.aborted) return;
+    throw error;
+  }
+  if (show()) return;
+  await pointed;
+  if (direct || signal.aborted) return;
+  // 片單寫的年份常跟來源差一兩年，全部找完還是沒有就不管年份
+  if (!show({ ...asked, year: null })) throw problem;
+};

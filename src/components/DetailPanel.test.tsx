@@ -7,7 +7,17 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import DetailPanel from '@/components/DetailPanel';
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+}));
+
 beforeEach(() => {
+  // jsdom 沒有
+  global.ResizeObserver = class {
+    observe = jest.fn();
+    unobserve = jest.fn();
+    disconnect = jest.fn();
+  };
   global.fetch = jest.fn(() =>
     Promise.resolve({ ok: false, json: () => Promise.resolve({}) })
   ) as unknown as typeof fetch;
@@ -23,13 +33,13 @@ it.each([false, true])(
         onClose={jest.fn()}
         title='只有特殊源的片子'
         onPlay={onPlay}
-        playLabel='继续播放'
+        playLabel='接著播'
         useDrawer={useDrawer}
       />
     );
 
-    expect(await screen.findByText('搜索失败')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '继续播放' }));
+    expect(await screen.findByText('拿不到這部片的簡介')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '接著播' }));
     expect(onPlay).toHaveBeenCalledTimes(1);
   }
 );

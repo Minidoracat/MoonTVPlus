@@ -1,245 +1,282 @@
 'use client';
 
-import { ArrowDownWideNarrow, ArrowUpDown,ArrowUpNarrowWide } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { SlidersHorizontal, X } from 'lucide-react';
+import { useState } from 'react';
 
-export type SearchFilterKey = 'source' | 'title' | 'year' | 'yearOrder';
+import type { SearchResult } from '@/lib/types';
 
-export interface SearchFilterOption {
-  label: string;
-  value: string;
+import {
+  type FilterOption,
+  type SearchFilter,
+  filterOptions,
+  NO_FILTER,
+} from '@/components/search/filter';
+import { Act, Btn, Chip, ScrollRow, Sel, Sheet, Sw } from '@/components/ui';
+
+/** 篩選面板裡的全部設定：條件，加上結果怎麼排 */
+export interface ResultView extends SearchFilter {
+  merge: boolean;
+  list: boolean;
+  privateOnly: boolean;
 }
 
-export interface SearchFilterCategory {
-  key: SearchFilterKey;
-  label: string;
-  options: SearchFilterOption[];
+const ALL: FilterOption = { value: 'all', label: '全部' };
+const ORDERS: { value: SearchFilter['yearOrder']; label: string }[] = [
+  { value: 'none', label: '照找到的順序' },
+  { value: 'desc', label: '新的在前' },
+  { value: 'asc', label: '舊的在前' },
+];
+
+/** 一排標籤選一個，太多的收在「更多幾個」 */
+export function Group<T extends string>({
+  title,
+  options,
+  value,
+  limit = 6,
+  onPick,
+}: {
+  title: string;
+  options: { value: T; label: string }[];
+  value: T;
+  limit?: number;
+  onPick: (value: T) => void;
+}) {
+  const chips = (list: typeof options) =>
+    list.map((option) => (
+      <Chip
+        key={option.value}
+        on={option.value === value}
+        onClick={() => onPick(option.value)}
+      >
+        {option.label}
+      </Chip>
+    ));
+  const rest = options.slice(limit);
+  return (
+    <section className='ui-fa-g'>
+      <h3>{title}</h3>
+      <div className='ui-row'>
+        {chips(options.slice(0, limit))}
+        {rest.length > 0 && (
+          <details
+            className='ui-fa-more'
+            open={rest.some((option) => option.value === value)}
+          >
+            <summary className='ui-chip'>
+              <span>
+                更多 <span className='ui-num'>{rest.length}</span> 個
+              </span>
+            </summary>
+            <div className='ui-row'>{chips(rest)}</div>
+          </details>
+        )}
+      </div>
+    </section>
+  );
 }
 
-interface SearchResultFilterProps {
-  categories: SearchFilterCategory[];
-  values: Partial<Record<SearchFilterKey, string>>;
-  onChange: (values: Record<SearchFilterKey, string>) => void;
-}
-
-const DEFAULTS: Record<SearchFilterKey, string> = {
-  source: 'all',
-  title: 'all',
-  year: 'all',
-  yearOrder: 'none',
-};
-
-const SearchResultFilter: React.FC<SearchResultFilterProps> = ({ categories, values, onChange }) => {
-  const [activeCategory, setActiveCategory] = useState<SearchFilterKey | null>(null);
-  const [dropdownPosition, setDropdownPosition] = useState<{ x: number; y: number; width: number }>({ x: 0, y: 0, width: 0 });
-  const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  const mergedValues = useMemo(() => {
-    return {
-      ...DEFAULTS,
-      ...values,
-    } as Record<SearchFilterKey, string>;
-  }, [values]);
-
-  const calculateDropdownPosition = (categoryKey: SearchFilterKey) => {
-    const element = categoryRefs.current[categoryKey];
-    if (element) {
-      const rect = element.getBoundingClientRect();
-      const viewportWidth = window.innerWidth;
-      const isMobile = viewportWidth < 768;
-
-      let x = rect.left;
-      // 为标题筛选设置更大的最小宽度，其他保持原来的最小宽度
-      const minWidth = categoryKey === 'title' ? 400 : 240;
-      let dropdownWidth = Math.max(rect.width, minWidth);
-      let useFixedWidth = false;
-
-      if (isMobile) {
-        const padding = 16;
-        const maxWidth = viewportWidth - padding * 2;
-        dropdownWidth = Math.min(dropdownWidth, maxWidth);
-        useFixedWidth = true;
-
-        if (x + dropdownWidth > viewportWidth - padding) {
-          x = viewportWidth - dropdownWidth - padding;
-        }
-        if (x < padding) {
-          x = padding;
-        }
-      }
-
-      setDropdownPosition({ x, y: rect.bottom, width: useFixedWidth ? dropdownWidth : rect.width });
-    }
-  };
-
-  const handleCategoryClick = (categoryKey: SearchFilterKey) => {
-    if (activeCategory === categoryKey) {
-      setActiveCategory(null);
-    } else {
-      setActiveCategory(categoryKey);
-      calculateDropdownPosition(categoryKey);
-    }
-  };
-
-  const handleOptionSelect = (categoryKey: SearchFilterKey, optionValue: string) => {
-    const newValues = {
-      ...mergedValues,
-      [categoryKey]: optionValue,
-    } as Record<SearchFilterKey, string>;
-    onChange(newValues);
-    setActiveCategory(null);
-  };
-
-  const getDisplayText = (categoryKey: SearchFilterKey) => {
-    const category = categories.find((cat) => cat.key === categoryKey);
-    if (!category) return '';
-    const value = mergedValues[categoryKey];
-    if (!value || value === DEFAULTS[categoryKey]) return category.label;
-    const option = category.options.find((opt) => opt.value === value);
-    return option?.label || category.label;
-  };
-
-  const isDefaultValue = (categoryKey: SearchFilterKey) => {
-    const value = mergedValues[categoryKey];
-    return !value || value === DEFAULTS[categoryKey];
-  };
-
-  const isOptionSelected = (categoryKey: SearchFilterKey, optionValue: string) => {
-    const value = mergedValues[categoryKey] ?? DEFAULTS[categoryKey];
-    return value === optionValue;
-  };
-
-  useEffect(() => {
-    const handleScroll = () => {
-      // 滚动时直接关闭面板，而不是重新计算位置
-      if (activeCategory) {
-        setActiveCategory(null);
-      }
-    };
-    const handleResize = () => {
-      if (activeCategory) calculateDropdownPosition(activeCategory);
-    };
-    // 监听 body 滚动事件，因为该项目的滚动容器是 document.body
-    document.body.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleResize);
-    return () => {
-      document.body.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleResize);
-    };
-  }, [activeCategory]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(event.target as Node) &&
-        !Object.values(categoryRefs.current).some((ref) => ref && ref.contains(event.target as Node))
-      ) {
-        setActiveCategory(null);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+/** 「篩選搜尋結果」面板。按了下面的按鈕才套用 */
+export default function SearchResultFilter({
+  view,
+  groups,
+  canPrivate,
+  onApply,
+  onClose,
+}: {
+  view: ResultView;
+  groups: SearchResult[][];
+  /** 能不能只找私人影庫 */
+  canPrivate: boolean;
+  onApply: (view: ResultView) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(view);
+  const change = (next: Partial<ResultView>) => setDraft({ ...draft, ...next });
+  const options = filterOptions(groups, draft);
+  const count = [
+    draft.year !== 'all',
+    draft.yearOrder !== 'none',
+    draft.title !== 'all',
+    draft.source !== 'all',
+    draft.privateOnly,
+  ].filter(Boolean).length;
 
   return (
-    <>
-      <div className='relative inline-flex rounded-full p-0.5 sm:p-1 bg-transparent gap-1 sm:gap-2'>
-        {categories.map((category) => (
-          <div key={category.key} ref={(el) => { categoryRefs.current[category.key] = el; }} className='relative'>
-            <button
-              onClick={() => handleCategoryClick(category.key)}
-              className={`relative z-10 px-1.5 py-0.5 sm:px-2 sm:py-1 md:px-4 md:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap ${activeCategory === category.key
-                ? isDefaultValue(category.key)
-                  ? 'text-gray-900 dark:text-gray-100 cursor-default'
-                  : 'text-green-600 dark:text-green-400 cursor-default'
-                : isDefaultValue(category.key)
-                  ? 'text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 cursor-pointer'
-                  : 'text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 cursor-pointer'
-                }`}
-            >
-              <span>{getDisplayText(category.key)}</span>
-              <svg className={`inline-block w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 sm:ml-1 transition-transform duration-200 ${activeCategory === category.key ? 'rotate-180' : ''}`} fill='none' stroke='currentColor' viewBox='0 0 24 24'>
-                <path strokeLinecap='round' strokeLinejoin='round' strokeWidth={2} d='M19 9l-7 7-7-7' />
-              </svg>
-            </button>
-          </div>
-        ))}
-        {/* 通用年份排序切换按钮 */}
-        <div className='relative'>
-          <button
+    <Sheet
+      open
+      wide
+      onClose={onClose}
+      title='篩選搜尋結果'
+      foot={
+        <>
+          <Btn onClick={() => change({ ...NO_FILTER, privateOnly: false })}>
+            全部清除
+          </Btn>
+          <Btn
+            kind='p'
             onClick={() => {
-              let next;
-              switch (mergedValues.yearOrder) {
-                case 'none':
-                  next = 'desc';
-                  break;
-                case 'desc':
-                  next = 'asc';
-                  break;
-                case 'asc':
-                  next = 'none';
-                  break;
-                default:
-                  next = 'desc';
-              }
-              onChange({ ...mergedValues, yearOrder: next });
+              onApply(draft);
+              onClose();
             }}
-            className={`relative z-10 px-1.5 py-0.5 sm:px-2 sm:py-1 md:px-4 md:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap ${mergedValues.yearOrder === 'none'
-              ? 'text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 cursor-pointer'
-              : 'text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 cursor-pointer'
-              }`}
-            aria-label={`按年份${mergedValues.yearOrder === 'none' ? '排序' : mergedValues.yearOrder === 'desc' ? '降序' : '升序'}排序`}
           >
-            <span>年份</span>
-            {mergedValues.yearOrder === 'none' ? (
-              <ArrowUpDown className='inline-block ml-1 w-4 h-4 sm:w-4 sm:h-4' />
-            ) : mergedValues.yearOrder === 'desc' ? (
-              <ArrowDownWideNarrow className='inline-block ml-1 w-4 h-4 sm:w-4 sm:h-4' />
-            ) : (
-              <ArrowUpNarrowWide className='inline-block ml-1 w-4 h-4 sm:w-4 sm:h-4' />
-            )}
-          </button>
-        </div>
+            {count ? `套用 ${count} 個條件` : '看全部結果'}
+          </Btn>
+        </>
+      }
+    >
+      <Group
+        title='年份'
+        options={[ALL, ...options.year]}
+        value={draft.year}
+        onPick={(year) => change({ year })}
+      />
+      <Group
+        title='先後'
+        options={ORDERS}
+        value={draft.yearOrder}
+        onPick={(yearOrder) => change({ yearOrder })}
+      />
+      <Group
+        title='片名'
+        options={[ALL, ...options.title]}
+        value={draft.title}
+        onPick={(title) => change({ title })}
+      />
+      <Group
+        title='來源'
+        limit={7}
+        options={[ALL, ...options.source]}
+        value={draft.source}
+        onPick={(source) => change({ source })}
+      />
+      <Group
+        title='排法'
+        options={[
+          { value: 'list', label: '清單' },
+          { value: 'card', label: '海報' },
+        ]}
+        value={draft.list ? 'list' : 'card'}
+        onPick={(value) => change({ list: value === 'list' })}
+      />
+      <div className='ui-list'>
+        <Sw
+          name='同一部片合成一張'
+          sub='關掉後，每個來源各列一張'
+          checked={draft.merge}
+          onChange={(merge) => change({ merge })}
+        />
+        {canPrivate && (
+          <Sw
+            name='只找私人影庫'
+            sub='自己存的檔案，不找外面的來源'
+            checked={draft.privateOnly}
+            onChange={(privateOnly) => change({ privateOnly })}
+          />
+        )}
       </div>
-
-      {activeCategory && createPortal(
-        <div
-          ref={dropdownRef}
-          className='fixed z-[9999] bg-white/95 dark:bg-gray-800/95 rounded-xl border border-gray-200/50 dark:border-gray-700/50 backdrop-blur-sm max-h-[50vh] flex flex-col'
-          style={{
-            left: `${dropdownPosition.x}px`,
-            top: `${dropdownPosition.y}px`,
-            ...(typeof window !== 'undefined' && window.innerWidth < 768 ? { width: `${dropdownPosition.width}px` } : { minWidth: `${Math.max(dropdownPosition.width, activeCategory === 'title' ? 400 : 240)}px` }),
-            maxWidth: '600px',
-            position: 'fixed',
-          }}
-        >
-          <div className='p-2 sm:p-4 overflow-y-auto flex-1 min-h-0'>
-            <div className='grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1 sm:gap-2'>
-              {categories.find((cat) => cat.key === activeCategory)?.options.map((option) => (
-                <button
-                  key={option.value}
-                  onClick={() => handleOptionSelect(activeCategory, option.value)}
-                  className={`px-2 py-1.5 sm:px-3 sm:py-2 text-xs sm:text-sm rounded-lg transition-all duration-200 text-left ${isOptionSelected(activeCategory, option.value)
-                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-700'
-                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100/80 dark:hover:bg-gray-700/80'
-                    }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-    </>
+    </Sheet>
   );
-};
+}
 
-export default SearchResultFilter;
+/** 選了哪些條件，一個一個拿得掉 */
+export function PickedFilters({
+  view,
+  groups,
+  onApply,
+  onMore,
+}: {
+  view: ResultView;
+  groups: SearchResult[][];
+  onApply: (view: ResultView) => void;
+  onMore: () => void;
+}) {
+  const picked: { label: string; off: Partial<ResultView> }[] = [];
+  if (view.year !== 'all') {
+    picked.push({
+      label: view.year === 'unknown' ? '沒寫年份' : view.year,
+      off: { year: 'all' },
+    });
+  }
+  const order = ORDERS.find(({ value }) => value === view.yearOrder);
+  if (order && order.value !== 'none') {
+    picked.push({ label: order.label, off: { yearOrder: 'none' } });
+  }
+  if (view.title !== 'all') {
+    picked.push({ label: view.title, off: { title: 'all' } });
+  }
+  if (view.source !== 'all') {
+    const item = groups.flat().find(({ source }) => source === view.source);
+    picked.push({
+      label: item?.source_name ?? view.source,
+      off: { source: 'all' },
+    });
+  }
+  if (view.privateOnly) {
+    picked.push({ label: '只找私人影庫', off: { privateOnly: false } });
+  }
+  if (!picked.length) return null;
 
+  return (
+    <ScrollRow className='ui-fa-on'>
+      {picked.map(({ label, off }) => (
+        <Act
+          key={label}
+          className='ui-chip ui-on'
+          aria-label={`拿掉「${label}」`}
+          onClick={() => onApply({ ...view, ...off })}
+        >
+          <span>{label}</span>
+          <X className='ui-ic' aria-hidden />
+        </Act>
+      ))}
+      <Btn kind='q' icon={SlidersHorizontal} onClick={onMore}>
+        改條件
+      </Btn>
+      {picked.length > 1 && (
+        <Btn
+          kind='q'
+          onClick={() =>
+            onApply({ ...view, ...NO_FILTER, privateOnly: false })
+          }
+        >
+          全部清除
+        </Btn>
+      )}
+    </ScrollRow>
+  );
+}
 
+/** 電腦位子夠，條件直接攤在結果上面 */
+export function FilterBar({
+  view,
+  groups,
+  onApply,
+}: {
+  view: ResultView;
+  groups: SearchResult[][];
+  onApply: (view: ResultView) => void;
+}) {
+  const options = filterOptions(groups, view);
+  const pick = (key: 'year' | 'title' | 'source', label: string) =>
+    (options[key].length > 1 || view[key] !== 'all') && (
+      <Sel
+        label={label}
+        value={view[key]}
+        options={[ALL, ...options[key]]}
+        onChange={(value) => onApply({ ...view, [key]: value })}
+      />
+    );
+  return (
+    <div className='ui-fa-bar'>
+      {pick('year', '年份')}
+      <Sel
+        label='先後'
+        value={view.yearOrder}
+        options={ORDERS}
+        onChange={(yearOrder) => onApply({ ...view, yearOrder })}
+      />
+      {pick('title', '片名')}
+      {pick('source', '來源')}
+    </div>
+  );
+}

@@ -167,16 +167,18 @@ function getDeviceInfo(request: NextRequest): string {
   let browser = 'Unknown Browser';
   let os = 'Unknown OS';
 
-  if (userAgent.includes('Chrome')) browser = 'Chrome';
-  else if (userAgent.includes('Firefox')) browser = 'Firefox';
+  // Edge 的字串也有 Chrome 和 Safari，先認 Edge
+  if (/Edg/.test(userAgent)) browser = 'Edge';
+  else if (/Chrome|CriOS/.test(userAgent)) browser = 'Chrome';
+  else if (/Firefox|FxiOS/.test(userAgent)) browser = 'Firefox';
   else if (userAgent.includes('Safari')) browser = 'Safari';
-  else if (userAgent.includes('Edge')) browser = 'Edge';
 
+  // iPhone 的字串有「Mac OS X」、Android 的有「Linux」，手機要先認
   if (userAgent.includes('Windows')) os = 'Windows';
+  else if (/iPhone|iPad|iPod/.test(userAgent)) os = 'iOS';
+  else if (userAgent.includes('Android')) os = 'Android';
   else if (userAgent.includes('Mac')) os = 'macOS';
   else if (userAgent.includes('Linux')) os = 'Linux';
-  else if (userAgent.includes('Android')) os = 'Android';
-  else if (userAgent.includes('iOS')) os = 'iOS';
 
   return `${browser} on ${os}`;
 }
@@ -346,17 +348,17 @@ export async function POST(req: NextRequest) {
       isBanned = userInfoV2.banned;
     }
 
-    // 检查用户是否被封禁
-    if (isBanned) {
-      return NextResponse.json({ error: '用户被封禁' }, { status: 401 });
-    }
-
     if (!pass) {
       recordLoginFailure(clientIp);
       return NextResponse.json(
         { error: '用户名或密码错误' },
         { status: 401 }
       );
+    }
+
+    // 帳號密碼都對才說停用，免得別人拿來試哪些帳號存在
+    if (isBanned) {
+      return NextResponse.json({ error: '用户被封禁' }, { status: 403 });
     }
 
     recordLoginSuccess(clientIp);

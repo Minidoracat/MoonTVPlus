@@ -2,6 +2,8 @@ import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 
+import '@/styles/ui/sys.css';
+
 import { SPECIAL_SOURCE_COOKIE } from '@/lib/special-source.client';
 
 import { SearchPageClient } from '@/components/SearchPageClient';

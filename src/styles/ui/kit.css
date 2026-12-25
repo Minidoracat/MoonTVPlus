@@ -543,6 +543,10 @@ html.dark .ui-when-l {
 .ui-im img[data-bad] {
   visibility: hidden;
 }
+/* 還在載入不是壞掉 */
+.ui-im-i:has(~ img:not([data-bad])) {
+  display: none;
+}
 .ui-im.ui-p {
   aspect-ratio: 2/3;
 }
@@ -686,6 +690,10 @@ html.dark .ui-when-l {
   position: relative;
   min-width: 0;
 }
+.ui-hero-c > :is(a, button) {
+  display: block;
+  width: 100%;
+}
 .ui-hero-c .ui-im {
   border-radius: var(--r-card);
 }
@@ -738,6 +746,11 @@ html.dark .ui-when-l {
 .ui-hero-t p {
   font-size: 0.9375rem;
   margin-top: 1px;
+}
+.ui-hero-t p.ui-num {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
 }
 .ui-hero-t p .ui-dim {
   white-space: nowrap;
@@ -895,7 +908,8 @@ html.dark .ui-when-l {
   width: 16px;
   height: 16px;
 }
-.ui-sel .ui-ic:last-child {
+.ui-sel .ui-ic:last-child,
+.ui-sel b + .ui-ic {
   margin-left: auto;
 }
 .ui-fd {
@@ -1707,7 +1721,7 @@ html.dark .ui-when-l {
   color: var(--ink2);
   transition: rotate 0.15s;
 }
-.ui-fold[open] summary > .ui-ic {
+.ui-fold[open] > summary > .ui-ic {
   rotate: 180deg;
 }
 .ui-fold-b {
@@ -1811,6 +1825,11 @@ html.dark .ui-when-l {
   background: var(--surface2);
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--edge), 0 8px 30px rgb(0 0 0/0.5);
+}
+/* 面板開著時移到最上面，才不會擋住面板裡的按鈕 */
+body:has(.ui-sheet) .ui-toast {
+  top: calc(12px + env(safe-area-inset-top));
+  bottom: auto;
 }
 .ui-sk .ui-im {
   background: var(--surface2);
@@ -1927,14 +1946,18 @@ html.dark .ui-when-l {
     text-align: start;
     font-weight: 600;
     font-size: 1rem;
-    padding-right: 40px;
+    padding-right: 44px;
   }
   .ui-tbl td.ui-ck {
     position: absolute;
-    right: 14px;
-    top: 14px;
+    right: 12px;
+    top: 12px;
     width: auto;
     padding: 0;
+  }
+  .ui-ck input {
+    width: 28px;
+    height: 28px;
   }
   .ui-tbl td[data-l=''] {
     justify-content: flex-end;

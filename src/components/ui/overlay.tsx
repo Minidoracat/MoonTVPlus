@@ -12,7 +12,11 @@ import { useOverlayFocus } from '@/hooks/useOverlayFocus';
 import { Act, Btn, useFade } from './base';
 
 /** 影片全螢幕時瀏覽器只畫那個元素，面板要掛在裡面才看得到 */
-const host = () => document.fullscreenElement ?? document.body;
+const host = () => {
+  const full = document.fullscreenElement;
+  // 整頁（<html>）全螢幕時還是放 body，掛到外面會失去字型和顏色
+  return full && full !== document.documentElement ? full : document.body;
+};
 
 /** 面板：手機從下面升起、電腦置中。按返回、Esc、外面、「關閉」都會關 */
 export function Sheet({
@@ -190,7 +194,9 @@ export function UiHost() {
       });
     // 資料層（db.client）沒有畫面，出錯時用這個事件通知
     const onError = (event: Event) =>
-      toast((event as CustomEvent<{ message: string }>).detail.message);
+      toast((event as CustomEvent<{ message: string }>).detail.message, {
+        bad: true,
+      });
     window.addEventListener('globalError', onError);
     return () => {
       showToast = () => undefined;

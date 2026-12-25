@@ -1,10 +1,16 @@
-/* eslint-disable no-console,react-hooks/exhaustive-deps,@typescript-eslint/no-explicit-any */
-
+/* eslint-disable no-console */
 'use client';
 
-import { useSearchParams } from 'next/navigation';
-import { Suspense } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  CloudOff,
+  LoaderCircle,
+  RefreshCw,
+  SearchX,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { GetBangumiCalendarData } from '@/lib/bangumi.client';
 import {
@@ -14,1062 +20,659 @@ import {
   NETFLIX_MOVIE_RECOMMEND_PARAMS,
   NETFLIX_TV_RECOMMEND_PARAMS,
 } from '@/lib/douban.client';
-import { fetchNetflixTop10 } from '@/lib/netflix.client';
+import {
+  type NetflixTop10Result,
+  fetchNetflixTop10,
+  NETFLIX_TOP10_DEFAULT_REGION,
+  NETFLIX_TOP10_REGIONS,
+  netflixWeekLabel,
+} from '@/lib/netflix.client';
 import { fetchTMDBHot } from '@/lib/tmdb.client';
-import { DoubanItem, DoubanResult } from '@/lib/types';
+import type { DoubanItem, DoubanResult } from '@/lib/types';
 
-import BangumiScheduleTimeline from '@/components/BangumiScheduleTimeline';
-import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
-import DoubanCustomSelector from '@/components/DoubanCustomSelector';
-import DoubanSelector, {
-  buildNetflixSecondary,
-  NETFLIX_PRIMARY,
-  NETFLIX_SOURCE_DOUBAN,
-  NETFLIX_SOURCE_OFFICIAL,
-  parseNetflixSecondary,
-  TMDB_HOT_PRIMARY,
-} from '@/components/DoubanSelector';
-import PageLayout from '@/components/PageLayout';
+import { AnimeWeek, dayName } from '@/components/film/AnimeWeek';
+import {
+  type PickKey,
+  type Picks,
+  FilterBar,
+  FILTERS,
+  FilterSheet,
+  picked,
+} from '@/components/film/filters';
+import PageLayout, { Zone } from '@/components/PageLayout';
+import { useSite } from '@/components/SiteProvider';
+import { Btn, Empty, Note, ScrollRow, Sel, Skel, Tabs } from '@/components/ui';
 import VideoCard from '@/components/VideoCard';
 
-function DoubanPageClient() {
-  const searchParams = useSearchParams();
-  const [doubanData, setDoubanData] = useState<DoubanItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [currentPage, setCurrentPage] = useState(0);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [selectorsReady, setSelectorsReady] = useState(false);
-  const observerRef = useRef<IntersectionObserver | null>(null);
-  const loadingRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+interface Category {
+  name: string;
+  type: 'movie' | 'tv';
+  query: string;
+}
 
-  // 用于存储最新参数值的 refs
-  const currentParamsRef = useRef({
-    type: '',
-    primarySelection: '',
-    secondarySelection: '',
-    multiLevelSelection: {} as Record<string, string>,
-    selectedWeekday: '',
-    currentPage: 0,
-  });
+const RANKS = [
+  { value: 'netflix', label: 'Netflix' },
+  { value: 'tmdb', label: 'TMDB 熱門' },
+];
 
-  const type = searchParams.get('type') || 'movie';
+/** 每一類有哪些分頁，第一個是打開時看到的 */
+const KINDS: Record<
+  string,
+  { title: string; tabs: { value: string; label: string }[] }
+> = {
+  movie: {
+    title: '電影',
+    tabs: [
+      { value: 'hot', label: '熱門' },
+      ...RANKS,
+      { value: 'new', label: '最新' },
+      { value: 'top', label: '高分' },
+      { value: 'rare', label: '冷門好片' },
+      { value: 'all', label: '全部電影' },
+    ],
+  },
+  tv: {
+    title: '劇集',
+    tabs: [
+      { value: 'hot', label: '熱門' },
+      ...RANKS,
+      { value: 'all', label: '全部劇集' },
+    ],
+  },
+  anime: {
+    title: '動漫',
+    tabs: [
+      { value: 'day', label: '每日更新' },
+      { value: 'week', label: '時刻表' },
+      { value: 'series', label: '番劇' },
+      { value: 'film', label: '劇場版' },
+    ],
+  },
+  show: {
+    title: '綜藝',
+    tabs: [
+      { value: 'hot', label: '熱門' },
+      { value: 'all', label: '全部綜藝' },
+    ],
+  },
+  custom: { title: '自訂片單', tabs: [] },
+};
 
-  // 获取 runtimeConfig 中的自定义分类数据
-  const [customCategories, setCustomCategories] = useState<
-    Array<{ name: string; type: 'movie' | 'tv'; query: string }>
-  >([]);
+/** 豆瓣的電影榜單叫什麼 */
+const MOVIE_LISTS: Record<string, string> = {
+  hot: '热门',
+  new: '最新',
+  top: '豆瓣高分',
+  rare: '冷门佳片',
+};
 
-  // 选择器状态 - 完全独立，不依赖URL参数
-  const [primarySelection, setPrimarySelection] = useState<string>(() => {
-    if (type === 'movie') return '热门';
-    if (type === 'tv' || type === 'show') return '最近热门';
-    if (type === 'anime') return '每日放送';
-    return '';
-  });
-  const [secondarySelection, setSecondarySelection] = useState<string>(() => {
-    if (type === 'movie') return '全部';
-    if (type === 'tv') return 'tv';
-    if (type === 'show') return 'show';
-    return '全部';
-  });
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const SIZE = 25;
 
-  // MultiLevelSelector 状态
-  const [multiLevelValues, setMultiLevelValues] = useState<
-    Record<string, string>
-  >({
-    type: 'all',
-    region: 'all',
-    year: 'all',
-    platform: 'all',
-    label: 'all',
-    sort: 'T',
-  });
+type FilmPage = DoubanResult & Partial<NetflixTop10Result>;
 
-  // 星期选择器状态 - 默认选中今天
-  const getTodayWeekday = (): string => {
-    const today = new Date().getDay();
-    // getDay() 返回 0-6，0 是周日，1-6 是周一到周六
-    const weekdayMap = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    return weekdayMap[today];
+interface Films {
+  key: string;
+  items: DoubanItem[];
+  page: number;
+  /** 最後一次拿到的整份回應 */
+  last?: FilmPage;
+  /** 後面還有 */
+  more: boolean;
+  busy: boolean;
+  failed: boolean;
+}
+
+/** 片單。key 換了就重來，more() 接著載下一頁；paged 是 false 就只有一頁 */
+const useFilms = (
+  key: string,
+  load: ((page: number) => Promise<FilmPage>) | null,
+  paged: boolean
+) => {
+  const fresh: Films = {
+    key,
+    items: [],
+    page: 0,
+    more: false,
+    busy: true,
+    failed: false,
   };
+  const [films, setFilms] = useState(fresh);
+  const latest = useRef({ key, load, fresh, paged });
+  latest.current = { key, load, fresh, paged };
 
-  const [selectedWeekday, setSelectedWeekday] = useState<string>(() => {
-    if (type === 'anime') {
-      return getTodayWeekday();
-    }
-    return '';
-  });
-
-  // 官方周榜可选周次，只驱动下拉；不进 snapshot 比对（它不是请求参数）
-  const [netflixWeeks, setNetflixWeeks] = useState<string[]>([]);
-  // 实际有资料的地区，驱动地区下拉收敛；各国榜没抓成时只剩两个全球榜
-  const [netflixRegions, setNetflixRegions] = useState<string[]>([]);
-  // 冷启动：后端正在背景抓取官方榜，空清单不是「没有内容」而是「还没好」
-  const [netflixPending, setNetflixPending] = useState(false);
-
-  // 由 primary/secondary 直接推导，不新增 state
-  const isNetflixOfficial =
-    primarySelection === NETFLIX_PRIMARY &&
-    (type === 'movie' || type === 'tv') &&
-    parseNetflixSecondary(secondarySelection).source ===
-      NETFLIX_SOURCE_OFFICIAL;
-
-  // 每日放送视图模式：grid(卡片) / schedule(时刻表)
-  const [viewMode, setViewMode] = useState<'grid' | 'schedule'>('grid');
-  const isScheduleView =
-    type === 'anime' &&
-    primarySelection === '每日放送' &&
-    viewMode === 'schedule';
-
-  // 获取自定义分类数据
-  useEffect(() => {
-    const runtimeConfig = (window as any).RUNTIME_CONFIG;
-    if (runtimeConfig?.CUSTOM_CATEGORIES?.length > 0) {
-      setCustomCategories(runtimeConfig.CUSTOM_CATEGORIES);
-    }
-  }, []);
-
-  // 站点是否配置了 TMDB API Key（控制 TMDB 热门入口显隐）
-  const [tmdbEnabled, setTmdbEnabled] = useState(false);
-  useEffect(() => {
-    fetch('/api/server-config')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setTmdbEnabled(Boolean(data?.TMDBEnabled)))
-      .catch(() => setTmdbEnabled(false));
-  }, []);
-
-  // 同步最新参数值到 ref
-  useEffect(() => {
-    currentParamsRef.current = {
-      type,
-      primarySelection,
-      secondarySelection,
-      multiLevelSelection: multiLevelValues,
-      selectedWeekday,
-      currentPage,
-    };
-  }, [
-    type,
-    primarySelection,
-    secondarySelection,
-    multiLevelValues,
-    selectedWeekday,
-    currentPage,
-  ]);
-
-  // 初始化时标记选择器为准备好状态
-  useEffect(() => {
-    // 短暂延迟确保初始状态设置完成
-    const timer = setTimeout(() => {
-      setSelectorsReady(true);
-    }, 50);
-
-    return () => clearTimeout(timer);
-  }, []); // 只在组件挂载时执行一次
-
-  // type变化时立即重置selectorsReady（最高优先级）
-  useEffect(() => {
-    setSelectorsReady(false);
-    setLoading(true); // 立即显示loading状态
-  }, [type]);
-
-  // 当type变化时重置选择器状态
-  useEffect(() => {
-    if (type === 'custom' && customCategories.length > 0) {
-      // 自定义分类模式：优先选择 movie，如果没有 movie 则选择 tv
-      const types = Array.from(
-        new Set(customCategories.map((cat) => cat.type))
-      );
-      if (types.length > 0) {
-        // 优先选择 movie，如果没有 movie 则选择 tv
-        let selectedType = types[0]; // 默认选择第一个
-        if (types.includes('movie')) {
-          selectedType = 'movie';
-        } else {
-          selectedType = 'tv';
-        }
-        setPrimarySelection(selectedType);
-
-        // 设置选中类型的第一个分类的 query 作为二级选择
-        const firstCategory = customCategories.find(
-          (cat) => cat.type === selectedType
-        );
-        if (firstCategory) {
-          setSecondarySelection(firstCategory.query);
-        }
-      }
-      setSelectedWeekday(''); // 清空星期选择
-    } else {
-      // 原有逻辑
-      if (type === 'movie') {
-        setPrimarySelection('热门');
-        setSecondarySelection('全部');
-        setSelectedWeekday(''); // 清空星期选择
-      } else if (type === 'tv') {
-        setPrimarySelection('最近热门');
-        setSecondarySelection('tv');
-        setSelectedWeekday(''); // 清空星期选择
-      } else if (type === 'show') {
-        setPrimarySelection('最近热门');
-        setSecondarySelection('show');
-        setSelectedWeekday(''); // 清空星期选择
-      } else if (type === 'anime') {
-        setPrimarySelection('每日放送');
-        setSecondarySelection('全部');
-        setSelectedWeekday(getTodayWeekday()); // 默认选中今天
-      } else {
-        setPrimarySelection('');
-        setSecondarySelection('全部');
-        setSelectedWeekday(''); // 清空星期选择
-      }
-    }
-
-    // 清空 MultiLevelSelector 状态
-    setMultiLevelValues({
-      type: 'all',
-      region: 'all',
-      year: 'all',
-      platform: 'all',
-      label: 'all',
-      sort: 'T',
-    });
-
-    // 使用短暂延迟确保状态更新完成后标记选择器准备好
-    const timer = setTimeout(() => {
-      setSelectorsReady(true);
-    }, 50);
-
-    return () => clearTimeout(timer);
-  }, [type, customCategories]);
-
-  // 生成骨架屏数据
-  const skeletonData = Array.from({ length: 25 }, (_, index) => index);
-
-  // 参数快照比较函数
-  const isSnapshotEqual = useCallback(
-    (
-      snapshot1: {
-        type: string;
-        primarySelection: string;
-        secondarySelection: string;
-        multiLevelSelection: Record<string, string>;
-        selectedWeekday: string;
-        currentPage: number;
-      },
-      snapshot2: {
-        type: string;
-        primarySelection: string;
-        secondarySelection: string;
-        multiLevelSelection: Record<string, string>;
-        selectedWeekday: string;
-        currentPage: number;
-      }
-    ) => {
-      return (
-        snapshot1.type === snapshot2.type &&
-        snapshot1.primarySelection === snapshot2.primarySelection &&
-        snapshot1.secondarySelection === snapshot2.secondarySelection &&
-        snapshot1.selectedWeekday === snapshot2.selectedWeekday &&
-        snapshot1.currentPage === snapshot2.currentPage &&
-        JSON.stringify(snapshot1.multiLevelSelection) ===
-          JSON.stringify(snapshot2.multiLevelSelection)
-      );
-    },
-    []
-  );
-
-  // 生成API请求参数的辅助函数
-  const getRequestParams = useCallback(
-    (pageStart: number) => {
-      // 当type为tv或show时，kind统一为'tv'，category使用type本身
-      if (type === 'tv' || type === 'show') {
-        return {
-          kind: 'tv' as const,
-          category: type,
-          type: secondarySelection,
-          pageLimit: 25,
-          pageStart,
-        };
-      }
-
-      // 电影类型保持原逻辑
-      return {
-        kind: type as 'tv' | 'movie',
-        category: primarySelection,
-        type: secondarySelection,
-        pageLimit: 25,
-        pageStart,
-      };
-    },
-    [type, primarySelection, secondarySelection]
-  );
-
-  // 防抖的数据加载函数
-  const loadInitialData = useCallback(async () => {
-    // 创建当前参数的快照
-    const requestSnapshot = {
-      type,
-      primarySelection,
-      secondarySelection,
-      multiLevelSelection: multiLevelValues,
-      selectedWeekday,
-      currentPage: 0,
-    };
-
+  const run = useCallback(async (page: number) => {
+    const now = latest.current;
+    if (!now.load) return;
+    setFilms((old) => (page ? { ...old, busy: true, failed: false } : now.fresh));
+    let next: Partial<Films> = { failed: true };
     try {
-      setLoading(true);
-      setLoadError('');
-      // 确保在加载初始数据时重置页面状态
-      setDoubanData([]);
-      setCurrentPage(0);
-      setHasMore(true);
-      setIsLoadingMore(false);
-
-      let data: DoubanResult;
-
-      if (type === 'custom') {
-        // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
-        const selectedCategory = customCategories.find(
-          (cat) =>
-            cat.type === primarySelection && cat.query === secondarySelection
-        );
-
-        if (selectedCategory) {
-          data = await getDoubanList({
-            tag: selectedCategory.query,
-            type: selectedCategory.type,
-            pageLimit: 25,
-            pageStart: 0,
-          });
-        } else {
-          throw new Error('没有找到对应的分类');
-        }
-      } else if (type === 'anime' && primarySelection === '每日放送') {
-        const calendarData = await Promise.race([
-          GetBangumiCalendarData(),
-          new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error('Bangumi calendar 请求超时')),
-              8000
-            )
-          ),
-        ]);
-        const weekdayData = calendarData.find(
-          (item) => item.weekday.en === selectedWeekday
-        );
-        if (weekdayData) {
-          data = {
-            code: 200,
-            message: 'success',
-            list: weekdayData.items
-              .filter((item) => item.images) // 过滤掉没有图片的
-              .map((item) => ({
-                id: item.id?.toString() || '',
-                title: item.name_cn || item.name,
-                poster:
-                  item.images.common ||
-                  item.images.medium ||
-                  item.images.small ||
-                  item.images.grid ||
-                  item.images.large ||
-                  '',
-                rate: item.rating?.score?.toFixed(1) || '',
-                year: item.air_date?.split('-')?.[0] || '',
-              })),
-          };
-        } else {
-          throw new Error('没有找到对应的日期');
-        }
-      } else if (type === 'anime') {
-        data = await getDoubanRecommends({
-          kind: primarySelection === '番剧' ? 'tv' : 'movie',
-          pageLimit: 25,
-          pageStart: 0,
-          category: '动画',
-          format: primarySelection === '番剧' ? '电视剧' : '',
-          region: multiLevelValues.region
-            ? (multiLevelValues.region as string)
-            : '',
-          year: multiLevelValues.year ? (multiLevelValues.year as string) : '',
-          platform: multiLevelValues.platform
-            ? (multiLevelValues.platform as string)
-            : '',
-          sort: multiLevelValues.sort ? (multiLevelValues.sort as string) : '',
-          label: multiLevelValues.label
-            ? (multiLevelValues.label as string)
-            : '',
-        });
-      } else if (
-        primarySelection === TMDB_HOT_PRIMARY &&
-        (type === 'movie' || type === 'tv')
-      ) {
-        data = await fetchTMDBHot({
-          kind: type,
-          window: secondarySelection === 'week' ? 'week' : 'day',
-          pageLimit: 25,
-          pageStart: 0,
-        });
-      } else if (
-        primarySelection === NETFLIX_PRIMARY &&
-        (type === 'movie' || type === 'tv')
-      ) {
-        const { source, region, week } =
-          parseNetflixSecondary(secondarySelection);
-        if (source === NETFLIX_SOURCE_OFFICIAL) {
-          const res = await fetchNetflixTop10({
-            region,
-            kind: type === 'tv' ? 'tv' : 'films',
-            week,
-          });
-          // 周次/地区清单只驱动下拉，过期回应覆盖它无害
-          if (res.weeks.length > 0) setNetflixWeeks(res.weeks);
-          if (res.regions && res.regions.length > 0) {
-            setNetflixRegions(res.regions);
-            // 各国榜没抓成时地区选单会收缩，但已选中的地区还留在 secondarySelection，
-            // 画面看起来切到全球榜、请求仍送旧地区并回空。改选第一个可用地区重新载入。
-            if (!res.regions.includes(region)) {
-              setSecondarySelection(
-                buildNetflixSecondary(source, res.regions[0], '')
-              );
-              return;
-            }
-          }
-          setNetflixPending(Boolean(res.pending));
-          data = res;
-        } else {
-          data = await getDoubanRecommends({
-            ...(type === 'tv'
-              ? NETFLIX_TV_RECOMMEND_PARAMS
-              : NETFLIX_MOVIE_RECOMMEND_PARAMS),
-            pageLimit: 25,
-            pageStart: 0,
-          });
-        }
-      } else if (primarySelection === '全部') {
-        data = await getDoubanRecommends({
-          kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
-          pageLimit: 25,
-          pageStart: 0, // 初始数据加载始终从第一页开始
-          category: multiLevelValues.type
-            ? (multiLevelValues.type as string)
-            : '',
-          format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
-          region: multiLevelValues.region
-            ? (multiLevelValues.region as string)
-            : '',
-          year: multiLevelValues.year ? (multiLevelValues.year as string) : '',
-          platform: multiLevelValues.platform
-            ? (multiLevelValues.platform as string)
-            : '',
-          sort: multiLevelValues.sort ? (multiLevelValues.sort as string) : '',
-          label: multiLevelValues.label
-            ? (multiLevelValues.label as string)
-            : '',
-        });
-      } else {
-        data = await getDoubanCategories(getRequestParams(0));
-      }
-
-      if (data.code === 200) {
-        // 检查参数是否仍然一致，如果一致才设置数据
-        // 使用 ref 获取最新的当前值
-        const currentSnapshot = { ...currentParamsRef.current };
-
-        if (isSnapshotEqual(requestSnapshot, currentSnapshot)) {
-          setDoubanData(data.list);
-          // 官方周榜固定 10 条无分页：直接收敛，否则 hasMore 会短暂为 true，
-          // 触发一次首屏预取的空转与转圈闪烁
-          setHasMore(!isNetflixOfficial && data.list.length !== 0);
-          setLoadError('');
-          setLoading(false);
-        } else {
-          console.log('参数不一致，不执行任何操作，避免设置过期数据');
-        }
-        // 如果参数不一致，不执行任何操作，避免设置过期数据
-      } else {
-        throw new Error(data.message || '获取数据失败');
-      }
-    } catch (err) {
-      console.error(err);
-      // 与 success path 一致做快照比对：过期请求的失败不应覆盖新选择的状态
-      if (isSnapshotEqual(requestSnapshot, { ...currentParamsRef.current })) {
-        setLoadError(
-          type === 'anime' && primarySelection === '每日放送'
-            ? 'Bangumi 暂时无法读取，请稍后再试。'
-            : '内容加载失败，请稍后再试。'
-        );
-        setLoading(false); // 发生错误时总是停止loading状态
-      }
+      const last = await now.load(page);
+      if (last.code !== 200) throw new Error(last.message);
+      next = { page, last, more: now.paged && last.list.length > 0 };
+    } catch (error) {
+      console.error('讀不到片單:', error);
     }
-  }, [
-    type,
-    primarySelection,
-    secondarySelection,
-    multiLevelValues,
-    selectedWeekday,
-    getRequestParams,
-    customCategories,
-  ]);
-
-  // 只在选择器准备好后才加载数据
-  useEffect(() => {
-    // 只有在选择器准备好时才开始加载
-    if (!selectorsReady || isScheduleView) {
-      return;
-    }
-
-    // 清除之前的防抖定时器
-    if (debounceTimeoutRef.current) {
-      clearTimeout(debounceTimeoutRef.current);
-    }
-
-    // 使用防抖机制加载数据，避免连续状态更新触发多次请求
-    debounceTimeoutRef.current = setTimeout(() => {
-      loadInitialData();
-    }, 100); // 100ms 防抖延迟
-
-    // 清理函数
-    return () => {
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current);
-      }
-    };
-  }, [
-    selectorsReady,
-    isScheduleView,
-    type,
-    primarySelection,
-    secondarySelection,
-    multiLevelValues,
-    selectedWeekday,
-    loadInitialData,
-  ]);
-
-  // 单独处理 currentPage 变化（加载更多）
-  useEffect(() => {
-    if (currentPage > 0) {
-      const fetchMoreData = async () => {
-        // 创建当前参数的快照
-        const requestSnapshot = {
-          type,
-          primarySelection,
-          secondarySelection,
-          multiLevelSelection: multiLevelValues,
-          selectedWeekday,
-          currentPage,
-        };
-
-        try {
-          setIsLoadingMore(true);
-
-          let data: DoubanResult;
-          if (type === 'custom') {
-            // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
-            const selectedCategory = customCategories.find(
-              (cat) =>
-                cat.type === primarySelection &&
-                cat.query === secondarySelection
-            );
-
-            if (selectedCategory) {
-              data = await getDoubanList({
-                tag: selectedCategory.query,
-                type: selectedCategory.type,
-                pageLimit: 25,
-                pageStart: currentPage * 25,
-              });
-            } else {
-              throw new Error('没有找到对应的分类');
-            }
-          } else if (type === 'anime' && primarySelection === '每日放送') {
-            // 每日放送模式下，不进行数据请求，返回空数据
-            data = {
-              code: 200,
-              message: 'success',
-              list: [],
-            };
-          } else if (type === 'anime') {
-            data = await getDoubanRecommends({
-              kind: primarySelection === '番剧' ? 'tv' : 'movie',
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-              category: '动画',
-              format: primarySelection === '番剧' ? '电视剧' : '',
-              region: multiLevelValues.region
-                ? (multiLevelValues.region as string)
-                : '',
-              year: multiLevelValues.year
-                ? (multiLevelValues.year as string)
-                : '',
-              platform: multiLevelValues.platform
-                ? (multiLevelValues.platform as string)
-                : '',
-              sort: multiLevelValues.sort
-                ? (multiLevelValues.sort as string)
-                : '',
-              label: multiLevelValues.label
-                ? (multiLevelValues.label as string)
-                : '',
-            });
-          } else if (
-            primarySelection === TMDB_HOT_PRIMARY &&
-            (type === 'movie' || type === 'tv')
-          ) {
-            data = await fetchTMDBHot({
-              kind: type,
-              window: secondarySelection === 'week' ? 'week' : 'day',
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-            });
-          } else if (
-            primarySelection === NETFLIX_PRIMARY &&
-            (type === 'movie' || type === 'tv')
-          ) {
-            const { source } = parseNetflixSecondary(secondarySelection);
-            data =
-              source === NETFLIX_SOURCE_OFFICIAL
-                ? // 官方周榜固定 10 条无分页：与 anime「每日放送」一样回空清单，
-                  // 让下面的 setHasMore(list.length !== 0) 自然收敛成 false
-                  { code: 200, message: 'success', list: [] }
-                : await getDoubanRecommends({
-                    ...(type === 'tv'
-                      ? NETFLIX_TV_RECOMMEND_PARAMS
-                      : NETFLIX_MOVIE_RECOMMEND_PARAMS),
-                    pageLimit: 25,
-                    pageStart: currentPage * 25,
-                  });
-          } else if (primarySelection === '全部') {
-            data = await getDoubanRecommends({
-              kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-              category: multiLevelValues.type
-                ? (multiLevelValues.type as string)
-                : '',
-              format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
-              region: multiLevelValues.region
-                ? (multiLevelValues.region as string)
-                : '',
-              year: multiLevelValues.year
-                ? (multiLevelValues.year as string)
-                : '',
-              platform: multiLevelValues.platform
-                ? (multiLevelValues.platform as string)
-                : '',
-              sort: multiLevelValues.sort
-                ? (multiLevelValues.sort as string)
-                : '',
-              label: multiLevelValues.label
-                ? (multiLevelValues.label as string)
-                : '',
-            });
-          } else {
-            data = await getDoubanCategories(
-              getRequestParams(currentPage * 25)
-            );
-          }
-
-          if (data.code === 200) {
-            // 检查参数是否仍然一致，如果一致才设置数据
-            // 使用 ref 获取最新的当前值
-            const currentSnapshot = { ...currentParamsRef.current };
-
-            if (isSnapshotEqual(requestSnapshot, currentSnapshot)) {
-              setDoubanData((prev) => [...prev, ...data.list]);
-              setHasMore(data.list.length !== 0);
-            } else {
-              console.log('参数不一致，不执行任何操作，避免设置过期数据');
-            }
-          } else {
-            throw new Error(data.message || '获取数据失败');
-          }
-        } catch (err) {
-          console.error(err);
-        } finally {
-          setIsLoadingMore(false);
-        }
-      };
-
-      fetchMoreData();
-    }
-  }, [
-    currentPage,
-    type,
-    primarySelection,
-    secondarySelection,
-    customCategories,
-    multiLevelValues,
-    selectedWeekday,
-  ]);
-
-  // 设置滚动监听
-  useEffect(() => {
-    // 如果没有更多数据或正在加载，则不设置监听
-    if (!hasMore || isLoadingMore || loading) {
-      return;
-    }
-
-    // 确保 loadingRef 存在
-    if (!loadingRef.current) {
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && hasMore && !isLoadingMore) {
-          setCurrentPage((prev) => prev + 1);
-        }
-      },
-      { threshold: 0.1 }
-    );
-
-    observer.observe(loadingRef.current);
-    observerRef.current = observer;
-
-    return () => {
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-      }
-    };
-  }, [hasMore, isLoadingMore, loading]);
-
-  // 首屏如果未被撑满，仅在第一页时额外请求一次下一页
-  useEffect(() => {
-    if (
-      loading ||
-      !selectorsReady ||
-      isLoadingMore ||
-      !hasMore ||
-      doubanData.length === 0 ||
-      currentPage !== 0
-    ) {
-      return;
-    }
-
-    const rafId = window.requestAnimationFrame(() => {
-      const contentEl = contentRef.current;
-      if (!contentEl) return;
-
-      const rect = contentEl.getBoundingClientRect();
-      const preloadThreshold = window.innerHeight + 120;
-
-      if (rect.bottom < preloadThreshold) {
-        setCurrentPage(1);
-      }
-    });
-
-    return () => window.cancelAnimationFrame(rafId);
-  }, [loading, selectorsReady, isLoadingMore, hasMore, doubanData.length, currentPage]);
-
-  // 处理选择器变化
-  const handlePrimaryChange = useCallback(
-    (value: string) => {
-      // 只有当值真正改变时才设置loading状态
-      if (value !== primarySelection) {
-        setLoading(true);
-        // 立即重置页面状态，防止基于旧状态的请求
-        setCurrentPage(0);
-        setDoubanData([]);
-        setHasMore(true);
-        setIsLoadingMore(false);
-
-        // 清空 MultiLevelSelector 状态
-        setMultiLevelValues({
-          type: 'all',
-          region: 'all',
-          year: 'all',
-          platform: 'all',
-          label: 'all',
-          sort: 'T',
-        });
-
-        // 如果是自定义分类模式，同时更新一级和二级选择器
-        if (type === 'custom' && customCategories.length > 0) {
-          const firstCategory = customCategories.find(
-            (cat) => cat.type === value
-          );
-          if (firstCategory) {
-            // 批量更新状态，避免多次触发数据加载
-            setPrimarySelection(value);
-            setSecondarySelection(firstCategory.query);
-          } else {
-            setPrimarySelection(value);
-          }
-        } else {
-          // 电视剧和综艺切换到"最近热门"时，重置二级分类为第一个选项
-          if ((type === 'tv' || type === 'show') && value === '最近热门') {
-            setPrimarySelection(value);
-            if (type === 'tv') {
-              setSecondarySelection('tv');
-            } else if (type === 'show') {
-              setSecondarySelection('show');
-            }
-          } else if (value === TMDB_HOT_PRIMARY) {
-            // 进入 TMDB 热门：二级切为时间窗默认值
-            setPrimarySelection(value);
-            setSecondarySelection('day');
-          } else if (value === NETFLIX_PRIMARY) {
-            // 进入 Netflix：二级切为资料源默认值（保持现状 = 豆瓣近期热度）
-            setPrimarySelection(value);
-            setSecondarySelection(NETFLIX_SOURCE_DOUBAN);
-          } else if (
-            primarySelection === TMDB_HOT_PRIMARY ||
-            primarySelection === NETFLIX_PRIMARY
-          ) {
-            // 离开 TMDB/Netflix：二级恢复该类型的默认值，否则残留的
-            // day / official-top10:TW: 会被 getRequestParams 当成豆瓣分类的 type 送出去
-            setPrimarySelection(value);
-            setSecondarySelection(type === 'tv' ? 'tv' : '全部');
-          } else {
-            setPrimarySelection(value);
-          }
-
-          // 动漫类型：切换到"每日放送"时设置当天，切换到其他分类时清空星期选择
-          if (type === 'anime') {
-            if (value === '每日放送') {
-              setSelectedWeekday(getTodayWeekday());
-            } else {
-              setSelectedWeekday('');
-            }
-          }
-        }
-      }
-    },
-    [primarySelection, type, customCategories]
-  );
-
-  const handleSecondaryChange = useCallback(
-    (value: string) => {
-      // 只有当值真正改变时才设置loading状态
-      if (value !== secondarySelection) {
-        setLoading(true);
-        // 立即重置页面状态，防止基于旧状态的请求
-        setCurrentPage(0);
-        setDoubanData([]);
-        setHasMore(true);
-        setIsLoadingMore(false);
-        setSecondarySelection(value);
-      }
-    },
-    [secondarySelection]
-  );
-
-  const handleMultiLevelChange = useCallback(
-    (values: Record<string, string>) => {
-      // 比较两个对象是否相同，忽略顺序
-      const isEqual = (
-        obj1: Record<string, string>,
-        obj2: Record<string, string>
-      ) => {
-        const keys1 = Object.keys(obj1).sort();
-        const keys2 = Object.keys(obj2).sort();
-
-        if (keys1.length !== keys2.length) return false;
-
-        return keys1.every((key) => obj1[key] === obj2[key]);
-      };
-
-      // 如果相同，则不设置loading状态
-      if (isEqual(values, multiLevelValues)) {
-        return;
-      }
-
-      setLoading(true);
-      // 立即重置页面状态，防止基于旧状态的请求
-      setCurrentPage(0);
-      setDoubanData([]);
-      setHasMore(true);
-      setIsLoadingMore(false);
-      setMultiLevelValues(values);
-    },
-    [multiLevelValues]
-  );
-
-  const handleWeekdayChange = useCallback((weekday: string) => {
-    setSelectedWeekday(weekday);
+    // 等的時候換了條件，這份就不要了
+    if (latest.current.key !== now.key) return;
+    setFilms(({ items }) => ({
+      ...now.fresh,
+      page,
+      ...next,
+      items: [...(page ? items : []), ...(next.last?.list ?? [])],
+      busy: false,
+    }));
   }, []);
 
-  const getPageTitle = () => {
-    // 根据 type 生成标题
-    return type === 'movie'
-      ? '电影'
-      : type === 'tv'
-      ? '电视剧'
-      : type === 'anime'
-      ? '动漫'
-      : type === 'show'
-      ? '综艺'
-      : '自定义';
+  const ready = Boolean(load);
+  useEffect(() => {
+    if (ready) void run(0);
+  }, [key, ready, run]);
+
+  const now = films.key === key ? films : fresh;
+  return {
+    ...now,
+    reload: () => void run(0),
+    more: () => void run(now.page + (now.failed ? 0 : 1)),
+    hasMore: now.more,
+  };
+};
+
+/** 捲到快看到它就叫一次 */
+function Reach({ onReach }: { onReach: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const latest = useRef(onReach);
+  latest.current = onReach;
+  useEffect(() => {
+    if (!ref.current) return undefined;
+    const watch = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        watch.disconnect();
+        latest.current();
+      },
+      // 捲動的是 body，不是視窗
+      { root: document.body, rootMargin: '0px 0px 800px' }
+    );
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, []);
+  return <div ref={ref} />;
+}
+
+/** 捲過兩個畫面才出現 */
+function ToTop() {
+  const [far, setFar] = useState(false);
+  useEffect(() => {
+    const { body } = document;
+    const check = () => setFar(body.scrollTop > 2 * window.innerHeight);
+    body.addEventListener('scroll', check, { passive: true });
+    return () => body.removeEventListener('scroll', check);
+  }, []);
+  return far ? (
+    <div className='ui-fa-up'>
+      <Btn
+        sm
+        icon={ArrowUp}
+        onClick={() => document.body.scrollTo({ top: 0, behavior: 'smooth' })}
+      >
+        回到最上面
+      </Btn>
+    </div>
+  ) : null;
+}
+
+/** 哪一天更新哪些動漫，沒有封面的不列 */
+const loadDay = async (day: string): Promise<FilmPage> => {
+  const calendar = await Promise.race([
+    GetBangumiCalendarData(),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('Bangumi 太久沒回應')), 8000);
+    }),
+  ]);
+  const found = calendar.find(({ weekday }) => weekday.en === day);
+  if (!found) throw new Error(`Bangumi 沒有 ${day}`);
+  return {
+    code: 200,
+    message: '',
+    list: found.items
+      .filter(({ images }) => images)
+      .map(({ id, name, name_cn: title, images, rating, air_date: aired }) => ({
+        id: String(id ?? ''),
+        title: title || name,
+        poster:
+          images.common ||
+          images.medium ||
+          images.small ||
+          images.grid ||
+          images.large ||
+          '',
+        rate: rating?.score?.toFixed(1) || '',
+        year: aired?.split('-')[0] || '',
+      })),
+  };
+};
+
+function Category() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const { tmdb } = useSite().features;
+  // 今天星期幾、站長排的片單，要到瀏覽器裡才知道
+  const [client, setClient] = useState<{ today: number; custom: Category[] }>();
+  useEffect(() => {
+    setClient({
+      today: (new Date().getDay() + 6) % 7,
+      custom: window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES ?? [],
+    });
+  }, []);
+  const [filtering, setFiltering] = useState(false);
+  const [chart, setChart] = useState<Partial<NetflixTop10Result>>({});
+
+  const type = params.get('type') ?? '';
+  const kind = type in KINDS ? type : 'movie';
+  const { title } = KINDS[kind];
+  const custom = client?.custom ?? [];
+  const tabs =
+    kind === 'custom'
+      ? custom.map(({ name, query, type: shape }, index) => ({
+          value: String(index),
+          label:
+            custom.filter((other) => other.name === name).length > 1
+              ? `${name || query}（${shape === 'movie' ? '電影' : '劇集'}）`
+              : name || query,
+        }))
+      : KINDS[kind].tabs.filter(({ value }) => tmdb || value !== 'tmdb');
+  const first = tabs[0]?.value ?? '';
+  const asked = params.get('view');
+  const view = tabs.some(({ value }) => value === asked) ? asked ?? '' : first;
+
+  const to = (next: string, rest: Record<string, string> = {}) =>
+    `/douban?${new URLSearchParams({
+      type: kind,
+      ...(next !== first && { view: next }),
+      ...rest,
+    })}`;
+  /** 換分頁可以按返回回來；同一頁裡換條件不多記一筆 */
+  const go = (next: string, rest?: Record<string, string>) =>
+    (next === view ? router.replace : router.push)(to(next, rest), {
+      scroll: false,
+    });
+
+  /* 篩選 */
+  const set = {
+    movie: MOVIE_LISTS[view] || view === 'all' ? FILTERS.movie : undefined,
+    tv: view === 'hot' || view === 'all' ? FILTERS.tv : undefined,
+    show: FILTERS.show,
+    anime: FILTERS[view],
+  }[kind];
+  const whole = kind === 'anime' ? view : 'all';
+  const ranked = view !== whole;
+  const picks: Picks = {};
+  for (const { key } of set ? [{ key: 'only' as const }, ...set.groups] : []) {
+    const value = params.get(key);
+    if (value && (key !== 'only' || ranked)) picks[key] = value;
+  }
+  const pick = (key: PickKey, value = '') => {
+    if (key === 'only') return go(view, value ? { only: value } : {});
+    const rest = { ...picks, [key]: value };
+    delete rest.only;
+    if (!value) delete rest[key];
+    // 榜單裡按「全部類型」本來就是全部，不用換頁
+    return go(value ? whole : view, rest);
   };
 
-  const getPageDescription = () => {
-    if (isScheduleView) {
-      return '查看番剧放送时间';
+  /* 榜單 */
+  const official = view === 'netflix' && tmdb && params.get('list') !== 'douban';
+  const region = params.get('region') ?? NETFLIX_TOP10_DEFAULT_REGION;
+  const week = params.get('week') ?? '';
+  const span = params.get('span') === 'week' ? 'week' : 'day';
+  const today = client?.today ?? 0;
+  const askedDay = DAYS.indexOf(params.get('day') ?? '');
+  const day = askedDay < 0 ? today : askedDay;
+
+  const load = async (page: number): Promise<FilmPage> => {
+    const paging = { pageLimit: SIZE, pageStart: page * SIZE };
+    const shape = kind === 'movie' || view === 'film' ? 'movie' : 'tv';
+    if (view === 'day') return loadDay(DAYS[day]);
+    if (view === 'tmdb') {
+      return fetchTMDBHot({ kind: shape, window: span, ...paging });
     }
-    if (type === 'anime' && primarySelection === '每日放送') {
-      return '来自 Bangumi 番组计划的精选内容';
+    if (official) {
+      const result = await fetchNetflixTop10({
+        region,
+        kind: shape === 'tv' ? 'tv' : 'films',
+        week,
+      });
+      setChart((old) => ({
+        weeks: result.weeks.length ? result.weeks : old.weeks,
+        regions: result.regions?.length ? result.regions : old.regions,
+      }));
+      if (result.regions?.length && !result.regions.includes(region)) {
+        // 各國的榜單沒抓成時只剩全球的。換過去，這份空的不要畫出來
+        go(view, { region: result.regions[0] });
+        return new Promise(() => undefined);
+      }
+      return result;
     }
-    if (primarySelection === TMDB_HOT_PRIMARY) {
-      return '来自 TMDB 的热门内容';
+    if (view === 'netflix') {
+      return getDoubanRecommends({
+        ...(shape === 'tv'
+          ? NETFLIX_TV_RECOMMEND_PARAMS
+          : NETFLIX_MOVIE_RECOMMEND_PARAMS),
+        ...paging,
+      });
     }
-    if (primarySelection === NETFLIX_PRIMARY) {
-      return isNetflixOfficial
-        ? '来自 Netflix 官方 Top 10 周榜'
-        : '来自豆瓣的 Netflix 热门内容';
+    if (kind === 'custom') {
+      const { query, type: listType } = custom[Number(view)];
+      return getDoubanList({ tag: query, type: listType, ...paging });
     }
-    return '来自豆瓣的精选内容';
+    if (view === whole) {
+      const anime = kind === 'anime';
+      return getDoubanRecommends({
+        kind: shape,
+        category: anime ? '动画' : picks.genre ?? 'all',
+        label: (anime && picks.genre) || 'all',
+        format: { tv: '电视剧', show: '综艺', series: '电视剧' }[
+          anime ? view : kind
+        ],
+        region: picks.region ?? 'all',
+        year: picks.year ?? 'all',
+        platform: picks.platform ?? 'all',
+        sort: picks.sort ?? 'T',
+        ...paging,
+      });
+    }
+    return getDoubanCategories(
+      kind === 'movie'
+        ? {
+            kind: 'movie',
+            category: MOVIE_LISTS[view],
+            type: picks.only ?? '全部',
+            ...paging,
+          }
+        : { kind: 'tv', category: kind, type: picks.only ?? kind, ...paging }
+    );
+  };
+
+  const lists = view && view !== 'week' && client;
+  const films = useFilms(
+    `${kind} ${view} ${day} ${params}`,
+    lists ? load : null,
+    !official && view !== 'day'
+  );
+  const { items, last } = films;
+
+  // 站上還在抓官方榜單：過一會兒再問
+  const waiting = Boolean(official && last?.pending && !items.length);
+  const { reload } = films;
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = window.setTimeout(reload, 8000);
+    return () => window.clearTimeout(timer);
+  });
+
+  let from = '豆瓣';
+  if (view === 'tmdb') from = 'TMDB';
+  else if (official) from = 'Netflix 官方';
+  else if (view === 'day' || view === 'week') from = 'Bangumi';
+  const label = tabs.find(({ value }) => value === view)?.label ?? '';
+  const other = tmdb && (kind === 'movie' || kind === 'tv') && view !== 'tmdb' && (
+    <Btn href={to('tmdb')}>先看 TMDB 熱門</Btn>
+  );
+
+  const body = () => {
+    if (client && kind === 'custom' && !custom.length) {
+      return (
+        <Empty icon={SearchX} title='還沒有自訂片單'>
+          站長在後台排好之後，會出現在這裡。
+        </Empty>
+      );
+    }
+    if (view === 'week' && client) return <AnimeWeek day={day} today={today} />;
+    if (films.failed && !items.length) {
+      return (
+        <Empty
+          icon={CloudOff}
+          title={`${label === '熱門' ? `熱門${title}` : label}載不出來`}
+          acts={
+            <>
+              <Btn kind='p' icon={RefreshCw} onClick={films.reload}>
+                重新整理
+              </Btn>
+              {other}
+            </>
+          }
+        >
+          {from}現在連不上，通常等幾分鐘就好。
+        </Empty>
+      );
+    }
+    if (waiting) {
+      return (
+        <>
+          <div className='ui-fa-p'>
+            <Note title='正在拿 Netflix 官方榜單' acts={other}>
+              第一次會久一點，好了會自己出現。
+            </Note>
+          </div>
+          <Skel count={10} />
+        </>
+      );
+    }
+    if (!items.length) {
+      if (films.busy) return <Skel count={18} />;
+      const on = set ? picked(set, picks) : [];
+      const [narrow] = [...on].reverse().filter(({ key }) => key !== 'sort');
+      return (
+        <Empty
+          icon={SearchX}
+          title={
+            on.length
+              ? `沒有同時符合這些條件的${set?.name}`
+              : '這裡現在沒有片'
+          }
+          acts={
+            narrow && (
+              <>
+                <Btn kind='p' onClick={() => pick(narrow.key)}>
+                  拿掉「{narrow.label}」
+                </Btn>
+                {on.length > 1 && (
+                  <Btn onClick={() => go(view)}>清除全部條件</Btn>
+                )}
+              </>
+            )
+          }
+        >
+          {narrow
+            ? `拿掉「${narrow.label}」再看看。`
+            : '換一個分頁，或晚一點再來。'}
+        </Empty>
+      );
+    }
+    const tmdbCard = view === 'tmdb' || official;
+    return (
+      <>
+        <div className='ui-grid'>
+          {items.map((item, index) => (
+            <VideoCard
+              key={`${item.title}-${index}`}
+              from={tmdbCard ? 'tmdb' : 'douban'}
+              rank={official ? item.rank : undefined}
+              title={item.title}
+              query={item.query}
+              poster={item.poster}
+              douban_id={tmdbCard ? undefined : Number(item.id)}
+              // 官方榜單有對不到的片，編號是空的
+              tmdb_id={(tmdbCard && Number(item.id)) || undefined}
+              rate={item.rate}
+              year={item.year}
+              // 電影一定要對到電影；劇集在來源那邊標得亂，不限
+              type={kind === 'movie' ? 'movie' : tmdbCard ? 'tv' : ''}
+              isBangumi={view === 'day'}
+              isAnime={kind === 'anime'}
+            />
+          ))}
+        </div>
+        {films.failed ? (
+          <p className='ui-fa-end'>
+            後面的載不出來
+            <Btn sm onClick={films.more}>
+              再試一次
+            </Btn>
+          </p>
+        ) : (
+          <p className='ui-fa-end' role='status'>
+            {films.busy && <LoaderCircle className='ui-ic' aria-hidden />}
+            <span>
+              {official && last?.week
+                ? `${netflixWeekLabel(last.week)}的前 10 名，每週二更新`
+                : films.hasMore
+                ? '往下捲會接著載入'
+                : '都在這裡了'}
+            </span>
+            <span>資料來自{from}</span>
+          </p>
+        )}
+        {films.hasMore && !films.busy && !films.failed && (
+          <Reach key={items.length} onReach={films.more} />
+        )}
+        <ToTop />
+      </>
+    );
   };
 
   return (
-    <PageLayout>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible'>
-        {/* 页面标题和选择器 */}
-        <div className='mb-6 sm:mb-8 space-y-4 sm:space-y-6'>
-          {/* 页面标题 */}
-          <div>
-            <h1 className='text-2xl sm:text-3xl font-bold text-gray-800 mb-1 sm:mb-2 dark:text-gray-200'>
-              {getPageTitle()}
-            </h1>
-            <p className='text-sm sm:text-base text-gray-600 dark:text-gray-400'>
-              {getPageDescription()}
-            </p>
-          </div>
-
-          {/* 选择器组件 */}
-          {type !== 'custom' ? (
-            <div className='bg-white/60 dark:bg-gray-800/40 rounded-2xl p-4 sm:p-6 border border-gray-200/30 dark:border-gray-700/30 backdrop-blur-sm'>
-              <DoubanSelector
-                type={type as 'movie' | 'tv' | 'show' | 'anime'}
-                primarySelection={primarySelection}
-                secondarySelection={secondarySelection}
-                showTmdbHot={tmdbEnabled && (type === 'movie' || type === 'tv')}
-                netflixWeeks={netflixWeeks}
-                netflixRegions={netflixRegions}
-                onPrimaryChange={handlePrimaryChange}
-                onSecondaryChange={handleSecondaryChange}
-                onMultiLevelChange={handleMultiLevelChange}
-                onWeekdayChange={handleWeekdayChange}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-              />
-            </div>
-          ) : (
-            <div className='bg-white/60 dark:bg-gray-800/40 rounded-2xl p-4 sm:p-6 border border-gray-200/30 dark:border-gray-700/30 backdrop-blur-sm'>
-              <DoubanCustomSelector
-                customCategories={customCategories}
-                primarySelection={primarySelection}
-                secondarySelection={secondarySelection}
-                onPrimaryChange={handlePrimaryChange}
-                onSecondaryChange={handleSecondaryChange}
-              />
-            </div>
-          )}
+    <PageLayout
+      title={title}
+      back={kind === 'custom' ? '/more' : undefined}
+      zone={
+        <div className='ui-fa-z'>
+          <Zone
+            title={title}
+            tabs={
+              tabs.length > 0 && (
+                <Tabs
+                  className='ui-ztabs'
+                  label={title}
+                  value={view}
+                  items={tabs.map((tab) => ({ ...tab, href: to(tab.value) }))}
+                />
+              )
+            }
+            right={
+              set && (
+                <span className='ui-only-m'>
+                  <Btn
+                    icon={SlidersHorizontal}
+                    onClick={() => setFiltering(true)}
+                  >
+                    篩選
+                  </Btn>
+                </span>
+              )
+            }
+          />
         </div>
-
-        {/* 内容展示区域 */}
-        <div ref={contentRef} className='max-w-[95%] mx-auto mt-8 overflow-visible'>
-          {/* 时刻表视图（每日放送） */}
-          {isScheduleView ? (
-            <BangumiScheduleTimeline weekday={selectedWeekday} />
-          ) : loadError && !loading ? (
-            <div className='rounded-2xl border border-yellow-500/30 bg-yellow-500/10 px-5 py-4 text-sm text-yellow-700 dark:text-yellow-200'>
-              {loadError}
-            </div>
-          ) : (
-            /* 内容网格 */
-            <div className='justify-start grid grid-cols-3 gap-x-2 gap-y-12 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-x-8 sm:gap-y-20'>
-              {loading || !selectorsReady
-                ? // 显示骨架屏
-                  skeletonData.map((index) => (
-                    <DoubanCardSkeleton key={index} />
-                  ))
-                : // 显示实际数据
-                  doubanData.map((item, index) => {
-                    // Netflix 官方周榜的条目同样来自 TMDB，走与 TMDB 热门一致的卡片路径
-                    const useTmdbCard =
-                      primarySelection === TMDB_HOT_PRIMARY ||
-                      isNetflixOfficial;
-                    return (
-                      <div key={`${item.title}-${index}`} className='w-full'>
-                        <VideoCard
-                          from={useTmdbCard ? 'tmdb' : 'douban'}
-                          // 官方周榜的 list 已按 rank 1~10 排序且不丢列，名次 = 下标+1
-                          rank={isNetflixOfficial ? item.rank : undefined}
-                          title={item.title}
-                          query={item.query}
-                          poster={item.poster}
-                          douban_id={useTmdbCard ? undefined : Number(item.id)}
-                          // 失配项的 id 是空字串，Number('') 为 0，会传出假的 tmdb_id
-                          tmdb_id={
-                            useTmdbCard
-                              ? Number(item.id) || undefined
-                              : undefined
-                          }
-                          rate={item.rate}
-                          year={item.year}
-                          // 电影类型严格控制，tv 不控；TMDB 榜单的 kind 精确可知，直接传递
-                          type={
-                            type === 'movie' ? 'movie' : useTmdbCard ? 'tv' : ''
-                          }
-                          isBangumi={
-                            type === 'anime' && primarySelection === '每日放送'
-                          }
-                          isAnime={type === 'anime'}
-                        />
-                      </div>
-                    );
-                  })}
-            </div>
-          )}
-
-          {/* 加载更多指示器 */}
-          {!isScheduleView && hasMore && !loading && (
-            <div
-              ref={(el) => {
-                if (el && el.offsetParent !== null) {
-                  (
-                    loadingRef as React.MutableRefObject<HTMLDivElement | null>
-                  ).current = el;
+      }
+    >
+      {set && (
+        <FilterBar
+          {...{ set, picks, ranked }}
+          onPick={pick}
+          onClear={() => go(view)}
+          onMore={() => setFiltering(true)}
+        />
+      )}
+      {set && filtering && (
+        <FilterSheet
+          {...{ set, picks, ranked }}
+          onClose={() => setFiltering(false)}
+          onApply={(next, inList) => {
+            setFiltering(false);
+            go(inList ? view : whole, next as Record<string, string>);
+          }}
+        />
+      )}
+      {view === 'tmdb' && (
+        <div className='ui-fa-on'>
+          <Tabs
+            seg
+            label='哪一段時間'
+            value={span}
+            onChange={(next) => go(view, next === 'week' ? { span: next } : {})}
+            items={[
+              { value: 'day', label: '今天' },
+              { value: 'week', label: '這一週' },
+            ]}
+          />
+        </div>
+      )}
+      {view === 'netflix' && tmdb && (
+        <ScrollRow className='ui-fa-on'>
+          <Sel
+            label='榜單'
+            value={official ? 'official' : 'douban'}
+            onChange={(next) =>
+              go(view, next === 'douban' ? { list: next } : {})
+            }
+            options={[
+              { value: 'official', label: '官方週榜' },
+              { value: 'douban', label: '豆瓣熱度' },
+            ]}
+          />
+          {official && (
+            <>
+              <Sel
+                label='地區'
+                value={region}
+                // 每個地區有的週次不一樣，換地區就回到最新一週
+                onChange={(next) => go(view, { region: next })}
+                options={NETFLIX_TOP10_REGIONS.filter(
+                  ({ value }) =>
+                    !chart.regions || chart.regions.includes(value)
+                )}
+              />
+              <Sel
+                label='週次'
+                value={week}
+                onChange={(next) =>
+                  go(view, { region, ...(next && { week: next }) })
                 }
-              }}
-              className='flex justify-center mt-12 py-8'
-            >
-              {isLoadingMore && (
-                <div className='flex items-center gap-2'>
-                  <div className='animate-spin rounded-full h-6 w-6 border-b-2 border-green-500'></div>
-                  <span className='text-gray-600'>加载中...</span>
-                </div>
-              )}
-            </div>
+                options={[
+                  { value: '', label: '最新一週' },
+                  ...(chart.weeks ?? []).map((value) => ({
+                    value,
+                    label: netflixWeekLabel(value),
+                  })),
+                ]}
+              />
+            </>
           )}
-
-          {/* 没有更多数据提示 */}
-          {!isScheduleView && !hasMore && doubanData.length > 0 && (
-            <div className='text-center text-gray-500 py-8'>已加载全部内容</div>
-          )}
-
-          {/* 空状态 */}
-          {!isScheduleView && !loading && !loadError && doubanData.length === 0 && (
-            <div className='text-center text-gray-500 py-8'>
-              {isNetflixOfficial && netflixPending
-                ? '正在获取 Netflix 官方榜单，首次载入需要一点时间，请稍后重新整理'
-                : '暂无相关内容'}
-            </div>
-          )}
+        </ScrollRow>
+      )}
+      {(view === 'day' || view === 'week') && client && (
+        <div className={view === 'week' ? 'ui-fa-day ui-only-m' : 'ui-fa-day'}>
+          <Tabs
+            label='星期'
+            value={DAYS[day]}
+            onChange={(next) => go(view, { day: next })}
+            items={DAYS.map((value, index) => ({
+              value,
+              label: dayName(index, today),
+            }))}
+          />
         </div>
-      </div>
+      )}
+      {body()}
     </PageLayout>
   );
 }
 
-export default function DoubanPage() {
+export default function CategoryPage() {
   return (
     <Suspense>
-      <DoubanPageClient />
+      <Category />
     </Suspense>
   );
 }

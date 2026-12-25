@@ -2,7 +2,12 @@ import { act, render } from '@testing-library/react';
 import { useState } from 'react';
 import { setTimeout as sleep } from 'timers/promises';
 
-import { finishNavigation, startNavigation, useLayer } from './layers';
+import {
+  finishNavigation,
+  goBack,
+  startPush,
+  useLayer,
+} from './layers';
 
 const wait = () => act(() => sleep(60));
 const set: Record<string, (open: boolean) => void> = {};
@@ -81,10 +86,54 @@ it('面板開著時網址變了，關掉面板後留在新的網址', async () =
   expect(window.location.search).toBe('?type=new');
 });
 
+it('網址在別處默默換過，開關面板不會洗回舊的', async () => {
+  await start();
+  // 播放頁換來源後自己改網址，沒有通知
+  window.history.replaceState(window.history.state, '', '/movie?type=quiet');
+  await open('篩選');
+  act(() => set['篩選'](false));
+  await wait();
+  expect(window.location.search).toBe('?type=quiet');
+  await open('篩選');
+  window.history.back();
+  await wait();
+  expect(window.location.search).toBe('?type=quiet');
+});
+
+it('在篩選面板裡套用條件：返回回到套用之前', async () => {
+  const { before } = await start();
+  await open('篩選');
+  expect(startPush('/movie?type=new')).toBe(true);
+  act(() => set['篩選'](false));
+  window.history.replaceState({}, '', '/movie?type=new');
+  finishNavigation(false);
+  await wait();
+  expect(window.location.search).toBe('?type=new');
+  expect(window.history.length).toBe(before + 1);
+
+  window.history.back();
+  await wait();
+  expect(window.location.search).toBe('?type=hot');
+});
+
+it('開過面板再換條件，按一次返回就回到前一個條件', async () => {
+  await start();
+  await open('篩選');
+  act(() => set['篩選'](false));
+  await wait();
+  window.history.pushState({}, '', '/movie?type=new');
+  finishNavigation(false);
+  await wait();
+
+  window.history.back();
+  await wait();
+  expect(window.location.search).toBe('?type=hot');
+});
+
 it('在面板裡換頁：用取代的，返回直接回到原本那頁', async () => {
   await start();
   await open('篩選');
-  expect(startNavigation('/detail')).toBe(true);
+  expect(startPush('/detail')).toBe(true);
   act(() => set['篩選'](false));
   await wait();
   window.history.replaceState({}, '', '/detail');
@@ -96,6 +145,35 @@ it('在面板裡換頁：用取代的，返回直接回到原本那頁', async (
   await wait();
   expect(window.location.pathname).toBe('/movie');
   expect(window.history.state.uiLayer).toBeUndefined();
+});
+
+it('面板開著時按頁面上的「返回」，直接回到前一頁', async () => {
+  await start();
+  window.history.pushState({}, '', '/detail');
+  finishNavigation(true);
+  await wait();
+  await open('篩選');
+  const router = { back: () => window.history.back(), push: jest.fn() };
+  goBack(router, '/');
+  await wait();
+  expect(window.location.pathname).toBe('/movie');
+  await act(() => sleep(700));
+  expect(router.push).not.toHaveBeenCalled();
+});
+
+it('退到同一頁的前一個條件時，開著的面板一起關掉', async () => {
+  const { view } = await start();
+  window.history.pushState({}, '', '/movie?type=new');
+  finishNavigation(false);
+  await wait();
+  await open('篩選');
+  goBack({ back: jest.fn(), push: jest.fn() }, '/');
+  await wait();
+  finishNavigation(false);
+  await wait();
+  expect(window.location.search).toBe('?type=hot');
+  expect(view.queryByText('篩選')).toBeNull();
+  expect(document.body.style.overflow).toBe('');
 });
 
 it('Esc 關最上面那層', async () => {

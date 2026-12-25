@@ -1,173 +1,127 @@
 'use client';
 
-import { X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+
+import '@/styles/ui/film.css';
 
 import ProxyImage from '@/components/ProxyImage';
+import { Btn, Sheet } from '@/components/ui';
 
 interface ImageViewerProps {
   isOpen: boolean;
   onClose: () => void;
   imageUrl: string;
   alt?: string;
+  /** 給了就能左右滑，從 imageUrl 那一張開始 */
+  images?: string[];
 }
 
-const ImageViewer: React.FC<ImageViewerProps> = ({
-  isOpen,
-  onClose,
+function Viewer({
   imageUrl,
-  alt = '图片',
-}) => {
-  const [isVisible, setIsVisible] = useState(false);
-  const [isAnimating, setIsAnimating] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  alt,
+  images,
+}: Pick<ImageViewerProps, 'imageUrl' | 'alt' | 'images'>) {
+  const list = images?.length ? images : [imageUrl];
+  const [at, setAt] = useState(() => Math.max(0, list.indexOf(imageUrl)));
+  const start = useRef(at);
+  const track = useRef<HTMLDivElement>(null);
+  const settle = useRef(0);
 
-  // 确保组件在客户端挂载后才渲染 Portal
   useEffect(() => {
-    setMounted(true);
+    const row = track.current;
+    if (row) row.scrollLeft = start.current * row.clientWidth;
   }, []);
 
-  // 控制动画状态
+  const step = (direction: number) => {
+    const row = track.current;
+    if (!row) return;
+    // 連按時從正要去的那一張再往下，不是從還沒捲到的位置算
+    const next = Math.min(Math.max(at + direction, 0), list.length - 1);
+    setAt(next);
+    row.scrollTo({ left: next * row.clientWidth, behavior: 'smooth' });
+  };
   useEffect(() => {
-    let animationId: number;
-    let timer: NodeJS.Timeout;
-
-    if (isOpen) {
-      setIsVisible(true);
-      animationId = requestAnimationFrame(() => {
-        animationId = requestAnimationFrame(() => {
-          setIsAnimating(true);
-        });
-      });
-    } else {
-      setIsAnimating(false);
-      timer = setTimeout(() => {
-        setIsVisible(false);
-      }, 200);
-    }
-
-    return () => {
-      if (animationId) {
-        cancelAnimationFrame(animationId);
-      }
-      if (timer) {
-        clearTimeout(timer);
-      }
+    const move = (event: KeyboardEvent) => {
+      const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (!direction) return;
+      event.preventDefault();
+      step(direction);
     };
-  }, [isOpen]);
+    window.addEventListener('keydown', move);
+    return () => window.removeEventListener('keydown', move);
+  });
 
-  // 阻止背景滚动
-  useEffect(() => {
-    if (isVisible) {
-      const scrollY = window.scrollY;
-      const scrollX = window.scrollX;
-      const body = document.body;
-      const html = document.documentElement;
-
-      const scrollBarWidth = window.innerWidth - html.clientWidth;
-
-      const originalBodyStyle = {
-        position: body.style.position,
-        top: body.style.top,
-        left: body.style.left,
-        right: body.style.right,
-        width: body.style.width,
-        paddingRight: body.style.paddingRight,
-        overflow: body.style.overflow,
-      };
-
-      body.style.position = 'fixed';
-      body.style.top = `-${scrollY}px`;
-      body.style.left = `-${scrollX}px`;
-      body.style.right = '0';
-      body.style.width = '100%';
-      body.style.overflow = 'hidden';
-      body.style.paddingRight = `${scrollBarWidth}px`;
-
-      return () => {
-        body.style.position = originalBodyStyle.position;
-        body.style.top = originalBodyStyle.top;
-        body.style.left = originalBodyStyle.left;
-        body.style.right = originalBodyStyle.right;
-        body.style.width = originalBodyStyle.width;
-        body.style.paddingRight = originalBodyStyle.paddingRight;
-        body.style.overflow = originalBodyStyle.overflow;
-
-        requestAnimationFrame(() => {
-          window.scrollTo(scrollX, scrollY);
-        });
-      };
-    }
-  }, [isVisible]);
-
-  // ESC键关闭
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    if (isVisible) {
-      document.addEventListener('keydown', handleEsc);
-      return () => document.removeEventListener('keydown', handleEsc);
-    }
-  }, [isVisible, onClose]);
-
-  if (!isVisible || !mounted) return null;
-
-  const content = (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-0 sm:p-4">
-      {/* 背景遮罩 */}
+  return (
+    <>
       <div
-        className={`absolute inset-0 bg-black/80 transition-opacity duration-200 ease-out ${
-          isAnimating ? 'opacity-100' : 'opacity-0'
-        }`}
-        onClick={onClose}
-        style={{
-          backdropFilter: 'blur(4px)',
-          willChange: 'opacity',
+        ref={track}
+        className='ui-fa-lb-r'
+        onScroll={({ currentTarget: row }) => {
+          // 停下來才算換張；Safari 還沒有 scrollend
+          window.clearTimeout(settle.current);
+          settle.current = window.setTimeout(
+            () => setAt(Math.round(row.scrollLeft / (row.clientWidth || 1))),
+            120
+          );
         }}
-      />
-
-      {/* 关闭按钮 */}
-      <button
-        onClick={onClose}
-        className="absolute top-4 right-4 z-10 p-2 rounded-full bg-black/50 hover:bg-black/70 transition-colors duration-150"
-        aria-label="关闭"
       >
-        <X size={24} className="text-white" />
-      </button>
-
-      {/* 图片容器 */}
-      <div
-        className="relative max-w-[100vw] max-h-[100vh] sm:max-w-[90vw] sm:max-h-[90vh] transition-all duration-200 ease-out"
-        style={{
-          willChange: 'transform, opacity',
-          backfaceVisibility: 'hidden',
-          transform: isAnimating ? 'scale(1) translateZ(0)' : 'scale(0.95) translateZ(0)',
-          opacity: isAnimating ? 1 : 0,
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="relative w-full h-full">
-          <ProxyImage
-            originalSrc={imageUrl}
-            alt={alt}
-            className="object-contain max-w-[100vw] max-h-[100vh] sm:max-w-[90vw] sm:max-h-[90vh] w-auto h-auto"
-            style={{
-              maxWidth: '100vw',
-              maxHeight: '100vh',
-            }}
-            loading="eager"
-          />
-        </div>
+        {list.map((src, index) => (
+          <div key={src} className='ui-fa-lb-s' aria-hidden={index !== at}>
+            <p>這張圖載不出來</p>
+            {Math.abs(index - at) < 2 && (
+              <ProxyImage
+                originalSrc={src}
+                alt={alt || '放大的圖'}
+                loading='eager'
+                referrerPolicy='no-referrer'
+                onLoad={({ currentTarget }) => {
+                  currentTarget.parentElement?.removeAttribute('data-bad');
+                }}
+                onError={({ currentTarget }) => {
+                  currentTarget.parentElement?.setAttribute('data-bad', '');
+                }}
+              />
+            )}
+          </div>
+        ))}
       </div>
-    </div>
+      {list.length > 1 && (
+        <div className='ui-fa-lb-n'>
+          <Btn icon={ChevronLeft} disabled={!at} onClick={() => step(-1)}>
+            上一張
+          </Btn>
+          <span className='ui-num' aria-live='polite'>
+            {at + 1}／{list.length}
+          </span>
+          <Btn
+            icon={ChevronRight}
+            disabled={at === list.length - 1}
+            onClick={() => step(1)}
+          >
+            下一張
+          </Btn>
+        </div>
+      )}
+    </>
   );
+}
 
-  return createPortal(content, document.body);
-};
-
-export default ImageViewer;
+/** 整個畫面看一張大圖；有很多張時可以左右滑，也能用鍵盤的左右鍵 */
+export default function ImageViewer({
+  isOpen,
+  onClose,
+  alt,
+  ...rest
+}: ImageViewerProps) {
+  return (
+    <Sheet
+      open={isOpen}
+      onClose={onClose}
+      title={alt || '看大圖'}
+      className='ui-fa-lb'
+    >
+      <Viewer {...rest} alt={alt} />
+    </Sheet>
+  );
+}

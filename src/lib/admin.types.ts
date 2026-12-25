@@ -60,6 +60,8 @@ export interface AdminConfig {
     RecommendationDataSource?: string; // 更多推荐数据源：Douban、TMDB、Mixed
     // 本地设置云同步模式：off=关闭，manual=手动（面板右上角备份/恢复按钮），auto=自动（进入网站静默拉取、面板打开静默同步）
     LocalSettingsSyncMode?: 'off' | 'manual' | 'auto';
+    // 沒選過語言的人看到：browser=跟著瀏覽器（沒設過就是這個）
+    DefaultLanguage?: 'browser' | 'traditional' | 'simplified';
     // Pansou配置
     PansouApiUrl?: string;
     PansouUsername?: string;

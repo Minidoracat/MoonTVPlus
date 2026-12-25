@@ -29,10 +29,22 @@ let pageId = '';
 /** 是我們自己退回去的，不是使用者按返回 */
 let goingBack = false;
 let navigating = false;
+/** 面板開著時按了換頁：新的那一頁取代了面板那一筆 */
+let replacedLayer = false;
 let navigationTimer = 0;
 let syncTimer = 0;
 /** 換集、換篩選會改網址；退掉面板那筆之後要把最新的網址帶回來 */
 let current: { url: string; state: unknown } | null = null;
+
+const remember = () => {
+  current = { url: window.location.href, state: window.history.state };
+};
+
+const closeAll = () =>
+  stack
+    .splice(0)
+    .reverse()
+    .forEach((layer) => layer.close());
 
 const sync = () => {
   syncTimer = 0;
@@ -44,6 +56,7 @@ const sync = () => {
         { ...window.history.state, uiPage: pageId },
         ''
       );
+      remember();
     }
     while (depth < stack.length) {
       depth += 1;
@@ -54,6 +67,7 @@ const sync = () => {
     }
   } else if (stack.length < depth) {
     goingBack = true;
+    remember();
     window.history.go(stack.length - depth);
   }
 };
@@ -69,6 +83,7 @@ const handlePopState = (event: PopStateEvent) => {
     goingBack = false;
     depth = 0;
     pageId = '';
+    closeAll();
     // 別頁留下的面板紀錄：再退一筆就是那一頁本身
     if (state?.uiLayer) {
       event.stopImmediatePropagation();
@@ -142,10 +157,12 @@ export const goBack = (
     once: true,
     capture: true,
   });
-  router.back();
+  // 面板開著時上面多放了幾筆，一起退掉才會真的離開
+  if (depth) window.history.go(-depth - 1);
+  else router.back();
 };
 
-/** 要換頁了。回傳 true 表示有面板開著，請用取代而不是新增 */
+/** 網址要變了。回傳 true 表示有面板開著 */
 export const startNavigation = (target: string) => {
   if (new URL(target, window.location.href).href !== window.location.href) {
     navigating = true;
@@ -153,25 +170,32 @@ export const startNavigation = (target: string) => {
     // 換頁失敗或被取消時不會有人通知，過一陣子自己恢復
     navigationTimer = window.setTimeout(() => {
       navigating = false;
+      replacedLayer = false;
       schedule();
     }, 10000);
   }
   return depth > 0;
 };
 
+/** 按連結或 push：面板開著就用取代的，但它是新的一頁，返回要回到換之前 */
+export const startPush = (target: string) => {
+  const replace = startNavigation(target);
+  replacedLayer = replace && navigating;
+  return replace;
+};
+
 /** 網址更新完成；換到別頁時，開著的面板一起關掉 */
 export const finishNavigation = (pageChanged: boolean) => {
   navigating = false;
   window.clearTimeout(navigationTimer);
-  current = { url: window.location.href, state: window.history.state };
+  remember();
+  if (pageChanged || replacedLayer) depth = 0;
+  replacedLayer = false;
+  // 同一頁換條件：前一筆還留著舊代號，返回時會被當成只是關面板
+  if (!depth) pageId = '';
   if (pageChanged) {
     sessionStorage.setItem(INNER_KEY, '1');
-    depth = 0;
-    pageId = '';
-    stack
-      .splice(0)
-      .reverse()
-      .forEach((layer) => layer.close());
+    closeAll();
   }
   schedule();
 };

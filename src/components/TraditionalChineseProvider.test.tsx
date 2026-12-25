@@ -6,7 +6,10 @@
 import { act, render } from '@testing-library/react';
 import { setTimeout as sleep } from 'timers/promises';
 
-import { TraditionalChineseProvider } from '@/components/TraditionalChineseProvider';
+import {
+  isTraditionalChineseEnabled,
+  TraditionalChineseProvider,
+} from '@/components/TraditionalChineseProvider';
 
 let calls = 0;
 jest.mock('@/lib/opencc-client', () => ({
@@ -19,6 +22,18 @@ jest.mock('@/lib/opencc-client', () => ({
 }));
 
 const flush = () => act(() => sleep(0));
+
+it('沒選過語言時照站長設的預設，選過就照自己選的', () => {
+  localStorage.clear();
+  jest.spyOn(navigator, 'languages', 'get').mockReturnValue(['zh-TW']);
+  window.RUNTIME_CONFIG = { DEFAULT_LANGUAGE: 'simplified' };
+  expect(isTraditionalChineseEnabled()).toBe(false);
+  window.RUNTIME_CONFIG = { DEFAULT_LANGUAGE: 'browser' };
+  expect(isTraditionalChineseEnabled()).toBe(true);
+  window.RUNTIME_CONFIG = { DEFAULT_LANGUAGE: 'simplified' };
+  localStorage.setItem('interfaceTraditionalChinese', 'true');
+  expect(isTraditionalChineseEnabled()).toBe(true);
+});
 
 it('自己寫入的屬性與文字不會再被轉一次', async () => {
   localStorage.setItem('interfaceTraditionalChinese', 'true');

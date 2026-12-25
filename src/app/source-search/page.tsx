@@ -1,16 +1,23 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps */
 'use client';
 
-import { ChevronUp, Globe, Loader2, Search, Tv } from 'lucide-react';
-import { useSearchParams } from 'next/navigation';
 import {
+  ChevronRight,
+  FolderSearch,
+  Library,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  type ReactNode,
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+
+import '@/styles/ui/film.css';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import {
@@ -20,67 +27,100 @@ import {
   isHierarchicalCategories,
   pickDefaultSelection,
 } from '@/lib/category-tree';
-import { ApiSite } from '@/lib/config';
-import { appendSpecialSourceParam } from '@/lib/special-source.client';
+import {
+  convertDanmakuText,
+  loadTraditionalToSimplifiedConverter,
+} from '@/lib/danmaku/traditional-to-simplified';
+import {
+  appendSpecialSourceParam,
+  SPECIAL_SOURCE_PATH,
+} from '@/lib/special-source.client';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { SearchResult } from '@/lib/types';
 
-import CapsuleSwitch from '@/components/CapsuleSwitch';
-import PageLayout from '@/components/PageLayout';
+import PageLayout, { Zone } from '@/components/PageLayout';
+import { useSite } from '@/components/SiteProvider';
+import {
+  Act,
+  Btn,
+  Chip,
+  Empty,
+  Field,
+  Note,
+  ScrollRow,
+  SearchBox,
+  Sec,
+  Sheet,
+  Skel,
+  Tabs,
+} from '@/components/ui';
 import VideoCard from '@/components/VideoCard';
 
-type Category = CategoryNode;
+import {
+  getPageScrollTop,
+  ListEnd,
+  scrollPageTo,
+  SourceButton,
+  SourceDown,
+  SourceList,
+  SpeedButton,
+  TestedAt,
+  useIsomorphicLayoutEffect,
+} from './browse';
+import {
+  type Site,
+  bestOther,
+  firstVideos,
+  useSourceSpeeds,
+} from './source-speed';
 
 type ViewMode = 'browse' | 'search';
 type SourceType = 'normal' | 'tvbox';
+type Stage = 'sources' | 'categories' | 'videos';
 
-// 观影前保存的浏览快照，返回后恢复到上一步操作位置
+// 看片前存的瀏覽位置，回來時還原
 const SOURCE_SEARCH_STATE_KEY = 'source_search_state';
 
 interface SourceSearchSnapshot {
   sourceType?: SourceType;
   specialOnly?: boolean;
-  apiSites: ApiSite[];
+  apiSites: Site[];
   selectedSource: string;
-  categories: Category[];
+  categories: CategoryNode[];
   selectedParentCategory: string;
   selectedCategory: string;
   videos: SearchResult[];
   currentPage: number;
   hasMore: boolean;
+  total?: number;
   viewMode: ViewMode;
   searchKeyword: string;
   searchInputValue: string;
   scrollTop: number;
 }
 
-// 实际滚动容器是 document.body，这里同时兼容 documentElement
-const getPageScrollTop = () =>
-  document.body.scrollTop || document.documentElement.scrollTop || 0;
+/** 清單屬於哪一組條件；和目前的條件不同，就是還在等新的 */
+const listKeyOf = (source: string, mode: ViewMode, query: string) =>
+  [source, mode, query].join('\n');
 
-const scrollPageTo = (top: number) => {
-  document.body.scrollTop = top;
-  document.documentElement.scrollTop = top;
-};
-
-// 恢复动作需要在绘制前完成，避免闪现顶部；SSR 下退化为 useEffect
-const useIsomorphicLayoutEffect =
-  typeof window === 'undefined' ? useEffect : useLayoutEffect;
-
-// 读取并消费快照：只在观影返回后恢复一次
+// 讀出來就刪掉：只在看完片回來時還原一次。網址已經指到別的來源或別的搜尋就不用
 const consumeSnapshot = (
-  key: string,
-  specialOnly: boolean
+  storageKey: string,
+  specialOnly: boolean,
+  source: string | null,
+  keyword: string | null
 ): SourceSearchSnapshot | null => {
-  if (typeof window === 'undefined') return null;
   try {
-    const raw = sessionStorage.getItem(key);
-    sessionStorage.removeItem(key);
+    const raw = sessionStorage.getItem(storageKey);
+    sessionStorage.removeItem(storageKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SourceSearchSnapshot;
     if (
       (parsed.specialOnly ?? false) !== specialOnly ||
-      !parsed?.selectedSource ||
+      !parsed.selectedSource ||
+      (source && parsed.selectedSource !== source) ||
+      (parsed.viewMode === 'search' ? parsed.searchKeyword : null) !==
+        keyword ||
       !Array.isArray(parsed.apiSites) ||
       !Array.isArray(parsed.categories) ||
       !Array.isArray(parsed.videos) ||
@@ -94,78 +134,188 @@ const consumeSnapshot = (
   }
 };
 
+function Videos({
+  videos,
+  onBeforeNavigate,
+}: {
+  videos: SearchResult[];
+  onBeforeNavigate?: () => void;
+}) {
+  return (
+    <div className='ui-grid'>
+      {videos.map((item) => {
+        const episodes = item.vod_total || item.episodes.length;
+        return (
+          <VideoCard
+            key={`${item.source}+${item.id}`}
+            from='source-search'
+            id={item.id}
+            title={item.title}
+            poster={item.poster}
+            episodes={episodes}
+            source={item.source}
+            source_name={item.source_name}
+            douban_id={item.douban_id}
+            year={item.year}
+            type={episodes > 1 ? 'tv' : 'movie'}
+            isAnime={isAnimeCategoryText(item.type_name, item.class)}
+            typeName={item.type_name || item.class}
+            cmsData={
+              isTVBoxBridgeSource(item.source)
+                ? undefined
+                : {
+                    desc: item.desc,
+                    episodes: item.episodes,
+                    episodes_titles: item.episodes_titles,
+                  }
+            }
+            onBeforeNavigate={onBeforeNavigate}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** 這個來源打不開時，先給別的來源的片看 */
+function OtherSource({ site, onOpen }: { site: Site; onOpen: () => void }) {
+  const [videos, setVideos] = useState<SearchResult[]>([]);
+  useEffect(() => {
+    let alive = true;
+    setVideos([]);
+    firstVideos(site.key).then(
+      (list) => {
+        if (alive) setVideos(list.slice(0, 12));
+      },
+      () => undefined // 只是順便給的，拿不到就不顯示
+    );
+    return () => {
+      alive = false;
+    };
+  }, [site.key]);
+  if (!videos.length) return null;
+  return (
+    <Sec
+      title={`${site.name}有這些`}
+      extra={
+        <Act className='ui-see' onClick={onOpen}>
+          看全部
+          <ChevronRight className='ui-ic' aria-hidden />
+        </Act>
+      }
+    >
+      <Videos videos={videos} />
+    </Sec>
+  );
+}
+
 function SourceSearchPageClient() {
-  // special=1 表示这是从 /under 进入的特殊源版本：源列表只有特殊源
+  // special=1 是從 /under 進來的特殊來源版：來源清單只有特殊來源
+  const router = useRouter();
   const searchParams = useSearchParams();
   const isSpecialVersion = searchParams.get('special') === '1';
+  const urlSource = searchParams.get('source');
+  // 沒有 q 是逛分類；有 q 是在這個來源裡找，空的就是剛打開、還沒輸入
+  const urlKeyword = searchParams.get('q');
+  const isAdmin = useSite().features.admin;
   const snapshotStorageKey = `${SOURCE_SEARCH_STATE_KEY}${
     isSpecialVersion ? '_special' : ''
   }`;
-  const [sourceType, setSourceType] = useState<SourceType>('normal');
-  const [error, setError] = useState<string | null>(null);
-  const [apiSites, setApiSites] = useState<ApiSite[]>([]);
-  const [selectedSource, setSelectedSource] = useState<string>('');
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [selectedParentCategory, setSelectedParentCategory] =
-    useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [sourceType, setSourceType] = useState<SourceType>(
+    isTVBoxBridgeSource(urlSource ?? '') ? 'tvbox' : 'normal'
+  );
+  const [failed, setFailed] = useState<Partial<Record<Stage, boolean>>>({});
+  const [tries, setTries] = useState({ sources: 0, categories: 0, videos: 0 });
+  const [apiSites, setApiSites] = useState<Site[]>([]);
+  const [selectedSource, setSelectedSource] = useState(urlSource ?? '');
+  const [categories, setCategories] = useState<CategoryNode[]>([]);
+  const [selectedParentCategory, setSelectedParentCategory] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('');
   const [videos, setVideos] = useState<SearchResult[]>([]);
   const [isLoadingSources, setIsLoadingSources] = useState(true);
-  const [isLoadingCategories, setIsLoadingCategories] = useState(false);
   const [isLoadingVideos, setIsLoadingVideos] = useState(false);
+  // 分類和清單各是替誰載的：和目前選的不同就是還在等，不能說「沒有」
+  const [categoriesFor, setCategoriesFor] = useState('');
+  const [listFor, setListFor] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
-  const [viewMode, setViewMode] = useState<ViewMode>('browse');
-  const [searchKeyword, setSearchKeyword] = useState<string>('');
-  const [searchInputValue, setSearchInputValue] = useState<string>('');
-  const [showBackToTop, setShowBackToTop] = useState(false);
-  // 视频源过滤：伸缩搜索框的展开状态与关键字
+  const [total, setTotal] = useState(0);
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    urlKeyword === null ? 'browse' : 'search'
+  );
+  const [searchKeyword, setSearchKeyword] = useState(urlKeyword ?? '');
+  const [searchInputValue, setSearchInputValue] = useState(urlKeyword ?? '');
   const [sourceFilter, setSourceFilter] = useState('');
-  const [isSourceFilterExpanded, setIsSourceFilterExpanded] = useState(false);
-  const sourceFilterInputRef = useRef<HTMLInputElement>(null);
-  // 快照读取完成前不发请求，避免覆盖恢复的数据
+  const [picking, setPicking] = useState(false);
+  const speeds = useSourceSpeeds();
+  const { mark } = speeds;
+  // 還沒確認有沒有要還原的位置之前不發請求，免得蓋掉還原的資料
   const [restoreChecked, setRestoreChecked] = useState(false);
-  const loadMoreRef = useRef<HTMLDivElement>(null);
   const snapshotRef = useRef<SourceSearchSnapshot | null>(null);
   const pendingScrollTopRef = useRef<number | null>(null);
-  // 恢复时需要跳过一次「拉取分类」和「拉取列表」
+  // 還原時要跳過一次「讀分類」和「讀清單」
   const skipCategoryFetchRef = useRef(false);
   const skipVideoFetchRef = useRef(false);
 
-  // 读取观影前保存的快照，恢复到上一步操作位置
+  const query = viewMode === 'browse' ? selectedCategory : searchKeyword;
+  const listKey = listKeyOf(selectedSource, viewMode, query);
+
+  const setStageFailed = useCallback(
+    (stage: Stage, value: boolean) =>
+      setFailed((previous) => ({ ...previous, [stage]: value })),
+    []
+  );
+  const retry = (stage: Stage) =>
+    setTries((previous) => ({ ...previous, [stage]: previous[stage] + 1 }));
+
+  const hrefOf = (keyword?: string) => {
+    const params = new URLSearchParams();
+    if (isSpecialVersion) params.set('special', '1');
+    if (selectedSource) params.set('source', selectedSource);
+    if (keyword !== undefined) params.set('q', keyword);
+    return `/source-search?${params}`;
+  };
+
+  // 還原看片前的位置
   useIsomorphicLayoutEffect(() => {
-    const snapshot = consumeSnapshot(snapshotStorageKey, isSpecialVersion);
+    const snapshot = consumeSnapshot(
+      snapshotStorageKey,
+      isSpecialVersion,
+      urlSource,
+      urlKeyword
+    );
     if (snapshot) {
       skipCategoryFetchRef.current = true;
       skipVideoFetchRef.current = true;
       pendingScrollTopRef.current = snapshot.scrollTop;
       setSourceType(
-        snapshot.sourceType ||
-          (isTVBoxBridgeSource(snapshot.selectedSource) ? 'tvbox' : 'normal')
+        isTVBoxBridgeSource(snapshot.selectedSource) ? 'tvbox' : 'normal'
       );
       setApiSites(snapshot.apiSites);
       setSelectedSource(snapshot.selectedSource);
       setCategories(snapshot.categories);
-      // 旧快照没有一级分类时，从已选分类反推
-      setSelectedParentCategory(
-        snapshot.selectedParentCategory ||
-          snapshot.categories.find(
-            (item) => item.id === snapshot.selectedCategory
-          )?.pid ||
-          ''
-      );
+      setCategoriesFor(snapshot.selectedSource);
+      setSelectedParentCategory(snapshot.selectedParentCategory);
       setSelectedCategory(snapshot.selectedCategory);
       setVideos(snapshot.videos);
+      setListFor(
+        listKeyOf(
+          snapshot.selectedSource,
+          snapshot.viewMode,
+          snapshot.viewMode === 'browse'
+            ? snapshot.selectedCategory
+            : snapshot.searchKeyword
+        )
+      );
       setCurrentPage(snapshot.currentPage);
       setHasMore(snapshot.hasMore);
-      setViewMode(snapshot.viewMode);
-      setSearchKeyword(snapshot.searchKeyword);
+      setTotal(snapshot.total ?? 0);
       setSearchInputValue(snapshot.searchInputValue);
     }
     setRestoreChecked(true);
   }, []);
 
-  // 列表渲染完成后再恢复滚动位置
+  // 清單畫好之後再捲回去
   useIsomorphicLayoutEffect(() => {
     const target = pendingScrollTopRef.current;
     if (target == null || videos.length === 0) return;
@@ -176,7 +326,7 @@ function SourceSearchPageClient() {
     return () => cancelAnimationFrame(rafId);
   }, [videos]);
 
-  // 镜像最新状态，供跳转播放页前保存快照
+  // 隨時備著最新的狀態，去看片前存起來
   useEffect(() => {
     snapshotRef.current = {
       sourceType,
@@ -187,33 +337,20 @@ function SourceSearchPageClient() {
       selectedParentCategory,
       selectedCategory,
       videos,
-      // 当前页还在请求中，回退一页以便返回后重新拉取，避免缺页
+      // 這一頁還沒讀到就退一頁，回來時才會重讀、不會缺一頁
       currentPage:
-        isLoadingVideos && currentPage > 1 ? currentPage - 1 : currentPage,
+        (isLoadingVideos || failed.videos) && currentPage > 1
+          ? currentPage - 1
+          : currentPage,
       hasMore,
+      total,
       viewMode,
       searchKeyword,
       searchInputValue,
       scrollTop: 0,
     };
-  }, [
-    sourceType,
-    isSpecialVersion,
-    apiSites,
-    selectedSource,
-    categories,
-    selectedParentCategory,
-    selectedCategory,
-    videos,
-    currentPage,
-    hasMore,
-    viewMode,
-    searchKeyword,
-    searchInputValue,
-    isLoadingVideos,
-  ]);
+  });
 
-  // 跳转播放页前保存当前浏览位置
   const saveSnapshot = useCallback(() => {
     const snapshot = snapshotRef.current;
     if (!snapshot || snapshot.videos.length === 0) return;
@@ -223,17 +360,44 @@ function SourceSearchPageClient() {
         JSON.stringify({ ...snapshot, scrollTop: getPageScrollTop() })
       );
     } catch {
-      // 忽略 sessionStorage 写入失败（如超出配额）
+      // 存不進去（例如太大）只是回來時要從頭逛
     }
   }, [snapshotStorageKey]);
 
-  // 类型切换及离开页面时取消旧请求，防止旧列表覆盖当前选择。
+  const restartList = useCallback(() => {
+    setCurrentPage(1);
+    setVideos([]);
+    setHasMore(true);
+    setListFor('');
+    setStageFailed('videos', false);
+  }, [setStageFailed]);
+
+  // 開始找、換一個片名、按返回回到分類，都是網址的 q 變了
+  const shownKeyword = useRef(urlKeyword);
+  useEffect(() => {
+    if (shownKeyword.current === urlKeyword) return;
+    shownKeyword.current = urlKeyword;
+    setViewMode(urlKeyword === null ? 'browse' : 'search');
+    setSearchKeyword(urlKeyword ?? '');
+    setSearchInputValue(urlKeyword ?? '');
+    restartList();
+  }, [urlKeyword, restartList]);
+
+  // 來源寫在網址上，重新整理和分享都會是同一個來源
+  useEffect(() => {
+    if (!selectedSource || selectedSource === urlSource) return;
+    router.replace(hrefOf(urlKeyword ?? undefined), { scroll: false });
+    // 只在換來源時寫；網址自己變（返回）不用再寫一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSource]);
+
+  // 換類型或離開頁面時取消舊的請求，免得舊清單蓋掉新的
   useEffect(() => {
     if (!restoreChecked) return;
     const controller = new AbortController();
     const fetchApiSites = async () => {
       setIsLoadingSources(true);
-      setError(null);
+      setStageFailed('sources', false);
       try {
         const response = await fetch(
           appendSpecialSourceParam(
@@ -242,27 +406,30 @@ function SourceSearchPageClient() {
           { signal: controller.signal }
         );
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || '加载视频源失败');
+        if (!response.ok) throw new Error(data.error);
         if (controller.signal.aborted) return;
-        const sites = Array.isArray(data.sources) ? data.sources : [];
+        const sites: Site[] = Array.isArray(data.sources) ? data.sources : [];
         setApiSites(sites);
         setSelectedSource((previous) =>
-          sites.some((site: ApiSite) => site.key === previous)
+          sites.some((site) => site.key === previous)
             ? previous
             : sites[0]?.key || ''
         );
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setApiSites([]);
-        setSelectedSource('');
-        setError(error instanceof Error ? error.message : '加载视频源失败');
+      } catch {
+        if (!controller.signal.aborted) setStageFailed('sources', true);
       } finally {
         if (!controller.signal.aborted) setIsLoadingSources(false);
       }
     };
     fetchApiSites();
     return () => controller.abort();
-  }, [restoreChecked, sourceType, isSpecialVersion]);
+  }, [
+    restoreChecked,
+    sourceType,
+    isSpecialVersion,
+    tries.sources,
+    setStageFailed,
+  ]);
 
   useEffect(() => {
     if (!restoreChecked || !selectedSource) return;
@@ -272,15 +439,13 @@ function SourceSearchPageClient() {
     }
     const controller = new AbortController();
     const fetchCategories = async () => {
-      setIsLoadingCategories(true);
-      setIsLoadingVideos(false);
-      setError(null);
+      setStageFailed('categories', false);
+      setCategoriesFor('');
       setCategories([]);
       setSelectedParentCategory('');
       setSelectedCategory('');
-      setVideos([]);
-      setCurrentPage(1);
-      setHasMore(true);
+      setIsLoadingVideos(false);
+      restartList();
       try {
         const response = await fetch(
           appendSpecialSourceParam(
@@ -291,31 +456,38 @@ function SourceSearchPageClient() {
           { signal: controller.signal }
         );
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || '加载分类失败');
+        if (!response.ok) throw new Error(data.error);
         if (controller.signal.aborted) return;
-        const list = Array.isArray(data.categories)
-          ? (data.categories as Category[])
+        const list: CategoryNode[] = Array.isArray(data.categories)
+          ? data.categories
           : [];
-        setCategories(list);
         const { parent, category } = pickDefaultSelection(list);
+        setCategories(list);
+        setCategoriesFor(selectedSource);
         setSelectedParentCategory(parent);
         setSelectedCategory(category);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setError(error instanceof Error ? error.message : '加载分类失败');
-        }
-      } finally {
-        if (!controller.signal.aborted) setIsLoadingCategories(false);
+        mark(selectedSource, true);
+      } catch {
+        if (controller.signal.aborted) return;
+        setStageFailed('categories', true);
+        mark(selectedSource, false);
       }
     };
     fetchCategories();
     return () => controller.abort();
-  }, [restoreChecked, selectedSource, isSpecialVersion]);
+  }, [
+    restoreChecked,
+    selectedSource,
+    isSpecialVersion,
+    tries.categories,
+    mark,
+    restartList,
+    setStageFailed,
+  ]);
 
-  // 分类浏览和单站搜索共用分页加载流程。
+  // 逛分類和在來源裡找共用同一套分頁
   useEffect(() => {
-    if (!restoreChecked || !selectedSource) return;
-    if (viewMode === 'browse' ? !selectedCategory : !searchKeyword) return;
+    if (!restoreChecked || !selectedSource || !query) return;
     if (skipVideoFetchRef.current) {
       skipVideoFetchRef.current = false;
       return;
@@ -323,39 +495,50 @@ function SourceSearchPageClient() {
     const controller = new AbortController();
     const fetchVideos = async () => {
       setIsLoadingVideos(true);
-      setError(null);
+      setStageFailed('videos', false);
       try {
-        const query = new URLSearchParams({
+        const params = new URLSearchParams({
           source: selectedSource,
           page: String(currentPage),
         });
-        query.set(
-          viewMode === 'browse' ? 'categoryId' : 'keyword',
-          viewMode === 'browse' ? selectedCategory : searchKeyword
-        );
+        if (viewMode === 'browse') {
+          params.set('categoryId', query);
+        } else {
+          // 來源的片名多半是簡體，用繁體找會找不到；在設定裡關掉就照原字找
+          const converter =
+            localStorage.getItem('searchTraditionalToSimplified') === 'false'
+              ? null
+              : await loadTraditionalToSimplifiedConverter();
+          params.set('keyword', convertDanmakuText(query, converter));
+        }
         const response = await fetch(
           appendSpecialSourceParam(
             `/api/source-search/${
               viewMode === 'browse' ? 'videos' : 'search'
-            }?${query}`
+            }?${params}`
           ),
           { signal: controller.signal }
         );
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || '加载视频失败');
+        if (!response.ok) throw new Error(data.error);
         if (controller.signal.aborted) return;
         const results = Array.isArray(data.results) ? data.results : [];
         setVideos((previous) =>
           currentPage === 1 ? results : [...previous, ...results]
         );
         setHasMore(data.page < data.pageCount);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setError(error instanceof Error ? error.message : '加载视频失败');
-          setHasMore(false);
+        setTotal(data.total ?? 0);
+      } catch {
+        if (controller.signal.aborted) return;
+        setStageFailed('videos', true);
+        if (viewMode === 'browse' && currentPage === 1) {
+          mark(selectedSource, false);
         }
       } finally {
-        if (!controller.signal.aborted) setIsLoadingVideos(false);
+        if (!controller.signal.aborted) {
+          setListFor(listKeyOf(selectedSource, viewMode, query));
+          setIsLoadingVideos(false);
+        }
       }
     };
     fetchVideos();
@@ -363,18 +546,20 @@ function SourceSearchPageClient() {
   }, [
     restoreChecked,
     selectedSource,
-    selectedCategory,
-    searchKeyword,
+    query,
     currentPage,
     viewMode,
     isSpecialVersion,
+    tries.videos,
+    mark,
+    setStageFailed,
   ]);
 
-  const handleSourceTypeChange = (value: string) => {
+  const handleSourceTypeChange = (value: SourceType) => {
     if (value === sourceType) return;
     skipCategoryFetchRef.current = false;
     skipVideoFetchRef.current = false;
-    setSourceType(value as SourceType);
+    setSourceType(value);
     setApiSites([]);
     setSelectedSource('');
     setCategories([]);
@@ -382,456 +567,376 @@ function SourceSearchPageClient() {
     setSelectedCategory('');
     setSourceFilter('');
     setIsLoadingSources(true);
-    setIsLoadingCategories(false);
     setIsLoadingVideos(false);
-    setError(null);
-    handleBackToBrowse();
+    setFailed({});
+    restartList();
   };
 
-  // 切换一级分类（类型）时，落到该类型下第一个子分类并重置到第一页
+  const handleSourceChange = (value: string) => {
+    setPicking(false);
+    setSelectedSource(value);
+    scrollPageTo(0);
+  };
+
+  const handleCategoryChange = (value: string) => {
+    if (value === selectedCategory) return;
+    setSelectedCategory(value);
+    restartList();
+  };
+
+  // 換大類時落到它的第一個小類
   const handleParentCategoryChange = (value: string) => {
     setSelectedParentCategory(value);
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
-    const children = getChildCategories(categories, value);
-    setSelectedCategory(children.length > 0 ? children[0].id : value);
+    handleCategoryChange(getChildCategories(categories, value)[0]?.id ?? value);
   };
 
-  // 切换分类时，重置到第一页
-  const handleCategoryChange = (value: string) => {
-    setSelectedCategory(value);
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
-  };
+  const loadMore = useCallback(
+    () => setCurrentPage((previous) => previous + 1),
+    []
+  );
 
-  // 处理搜索提交
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (searchInputValue.trim()) {
-      setSearchKeyword(searchInputValue.trim());
-      setViewMode('search');
-      setCurrentPage(1);
-      setVideos([]);
-      setHasMore(true);
-    }
-  };
-
-  // 切换回浏览模式
-  const handleBackToBrowse = () => {
-    setViewMode('browse');
-    setSearchKeyword('');
-    setSearchInputValue('');
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
-  };
-
-  // Intersection Observer for infinite scroll
-  // 哨兵节点仅在列表非空时渲染；快照恢复不发请求、isLoadingVideos 不翻转，
-  // 需要依赖列表出现才能（重新）挂载观察器
-  const hasVideos = videos.length > 0;
-  useEffect(() => {
-    if (!hasVideos || !loadMoreRef.current) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const target = entries[0];
-        if (target.isIntersecting && hasMore && !isLoadingVideos) {
-          setCurrentPage((prev) => prev + 1);
-        }
-      },
-      { threshold: 0.1 }
-    );
-
-    observer.observe(loadMoreRef.current);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [hasVideos, hasMore, isLoadingVideos]);
-
-  // 滚动超过一屏后显示置顶按钮
-  useEffect(() => {
-    const handleScroll = () => {
-      setShowBackToTop(getPageScrollTop() > 300);
-    };
-
-    handleScroll();
-    document.body.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('scroll', handleScroll, { passive: true });
-
-    return () => {
-      document.body.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, []);
-
-  // 返回顶部
-  const scrollToTop = () => {
-    try {
-      document.body.scrollTo({ top: 0, behavior: 'smooth' });
-      document.documentElement.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch {
-      scrollPageTo(0);
-    }
-  };
-
-  // 根据分类列表推导两级结构；平铺源回退为单行分类
+  // 有兩層的來源分成大類和小類；只有一層的就一排
   const isHierarchical = isHierarchicalCategories(categories);
   const parentCategories = isHierarchical
     ? getParentCategories(categories)
     : [];
-  const subCategories =
-    isHierarchical && selectedParentCategory
-      ? getChildCategories(categories, selectedParentCategory)
-      : [];
-  // 按名称过滤视频源
+  const subCategories = isHierarchical
+    ? getChildCategories(categories, selectedParentCategory)
+    : categories;
+
   const sourceFilterKeyword = sourceFilter.trim().toLowerCase();
   const filteredApiSites = sourceFilterKeyword
     ? apiSites.filter((site) =>
         site.name.toLowerCase().includes(sourceFilterKeyword)
       )
     : apiSites;
+  const sourceName =
+    apiSites.find((site) => site.key === selectedSource)?.name ?? '這個來源';
+  const other = bestOther(apiSites, selectedSource, speeds.speeds);
+  const isWaiting = listFor !== listKey || (isLoadingVideos && !videos.length);
+
+  const listEnd = (
+    <ListEnd
+      count={videos.length}
+      hasMore={hasMore}
+      loading={isLoadingVideos}
+      failed={Boolean(failed.videos)}
+      onMore={loadMore}
+      onRetry={() => retry('videos')}
+    />
+  );
+  const waiting = (
+    <>
+      <p className='ui-fb-wait ui-dim' role='status'>
+        正在打開{sourceName}，慢的話可以先換別的來源
+      </p>
+      <Skel count={12} />
+    </>
+  );
+  const down = (stage: Stage) => (
+    <>
+      <SourceDown
+        sites={apiSites}
+        current={selectedSource}
+        speeds={speeds}
+        onSwitch={handleSourceChange}
+        onRetry={() => retry(stage)}
+      />
+      {other && (
+        <OtherSource
+          site={other}
+          onOpen={() => handleSourceChange(other.key)}
+        />
+      )}
+    </>
+  );
+
+  // 連來源清單都沒有就沒得找，往下走去說明原因
+  if (viewMode === 'search' && (selectedSource || isLoadingSources)) {
+    const everywhere = `${
+      isSpecialVersion ? SPECIAL_SOURCE_PATH : '/search'
+    }?q=${encodeURIComponent(searchKeyword)}`;
+    let results: ReactNode = null;
+    if (searchKeyword && failed.videos && !videos.length) {
+      results = (
+        <Note
+          kind='bad'
+          title={`${sourceName}現在連不上`}
+          acts={
+            <>
+              <Btn icon={Search} href={everywhere}>
+                改找全部來源
+              </Btn>
+              <Btn icon={RefreshCw} onClick={() => retry('videos')}>
+                再試一次
+              </Btn>
+            </>
+          }
+        >
+          可能是對方暫時關站，或這裡的網路連不過去。
+        </Note>
+      );
+    } else if (searchKeyword && isWaiting) {
+      results = <Skel count={12} />;
+    } else if (searchKeyword && !videos.length) {
+      results = (
+        <Empty
+          icon={FolderSearch}
+          title={`${sourceName}裡沒有「${searchKeyword}」`}
+          acts={
+            <Btn icon={Search} href={everywhere}>
+              改找全部來源
+            </Btn>
+          }
+        >
+          換個寫法再找，或看看別的來源有沒有。
+        </Empty>
+      );
+    } else if (searchKeyword) {
+      results = (
+        <>
+          <Videos videos={videos} onBeforeNavigate={saveSnapshot} />
+          {listEnd}
+        </>
+      );
+    }
+    return (
+      <PageLayout
+        title={`在${sourceName}裡找`}
+        className='ui-fb'
+        back={hrefOf()}
+        find={null}
+      >
+        <div className='ui-stack ui-fb-w'>
+          <SearchBox
+            value={searchInputValue}
+            onChange={setSearchInputValue}
+            onSubmit={(keyword) =>
+              router.replace(hrefOf(keyword), { scroll: false })
+            }
+            placeholder='輸入片名'
+            autoFocus={!searchKeyword}
+          />
+          {searchKeyword && videos.length > 0 && (
+            <div className='ui-fb-pick'>
+              <p role='status'>
+                找到{' '}
+                <span className='ui-num'>{Math.max(total, videos.length)}</span>{' '}
+                部
+              </p>
+              <Btn kind='q' icon={Search} href={everywhere}>
+                改找全部來源
+              </Btn>
+            </div>
+          )}
+        </div>
+        {results}
+      </PageLayout>
+    );
+  }
+
+  const retrySources = (
+    <Btn icon={RefreshCw} onClick={() => retry('sources')}>
+      再試一次
+    </Btn>
+  );
+  let list: ReactNode;
+  if (failed.sources) {
+    list = <Note title='來源清單沒有讀到' acts={retrySources} />;
+  } else if (isLoadingSources && !apiSites.length) {
+    list = (
+      <p className='ui-dim' role='status'>
+        正在讀來源清單…
+      </p>
+    );
+  } else if (filteredApiSites.length) {
+    list = (
+      <SourceList
+        sites={filteredApiSites}
+        value={selectedSource}
+        onChange={handleSourceChange}
+        speeds={speeds}
+      />
+    );
+  } else {
+    list = (
+      <p className='ui-dim' role='status'>
+        {apiSites.length ? '沒有名稱符合的來源' : '這裡還沒有來源'}
+      </p>
+    );
+  }
+  const picker = (
+    <>
+      {apiSites.length > 0 && (
+        <Field
+          type='search'
+          icon={Search}
+          aria-label='找來源名稱'
+          placeholder='找來源名稱'
+          autoComplete='off'
+          value={sourceFilter}
+          onChange={(event) => setSourceFilter(event.target.value)}
+        />
+      )}
+      <Tabs
+        seg
+        label='來源種類'
+        value={sourceType}
+        onChange={handleSourceTypeChange}
+        items={[
+          { value: 'normal', label: '一般來源' },
+          { value: 'tvbox', label: 'TVBox 來源' },
+        ]}
+      />
+      {list}
+    </>
+  );
+
+  let body: ReactNode;
+  if (failed.sources) {
+    body = (
+      <Note kind='bad' title='來源清單讀不到' acts={retrySources}>
+        檢查一下網路再試一次。
+      </Note>
+    );
+  } else if (isLoadingSources && !apiSites.length) {
+    body = <Skel count={12} />;
+  } else if (!apiSites.length) {
+    const isTVBox = sourceType === 'tvbox';
+    body = (
+      <Empty
+        icon={Library}
+        title={isTVBox ? '還沒有 TVBox 來源' : '還沒有來源'}
+        acts={
+          <>
+            {isTVBox && (
+              <Btn kind='p' onClick={() => handleSourceTypeChange('normal')}>
+                看一般來源
+              </Btn>
+            )}
+            {!isTVBox && isAdmin && (
+              <Btn kind='p' href='/admin'>
+                去後台加來源
+              </Btn>
+            )}
+          </>
+        }
+      >
+        {isAdmin
+          ? '在後台加了來源，這裡就會列出來。'
+          : '站長加了來源，這裡就會列出來。'}
+      </Empty>
+    );
+  } else if (failed.categories) {
+    body = down('categories');
+  } else if (categoriesFor !== selectedSource) {
+    body = waiting;
+  } else if (!categories.length) {
+    body = (
+      <Empty
+        icon={Library}
+        title={`${sourceName}沒有分類可以逛`}
+        acts={
+          <Btn kind='p' icon={Search} href={hrefOf('')}>
+            用片名找
+          </Btn>
+        }
+      >
+        可以在這個來源裡用片名找，或換一個來源。
+      </Empty>
+    );
+  } else {
+    let grid: ReactNode;
+    if (failed.videos && !videos.length) grid = down('videos');
+    else if (isWaiting) grid = waiting;
+    else if (videos.length) {
+      grid = (
+        <>
+          <Videos videos={videos} onBeforeNavigate={saveSnapshot} />
+          {listEnd}
+        </>
+      );
+    } else {
+      grid = (
+        <Empty icon={FolderSearch} title='這個分類沒有片'>
+          換一個分類看看，或換別的來源。
+        </Empty>
+      );
+    }
+    body = (
+      <>
+        <div className='ui-fb-cats'>
+          {isHierarchical && (
+            <Tabs
+              seg
+              label='大分類'
+              value={selectedParentCategory}
+              onChange={handleParentCategoryChange}
+              items={parentCategories.map(({ id, name }) => ({
+                value: id,
+                label: name,
+              }))}
+            />
+          )}
+          {subCategories.length > 0 && (
+            <ScrollRow role='group' aria-label='分類'>
+              {subCategories.map(({ id, name }) => (
+                <Chip
+                  key={id}
+                  on={id === selectedCategory}
+                  onClick={() => handleCategoryChange(id)}
+                >
+                  {name}
+                </Chip>
+              ))}
+            </ScrollRow>
+          )}
+        </div>
+        {grid}
+      </>
+    );
+  }
 
   return (
-    <PageLayout title='按來源逛片' back='/more'>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
-        {/* 页面标题 */}
-        <div className='mb-6'>
-          <h1 className='flex items-center gap-2 text-2xl font-bold text-gray-800 dark:text-gray-200'>
-            源站寻片
-            {isSpecialVersion && (
-              <span className='rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-600 dark:bg-purple-900/30 dark:text-purple-400'>
-                特殊源
-              </span>
-            )}
-          </h1>
-          <p className='text-sm text-gray-500 dark:text-gray-400 mt-1'>
-            {isSpecialVersion
-              ? '仅浏览与搜索特殊源的内容'
-              : '根据可用视频源浏览分类内容'}
-          </p>
-        </div>
-
-        {/* 源选择和分类选择 */}
-        <div className='max-w-4xl mx-auto mb-8 space-y-6'>
-          {error && (
-            <p role='alert' className='text-sm text-red-600 dark:text-red-400'>
-              {error}
-            </p>
-          )}
-          {/* 源选择 CapsuleSwitch */}
-          <div className='relative'>
-            <div className='flex items-center justify-between gap-3 mb-3'>
-              <div className='flex shrink-0 items-center gap-2'>
-                <label className='block whitespace-nowrap text-sm font-medium text-gray-700 dark:text-gray-300'>
-                  选择视频源
-                </label>
-                <div
-                  className='flex items-center gap-1'
-                  role='group'
-                  aria-label='视频源类型'
-                >
-                  {[
-                    { label: '普通源', value: 'normal', icon: Globe },
-                    { label: 'TVBox 源', value: 'tvbox', icon: Tv },
-                  ].map(({ label, value, icon: Icon }) => (
-                    <button
-                      key={value}
-                      type='button'
-                      aria-label={label}
-                      title={label}
-                      aria-pressed={sourceType === value}
-                      onClick={() => handleSourceTypeChange(value)}
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-                        sourceType === value
-                          ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400'
-                          : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300'
-                      }`}
-                    >
-                      <Icon size={18} aria-hidden='true' />
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {/* 过滤视频源：伸缩搜索框 */}
-              <div
-                className={`flex items-center h-9 bg-gray-50/80 dark:bg-gray-800 border border-gray-200/50 dark:border-gray-700 rounded-lg shadow-sm transition-all duration-300 ease-in-out overflow-hidden ${
-                  isSourceFilterExpanded ? 'w-44 sm:w-56' : 'w-9'
-                }`}
-              >
-                <button
-                  type='button'
-                  aria-label='过滤视频源'
-                  onClick={() => {
-                    setIsSourceFilterExpanded(true);
-                    sourceFilterInputRef.current?.focus();
-                  }}
-                  className='flex-none w-9 h-9 flex items-center justify-center text-blue-500 hover:text-blue-600 transition-colors focus:outline-none focus-visible:outline-none'
-                >
-                  <Search size={18} />
-                </button>
-                <input
-                  ref={sourceFilterInputRef}
-                  type='text'
-                  value={sourceFilter}
-                  onChange={(e) => setSourceFilter(e.target.value)}
-                  onFocus={() => setIsSourceFilterExpanded(true)}
-                  // 内容为空失焦时收起搜索框
-                  onBlur={() => {
-                    if (!sourceFilter.trim()) setIsSourceFilterExpanded(false);
-                  }}
-                  placeholder='过滤视频源...'
-                  tabIndex={isSourceFilterExpanded ? 0 : -1}
-                  className={`min-w-0 w-full h-9 pr-3 text-sm bg-transparent border-0 focus:outline-none focus:ring-0 text-gray-700 dark:text-gray-300 placeholder:text-gray-400 dark:placeholder:text-gray-500 transition-opacity duration-300 ${
-                    isSourceFilterExpanded
-                      ? 'opacity-100'
-                      : 'opacity-0 pointer-events-none'
-                  }`}
-                />
-              </div>
-            </div>
-            {isLoadingSources && apiSites.length === 0 ? (
-              <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                <Loader2 className='h-5 w-5 animate-spin text-gray-400' />
-                <span className='ml-2 text-sm text-gray-500 dark:text-gray-400'>
-                  加载视频源中...
-                </span>
-              </div>
-            ) : apiSites.length === 0 ? (
-              <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                <span className='text-sm text-gray-500 dark:text-gray-400'>
-                  暂无可用源
-                </span>
-              </div>
-            ) : filteredApiSites.length === 0 ? (
-              <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                <span className='text-sm text-gray-500 dark:text-gray-400'>
-                  没有匹配的视频源
-                </span>
-              </div>
-            ) : (
-              <div className='flex'>
-                <CapsuleSwitch
-                  options={filteredApiSites.map((site) => ({
-                    label: site.name,
-                    value: site.key,
-                  }))}
-                  active={selectedSource}
-                  onChange={(value) => {
-                    if (value === selectedSource && viewMode === 'browse')
-                      return;
-                    setSelectedSource(value);
-                    handleBackToBrowse();
-                  }}
-                />
-              </div>
-            )}
+    <PageLayout
+      title='按來源逛片'
+      className='ui-fb'
+      back={isSpecialVersion ? SPECIAL_SOURCE_PATH : undefined}
+      find={selectedSource ? hrefOf('') : undefined}
+      placeholder={selectedSource && `在${sourceName}裡找片`}
+      zone={
+        <Zone
+          title={isSpecialVersion ? '按來源逛片（特殊來源）' : '按來源逛片'}
+        />
+      }
+    >
+      <div className='ui-fb-src'>
+        <aside className='ui-fb-sl' aria-label='選來源'>
+          {picker}
+          <SpeedButton sites={filteredApiSites} speeds={speeds} />
+          <small className='ui-dim'>
+            <TestedAt at={speeds.at} />
+          </small>
+        </aside>
+        <div className='ui-fb-sb'>
+          <div className='ui-fb-f ui-fb-mo'>
+            <SourceButton
+              name={selectedSource ? sourceName : '選來源'}
+              onClick={() => setPicking(true)}
+            />
           </div>
-
-          {/* 搜索框 */}
-          {selectedSource && (
-            <div className='relative'>
-              <form onSubmit={handleSearch}>
-                <div className='relative'>
-                  <input
-                    type='text'
-                    value={searchInputValue}
-                    onChange={(e) => setSearchInputValue(e.target.value)}
-                    placeholder='搜索视频...'
-                    className='w-full h-12 rounded-lg bg-gray-50/80 py-3 pl-4 pr-12 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:bg-white border border-gray-200/50 shadow-sm dark:bg-gray-800 dark:text-gray-300 dark:focus:bg-gray-700 dark:border-gray-700'
-                  />
-                  <button
-                    type='submit'
-                    aria-label='搜索视频'
-                    className='absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-blue-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-gray-600 transition-colors'
-                  >
-                    <Search size={20} />
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* 搜索结果提示和返回按钮 */}
-          {viewMode === 'search' && searchKeyword && (
-            <div className='flex items-center justify-between bg-blue-50/80 dark:bg-blue-900/20 border border-blue-200/50 dark:border-blue-800/50 rounded-lg px-4 py-3'>
-              <span className='text-sm text-gray-700 dark:text-gray-300'>
-                搜索结果: <span className='font-medium'>{searchKeyword}</span>
-              </span>
-              <button
-                onClick={handleBackToBrowse}
-                className='text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 font-medium'
-              >
-                返回分类浏览
-              </button>
-            </div>
-          )}
-
-          {/* 分类选择：两级源为「类型 → 分类」联动，平铺源仅显示分类 */}
-          {selectedSource && viewMode === 'browse' && (
-            <div className='relative space-y-6'>
-              {isLoadingCategories && categories.length === 0 ? (
-                <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                  <Loader2 className='h-5 w-5 animate-spin text-gray-400' />
-                  <span className='ml-2 text-sm text-gray-500 dark:text-gray-400'>
-                    加载分类中...
-                  </span>
-                </div>
-              ) : categories.length === 0 ? (
-                <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
-                  <span className='text-sm text-gray-500 dark:text-gray-400'>
-                    暂无分类
-                  </span>
-                </div>
-              ) : isHierarchical ? (
-                <>
-                  <div>
-                    <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3'>
-                      选择类型
-                    </label>
-                    <div className='flex'>
-                      <CapsuleSwitch
-                        options={parentCategories.map((category) => ({
-                          label: category.name,
-                          value: category.id,
-                        }))}
-                        active={selectedParentCategory}
-                        onChange={handleParentCategoryChange}
-                      />
-                    </div>
-                  </div>
-                  {subCategories.length > 0 && (
-                    <div>
-                      <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3'>
-                        选择分类
-                      </label>
-                      <div className='flex'>
-                        <CapsuleSwitch
-                          options={subCategories.map((category) => ({
-                            label: category.name,
-                            value: category.id,
-                          }))}
-                          active={selectedCategory}
-                          onChange={handleCategoryChange}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div>
-                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3'>
-                    选择分类
-                  </label>
-                  <div className='flex'>
-                    <CapsuleSwitch
-                      options={categories.map((category) => ({
-                        label: category.name,
-                        value: category.id,
-                      }))}
-                      active={selectedCategory}
-                      onChange={handleCategoryChange}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {body}
         </div>
-
-        {/* 视频列表 */}
-        {selectedSource &&
-          (viewMode === 'search' ? searchKeyword : selectedCategory) && (
-            <div className='max-w-[95%] mx-auto mt-8'>
-              <div className='mb-4'>
-                <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                  视频列表
-                </h2>
-              </div>
-
-              {isLoadingVideos && currentPage === 1 ? (
-                <div className='flex justify-center items-center h-40'>
-                  <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500'></div>
-                </div>
-              ) : videos.length === 0 ? (
-                <div className='text-center text-gray-500 py-8 dark:text-gray-400'>
-                  暂无视频
-                </div>
-              ) : (
-                <>
-                  <div className='grid grid-cols-3 gap-x-2 gap-y-14 sm:gap-y-20 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8'>
-                    {videos.map((item) => (
-                      <div key={`${item.source}-${item.id}`} className='w-full'>
-                        <VideoCard
-                          id={item.id}
-                          title={item.title}
-                          poster={item.poster}
-                          episodes={item.vod_total || item.episodes.length}
-                          source={item.source}
-                          source_name={item.source_name}
-                          douban_id={item.douban_id}
-                          year={item.year}
-                          from='source-search'
-                          type={
-                            (item.vod_total || item.episodes.length) > 1
-                              ? 'tv'
-                              : 'movie'
-                          }
-                          isAnime={isAnimeCategoryText(
-                            item.type_name,
-                            item.class
-                          )}
-                          typeName={item.type_name || item.class}
-                          cmsData={
-                            isTVBoxBridgeSource(item.source)
-                              ? undefined
-                              : {
-                                  desc: item.desc,
-                                  episodes: item.episodes,
-                                  episodes_titles: item.episodes_titles,
-                                }
-                          }
-                          onBeforeNavigate={saveSnapshot}
-                        />
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Infinite scroll trigger */}
-                  <div
-                    ref={loadMoreRef}
-                    className='flex justify-center items-center py-8'
-                  >
-                    {isLoadingVideos && (
-                      <div className='animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500'></div>
-                    )}
-                    {!hasMore && videos.length > 0 && (
-                      <span className='text-sm text-gray-500 dark:text-gray-400'>
-                        没有更多了
-                      </span>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
       </div>
-
-      {/* 置顶（返回顶部）悬浮按钮 */}
-      <button
-        onClick={scrollToTop}
-        className={`fixed bottom-20 md:bottom-6 right-6 z-[500] w-12 h-12 bg-green-500/90 hover:bg-green-500 text-white rounded-full shadow-lg backdrop-blur-sm transition-all duration-300 ease-in-out flex items-center justify-center group ${
-          showBackToTop
-            ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 translate-y-4 pointer-events-none'
-        }`}
-        aria-label='返回顶部'
+      <Sheet
+        open={picking}
+        onClose={() => setPicking(false)}
+        title='選來源'
+        sub={<TestedAt at={speeds.at} />}
+        foot={<SpeedButton sites={filteredApiSites} speeds={speeds} />}
       >
-        <ChevronUp className='w-6 h-6 transition-transform group-hover:scale-110' />
-      </button>
+        <div className='ui-stack'>{picker}</div>
+      </Sheet>
     </PageLayout>
   );
 }

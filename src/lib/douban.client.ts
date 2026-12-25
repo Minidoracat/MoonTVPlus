@@ -281,16 +281,6 @@ async function requestDoubanWithFallback<T>(
   }
 }
 
-function dispatchDoubanGlobalError(message: string) {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent('globalError', {
-        detail: { message },
-      })
-    );
-  }
-}
-
 /**
  * 浏览器端豆瓣分类数据获取函数
  */
@@ -365,33 +355,28 @@ export async function getDoubanCategories(
   const { kind, category, type, pageLimit = 20, pageStart = 0 } = params;
   const { proxyType, proxyUrl, backupProxyType, backupProxyUrl } =
     getDoubanProxyConfig();
-  try {
-    return await requestDoubanWithFallback(
-      { proxyType, proxyUrl },
-      { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
-      async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
-        if (useDirectApi) {
-          const response = await fetch(
-            `/api/douban/categories?kind=${kind}&category=${category}&type=${type}&limit=${pageLimit}&start=${pageStart}`
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
-          }
-          return response.json();
-        }
-
-        return fetchDoubanCategories(
-          params,
-          requestProxyUrl,
-          useTencentCDN,
-          useAliCDN
+  return requestDoubanWithFallback(
+    { proxyType, proxyUrl },
+    { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
+    async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
+      if (useDirectApi) {
+        const response = await fetch(
+          `/api/douban/categories?kind=${kind}&category=${category}&type=${type}&limit=${pageLimit}&start=${pageStart}`
         );
+        if (!response.ok) {
+          throw new Error(`HTTP error! Status: ${response.status}`);
+        }
+        return response.json();
       }
-    );
-  } catch (error) {
-    dispatchDoubanGlobalError('获取豆瓣分类数据失败');
-    throw error;
-  }
+
+      return fetchDoubanCategories(
+        params,
+        requestProxyUrl,
+        useTencentCDN,
+        useAliCDN
+      );
+    }
+  );
 }
 
 interface DoubanListParams {
@@ -407,33 +392,23 @@ export async function getDoubanList(
   const { tag, type, pageLimit = 20, pageStart = 0 } = params;
   const { proxyType, proxyUrl, backupProxyType, backupProxyUrl } =
     getDoubanProxyConfig();
-  try {
-    return await requestDoubanWithFallback(
-      { proxyType, proxyUrl },
-      { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
-      async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
-        if (useDirectApi) {
-          const response = await fetch(
-            `/api/douban?tag=${tag}&type=${type}&pageSize=${pageLimit}&pageStart=${pageStart}`
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
-          }
-          return response.json();
-        }
-
-        return fetchDoubanList(
-          params,
-          requestProxyUrl,
-          useTencentCDN,
-          useAliCDN
+  return requestDoubanWithFallback(
+    { proxyType, proxyUrl },
+    { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
+    async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
+      if (useDirectApi) {
+        const response = await fetch(
+          `/api/douban?tag=${tag}&type=${type}&pageSize=${pageLimit}&pageStart=${pageStart}`
         );
+        if (!response.ok) {
+          throw new Error(`HTTP error! Status: ${response.status}`);
+        }
+        return response.json();
       }
-    );
-  } catch (error) {
-    dispatchDoubanGlobalError('获取豆瓣列表数据失败');
-    throw error;
-  }
+
+      return fetchDoubanList(params, requestProxyUrl, useTencentCDN, useAliCDN);
+    }
+  );
 }
 
 export async function fetchDoubanList(
@@ -560,33 +535,28 @@ export async function getDoubanRecommends(
   } = params;
   const { proxyType, proxyUrl, backupProxyType, backupProxyUrl } =
     getDoubanProxyConfig();
-  try {
-    return await requestDoubanWithFallback(
-      { proxyType, proxyUrl },
-      { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
-      async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
-        if (useDirectApi) {
-          const response = await fetch(
-            `/api/douban/recommends?kind=${kind}&limit=${pageLimit}&start=${pageStart}&category=${category}&format=${format}&region=${region}&year=${year}&platform=${platform}&sort=${sort}&label=${label}`
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
-          }
-          return response.json();
-        }
-
-        return fetchDoubanRecommends(
-          params,
-          requestProxyUrl,
-          useTencentCDN,
-          useAliCDN
+  return requestDoubanWithFallback(
+    { proxyType, proxyUrl },
+    { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
+    async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
+      if (useDirectApi) {
+        const response = await fetch(
+          `/api/douban/recommends?kind=${kind}&limit=${pageLimit}&start=${pageStart}&category=${category}&format=${format}&region=${region}&year=${year}&platform=${platform}&sort=${sort}&label=${label}`
         );
+        if (!response.ok) {
+          throw new Error(`HTTP error! Status: ${response.status}`);
+        }
+        return response.json();
       }
-    );
-  } catch (error) {
-    dispatchDoubanGlobalError('获取豆瓣推荐数据失败');
-    throw error;
-  }
+
+      return fetchDoubanRecommends(
+        params,
+        requestProxyUrl,
+        useTencentCDN,
+        useAliCDN
+      );
+    }
+  );
 }
 
 async function fetchDoubanRecommends(
@@ -759,7 +729,11 @@ export async function getDoubanDetail(
     );
   } catch (error) {
     if (!options.suppressGlobalError) {
-      dispatchDoubanGlobalError('获取豆瓣详情数据失败');
+      window.dispatchEvent(
+        new CustomEvent('globalError', {
+          detail: { message: '获取豆瓣详情数据失败' },
+        })
+      );
     }
     throw error;
   }

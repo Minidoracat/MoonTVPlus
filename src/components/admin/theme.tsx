@@ -410,12 +410,17 @@ export function ThemeForm({
       }
     }
     const minutes = draft.cacheMinutes;
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 43200) {
+    const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= 43200;
+    if (draft.enableCache && !valid) {
       toast('「記住幾分鐘」要填 1 到 43200 的整數', { bad: true });
       return;
     }
     setBusy(true);
-    await onSave(draft, settle);
+    // 關掉時欄位收起來了，裡面填錯的就用原本存的
+    await onSave(
+      { ...draft, cacheMinutes: valid ? minutes : saved.cacheMinutes },
+      settle
+    );
     setBusy(false);
   };
   return (

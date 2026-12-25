@@ -589,7 +589,13 @@ export function Tbl({
   onPick,
 }: {
   head: ReactNode[];
-  rows: { id: string; cells: ReactNode[]; label?: string }[];
+  /** pickable: false 的列不能勾，全選也不算它 */
+  rows: {
+    id: string;
+    cells: ReactNode[];
+    label?: string;
+    pickable?: boolean;
+  }[];
   /** 要勾選時才給：勾了哪幾列的 id */
   picked?: Set<string>;
   onPick?: (picked: Set<string>) => void;
@@ -599,6 +605,7 @@ export function Tbl({
     ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
     onPick?.(next);
   };
+  const pickable = rows.filter((row) => row.pickable !== false);
   return (
     <div className='ui-tbl-w'>
       <table className='ui-tbl'>
@@ -610,11 +617,12 @@ export function Tbl({
                   type='checkbox'
                   aria-label='全選'
                   checked={
-                    rows.length > 0 && rows.every((row) => picked.has(row.id))
+                    pickable.length > 0 &&
+                    pickable.every((row) => picked.has(row.id))
                   }
                   onChange={(event) =>
                     pick(
-                      rows.map((row) => row.id),
+                      pickable.map((row) => row.id),
                       event.target.checked
                     )
                   }
@@ -631,12 +639,14 @@ export function Tbl({
             <tr key={row.id}>
               {picked && (
                 <td className='ui-ck'>
-                  <input
-                    type='checkbox'
-                    aria-label={`選「${row.label ?? row.id}」`}
-                    checked={picked.has(row.id)}
-                    onChange={(event) => pick([row.id], event.target.checked)}
-                  />
+                  {row.pickable !== false && (
+                    <input
+                      type='checkbox'
+                      aria-label={`選「${row.label ?? row.id}」`}
+                      checked={picked.has(row.id)}
+                      onChange={(event) => pick([row.id], event.target.checked)}
+                    />
+                  )}
                 </td>
               )}
               {row.cells.map((cell, index) => (

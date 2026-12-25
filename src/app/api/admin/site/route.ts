@@ -8,7 +8,7 @@ import {
   resolveAnimeScheduleDataSourceSetting,
 } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
+import { getConfig, isDegradedConfigObject } from '@/lib/config';
 import { db } from '@/lib/db';
 import { normalizeApiBaseUrl } from '@/lib/url';
 
@@ -33,6 +33,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const username = authInfo.username;
+
+    // 权限校验 - 使用v2用户系统
+    if (username !== process.env.USERNAME) {
+      const userInfo = await db.getUserInfoV2(username);
+      if (!userInfo || userInfo.role !== 'admin' || userInfo.banned) {
+        return NextResponse.json({ error: '权限不足' }, { status: 401 });
+      }
+    }
+
+    // 讀不到資料庫時回的是臨時預設值，拿它墊底會把真正的設定蓋掉
+    const adminConfig = await getConfig();
+    if (isDegradedConfigObject(adminConfig)) {
+      return NextResponse.json(
+        { error: '当前无法读取管理配置，请稍后再保存' },
+        { status: 503 }
+      );
+    }
 
     const {
       SiteName,
@@ -101,7 +118,8 @@ export async function POST(request: NextRequest) {
       AnalyticsScriptUrl,
       AnalyticsWebsiteId,
       AnalyticsCustomScript,
-    } = body as {
+      // 網站設定、註冊、去廣告各自只送自己那頁的欄位，沒送的用現在的值
+    } = { ...adminConfig.SiteConfig, ...body } as {
       SiteName: string;
       Announcement: string;
       AnnouncementDisplayMode?: 'once' | 'every';
@@ -288,16 +306,6 @@ export async function POST(request: NextRequest) {
       (AnalyticsCustomScript !== undefined && typeof AnalyticsCustomScript !== 'string')
     ) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
-    }
-
-    const adminConfig = await getConfig();
-
-    // 权限校验 - 使用v2用户系统
-    if (username !== process.env.USERNAME) {
-      const userInfo = await db.getUserInfoV2(username);
-      if (!userInfo || userInfo.role !== 'admin' || userInfo.banned) {
-        return NextResponse.json({ error: '权限不足' }, { status: 401 });
-      }
     }
 
     // 更新缓存中的站点设置

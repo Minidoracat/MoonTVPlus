@@ -11,8 +11,8 @@ export const TRADITIONAL_CHINESE_CHANGE_EVENT =
 // 整棵子树跳过：不含用户可见文本或不应被修改
 const SKIP_SUBTREE_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT']);
 
-// 需要转换的元素属性（用户可见的提示文本）
-const TEXT_ATTRIBUTES = ['title', 'placeholder', 'alt', 'aria-label'];
+// 需要转换的元素属性（用户可见的提示文本）；data-l 是手機表格小卡的欄名，CSS 直接印出來
+const TEXT_ATTRIBUTES = ['title', 'placeholder', 'alt', 'aria-label', 'data-l'];
 
 const CHINESE_CHAR_REGEX = /[一-鿿]/;
 

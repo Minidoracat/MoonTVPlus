@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
     } else {
       // 优先从新版本获取用户信息
       const operatorInfo = await db.getUserInfoV2(authInfo.username);
-      if (operatorInfo) {
+      if (operatorInfo && !operatorInfo.banned) {
         operatorRole = operatorInfo.role;
       }
     }

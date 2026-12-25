@@ -15,7 +15,11 @@ async function assertAdmin(request: NextRequest) {
 
   const storage = getStorage();
   const userInfo = await storage.getUserInfoV2?.(authInfo.username);
-  if (!userInfo || (userInfo.role !== 'admin' && userInfo.role !== 'owner')) {
+  if (
+    !userInfo ||
+    userInfo.banned ||
+    (userInfo.role !== 'admin' && userInfo.role !== 'owner')
+  ) {
     return { error: 'Forbidden', status: 403 } as const;
   }
 

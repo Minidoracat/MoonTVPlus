@@ -160,7 +160,7 @@ const GROUPS: [title: string, pages: Page[]][] = [
         's=site&p=danmaku',
         [
           ['彈幕從哪裡來'],
-          ['彈幕網址和密碼', '', 'token', 'at=彈幕網址'],
+          ['彈幕網址和密碼', '', 'token', 'at=彈幕網址|彈幕從哪裡來'],
           ['打開影片就載入彈幕'],
         ],
       ],

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getStorage } from '@/lib/db';
 
-import { hideNames } from '../_utils';
+import { hideNames, isManager } from '../_utils';
 
 export const runtime = 'nodejs';
 
@@ -26,7 +26,7 @@ export async function GET(
     }
 
     return NextResponse.json({
-      request: hideNames(movieRequest, authInfo.role),
+      request: hideNames(movieRequest, await isManager(authInfo.username)),
     });
   } catch (error) {
     console.error('获取求片详情失败:', error);
@@ -51,16 +51,8 @@ export async function PATCH(
     const storage = getStorage();
 
     // 检查权限：只有管理员和站长可以操作
-    if (storage.getUserInfoV2) {
-      const userInfo = await storage.getUserInfoV2(authInfo.username);
-      if (userInfo?.role !== 'admin' && userInfo?.role !== 'owner') {
-        return NextResponse.json({ error: '无权限操作' }, { status: 403 });
-      }
-    } else {
-      // 如果不支持 getUserInfoV2，只允许站长操作
-      if (authInfo.username !== process.env.USERNAME) {
-        return NextResponse.json({ error: '无权限操作' }, { status: 403 });
-      }
+    if (!(await isManager(authInfo.username))) {
+      return NextResponse.json({ error: '无权限操作' }, { status: 403 });
     }
 
     const body = await request.json();
@@ -129,16 +121,8 @@ export async function DELETE(
     const storage = getStorage();
 
     // 检查权限：只有管理员和站长可以删除
-    if (storage.getUserInfoV2) {
-      const userInfo = await storage.getUserInfoV2(authInfo.username);
-      if (userInfo?.role !== 'admin' && userInfo?.role !== 'owner') {
-        return NextResponse.json({ error: '无权限操作' }, { status: 403 });
-      }
-    } else {
-      // 如果不支持 getUserInfoV2，只允许站长操作
-      if (authInfo.username !== process.env.USERNAME) {
-        return NextResponse.json({ error: '无权限操作' }, { status: 403 });
-      }
+    if (!(await isManager(authInfo.username))) {
+      return NextResponse.json({ error: '无权限操作' }, { status: 403 });
     }
 
     const movieRequest = await storage.getMovieRequest(params.id);

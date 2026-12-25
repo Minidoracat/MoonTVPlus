@@ -14,7 +14,7 @@ import {
   toast,
 } from '@/components/ui';
 
-import { checkConfigFile, mergeConfigFile } from './config-file';
+import { checkConfigFile, dropBom, mergeConfigFile } from './config-file';
 import { AdminHead } from './frame';
 import { bind, Full, reason, useDraft } from './kit';
 
@@ -78,7 +78,7 @@ export function ConfigFileForm({
     }
     setBusy('fetch');
     try {
-      const content = await onFetch(draft.url, draft.proxy);
+      const content = dropBom(await onFetch(draft.url, draft.proxy));
       set({ content });
       setSettled(content);
       setCheckedAt(new Date().toISOString());
@@ -240,7 +240,9 @@ export function ConfigFileForm({
                   aria-label='設定檔內容'
                   placeholder={'{\n  "api_site": {}\n}'}
                   value={draft.content}
-                  onChange={(event) => set({ content: event.target.value })}
+                  onChange={(event) =>
+                    set({ content: dropBom(event.target.value) })
+                  }
                 />
               </div>
             </div>

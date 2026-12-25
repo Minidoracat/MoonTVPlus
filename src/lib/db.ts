@@ -1046,6 +1046,11 @@ export class DbManager {
   }
 
   async saveAdminConfig(config: AdminConfig): Promise<void> {
+    // 讀不到資料庫時 getConfig() 給的是臨時預設值，存回去會把真的設定蓋掉
+    const { isDegradedConfigObject } = await import('./config');
+    if (isDegradedConfigObject(config)) {
+      throw new Error('当前无法读取管理配置，请稍后再保存');
+    }
     if (typeof (this.storage as any).setAdminConfig === 'function') {
       await (this.storage as any).setAdminConfig(config);
     }

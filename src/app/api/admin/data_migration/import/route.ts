@@ -452,7 +452,6 @@ export async function POST(req: NextRequest) {
 
             // 导入漫画书架 / 阅读记录
             (async () => {
-              if (!backupHasMangaData) return;
               const mangaShelfEntries = Object.entries((user.mangaData?.shelf || preservedMangaData[username]?.mangaShelf || {}));
               for (let j = 0; j < mangaShelfEntries.length; j += DATA_BATCH_SIZE) {
                 const batch = mangaShelfEntries.slice(j, j + DATA_BATCH_SIZE);
@@ -472,7 +471,6 @@ export async function POST(req: NextRequest) {
 
             // 导入电子书书架 / 阅读记录
             (async () => {
-              if (!backupHasBookData) return;
               const bookShelfEntries = Object.entries((user.bookData?.shelf || preservedBookData[username]?.bookShelf || {}));
               for (let j = 0; j < bookShelfEntries.length; j += DATA_BATCH_SIZE) {
                 const batch = bookShelfEntries.slice(j, j + DATA_BATCH_SIZE);

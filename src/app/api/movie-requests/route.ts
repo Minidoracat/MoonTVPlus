@@ -5,7 +5,7 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getStorage } from '@/lib/db';
 import { MovieRequest } from '@/lib/types';
 
-import { hideNames } from './_utils';
+import { hideNames, isManager } from './_utils';
 
 export const runtime = 'nodejs';
 
@@ -31,8 +31,9 @@ export async function GET(request: NextRequest) {
         requestIds.map(id => storage.getMovieRequest(id))
       );
       const filtered = requests.filter(r => r !== null) as MovieRequest[];
+      const manager = await isManager(authInfo.username);
       return NextResponse.json({
-        requests: filtered.map(r => hideNames(r, authInfo.role)),
+        requests: filtered.map(r => hideNames(r, manager)),
       });
     }
 
@@ -45,9 +46,8 @@ export async function GET(request: NextRequest) {
     }
 
     // 列表页不返回 requestedBy
-    requests = requests.map(r =>
-      hideNames(r, detail ? authInfo.role : undefined)
-    );
+    const manager = detail && (await isManager(authInfo.username));
+    requests = requests.map(r => hideNames(r, manager));
 
     // 按求片人数和时间排序
     requests.sort((a, b) => {
@@ -154,7 +154,7 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json({
         message: '已加入求片',
-        request: hideNames(existing, authInfo.role)
+        request: hideNames(existing, await isManager(authInfo.username))
       });
     }
 

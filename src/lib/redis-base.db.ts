@@ -1057,6 +1057,14 @@ export abstract class BaseRedisStorage implements IStorage {
       this.adapter.del(this.mangaReadHashKey(userName))
     );
 
+    // 電子書的也要刪，不然同名帳號重建後會看到前一個人的
+    await this.withRetry(() =>
+      this.adapter.del(this.bookShelfHashKey(userName))
+    );
+    await this.withRetry(() =>
+      this.adapter.del(this.bookReadHashKey(userName))
+    );
+
     // 删除旧的收藏key（如果有）
     const favoritePattern = `u:${userName}:fav:*`;
     const favoriteKeys = await this.withRetry(() =>
@@ -1612,6 +1620,15 @@ export abstract class BaseRedisStorage implements IStorage {
 
     // 清除缓存
     userInfoCache?.delete(userName);
+  }
+
+  /** 在這個群組裡的人，含站長。刪群組時靠它把人移出來 */
+  async getUsersByTag(tagName: string): Promise<string[]> {
+    const users = await this.getAllUsers();
+    const infos = await Promise.all(
+      users.map((user) => this.getUserInfoV2(user))
+    );
+    return users.filter((_, index) => infos[index]?.tags?.includes(tagName));
   }
 
   // ---------- 搜索历史 ----------

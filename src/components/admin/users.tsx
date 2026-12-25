@@ -22,6 +22,7 @@ import {
 } from '@/lib/feature-permissions';
 
 import { iconOf, nameOf } from '@/components/account/devices';
+import { logout } from '@/components/account/logout';
 import { when } from '@/components/account/notice';
 import { RowsSkel } from '@/components/account/RowsSkel';
 import {
@@ -337,7 +338,12 @@ function PasswordSheet({
         targetUsername: username,
         targetPassword: password,
       });
-      toast(`密碼換好了，${who}的裝置都已登出`);
+      if (self) {
+        // 這台的登入也失效了，留在這裡做什麼都會失敗
+        await logout();
+        return;
+      }
+      toast('密碼換好了，他的裝置都已登出');
       onDone();
     } catch (error) {
       toast(`密碼沒有換：${reason(error)}`, { bad: true });
@@ -490,7 +496,7 @@ function UserSheet({
     }),
     [user]
   );
-  const { draft, set, changes } = useDraft(saved);
+  const { draft, set, changes, settle } = useDraft(saved);
   const [panel, setPanel] = useState<'sources' | 'password' | 'devices' | null>(
     null
   );
@@ -517,6 +523,7 @@ function UserSheet({
     }
     const send = (action: string, body = {}) =>
       act({ action, targetUsername: username, ...body });
+    let done = false;
     setBusy(true);
     try {
       if (draft.group !== saved.group) {
@@ -536,16 +543,19 @@ function UserSheet({
       if (draft.banned !== saved.banned) {
         await send(draft.banned ? 'ban' : 'unban');
       }
+      done = true;
+      settle();
       toast(`「${username}」的設定存好了`);
-      onClose();
     } catch (error) {
       // 可能前幾項已經存進去了，重讀之後只剩沒存到的算「改過」
       toast(`有些沒有存到：${reason(error)}。沒存到的還留著，可以再存一次`, {
         bad: true,
       });
     }
+    // 名單換成新的才收面板，馬上再打開才不會是舊的
     await reload();
     setBusy(false);
+    if (done) onClose();
   };
 
   const remove = async () => {
@@ -556,16 +566,18 @@ function UserSheet({
       danger: true,
     });
     if (!yes) return;
+    let done = false;
     setBusy(true);
     try {
       await act({ action: 'deleteUser', targetUsername: username });
+      done = true;
       toast(`已經刪除「${username}」`);
-      onClose();
     } catch (error) {
       toast(`沒有刪除：${reason(error)}`, { bad: true });
     }
     await reload();
     setBusy(false);
+    if (done) onClose();
   };
 
   const manage = role !== 'owner' && !self;
@@ -742,13 +754,15 @@ function NewUserSheet({
       return;
     }
     toast('新增好了，請對方登入看看');
-    onClose();
     await reload();
+    onClose();
   };
   return (
     <Sheet
       open
-      onClose={() => void leave(Boolean(username || password), onClose)}
+      onClose={() =>
+        void leave(!busy && Boolean(username || password), onClose)
+      }
       title='新增使用者'
       foot={
         <Btn kind='p' busy={busy} onClick={() => void add()}>
@@ -801,6 +815,7 @@ function BatchSheet({
   const [group, setGroup] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const save = async () => {
+    let done = false;
     setBusy(true);
     try {
       await act({
@@ -808,13 +823,14 @@ function BatchSheet({
         usernames: names,
         userGroups: group ? [group] : [],
       });
+      done = true;
       toast(`換好了，${names.length} 個人都換了群組`);
-      onDone();
     } catch (error) {
       toast(`有些沒有換到：${reason(error)}`, { bad: true });
     }
-    setBusy(false);
     await reload();
+    setBusy(false);
+    if (done) onDone();
   };
   return (
     <Sheet
@@ -898,15 +914,6 @@ function UserList({
         RANK[a.role] - RANK[b.role]
     );
   const current = users?.find((user) => user.username === editing);
-
-  const pick = (next: Set<string>) => {
-    const locked = users?.filter(
-      (user) => next.has(user.username) && !manageable(user)
-    );
-    locked?.forEach((user) => next.delete(user.username));
-    if (locked?.length) toast('站長和其他管理員只有站長能改，沒有選進來');
-    setPicked(next);
-  };
 
   const setManga = async (username: string, allowed: boolean) => {
     setBusy(username);
@@ -1017,11 +1024,12 @@ function UserList({
         <Tbl
           head={['名稱', '身分', '群組', '可用來源', '成人漫畫', '']}
           picked={legacy ? undefined : picked}
-          onPick={pick}
+          onPick={setPicked}
           rows={users.map((user) => {
             const count = countSources(user, groups);
             return {
               id: user.username,
+              pickable: manageable(user),
               cells: [
                 <span key='name' className='ui-aa-who'>
                   <Avatar name={user.username} />
@@ -1126,10 +1134,12 @@ function UserList({
             sm
             className='ui-only-m'
             onClick={() =>
-              pick(
+              setPicked(
                 new Set([
                   ...Array.from(picked),
-                  ...(users ?? []).map((user) => user.username),
+                  ...(users ?? [])
+                    .filter(manageable)
+                    .map((user) => user.username),
                 ])
               )
             }
@@ -1153,7 +1163,8 @@ function UserList({
           owner={owner}
           oidcName={oidcName}
           onClose={() => {
-            setEditing(null);
+            // 存到一半先關掉、又打開別人的，不要把別人的關掉
+            setEditing((now) => (now === current.username ? null : now));
             setPicked(new Set());
           }}
         />
@@ -1198,27 +1209,19 @@ function GroupSheet({
     }),
     [group]
   );
-  const { draft, set, changes } = useDraft(saved);
+  const { draft, set, changes, settle } = useDraft(saved);
   const [busy, setBusy] = useState(false);
   const send = async (
     groupAction: 'add' | 'edit' | 'delete',
     groupName: string,
-    body = {},
-    leaving: string[] = []
+    body = {}
   ) => {
     setBusy(true);
     try {
-      // Redis 的 db.getUsersByTag 沒有實作，只刪群組的話人會卡在不存在的群組、什麼功能都沒有
-      if (leaving.length) {
-        await act({
-          action: 'batchUpdateUserGroups',
-          usernames: leaving,
-          userGroups: [],
-        });
-      }
       await act({ action: 'userGroup', groupAction, groupName, ...body });
-      onClose();
+      settle();
       await reload();
+      onClose();
       return true;
     } catch (error) {
       toast(`沒有存到：${reason(error)}`, { bad: true });
@@ -1256,7 +1259,7 @@ function GroupSheet({
       const names = people.slice(0, 5).join('、');
       text = `${names}${
         people.length > 5 ? ` 等 ${people.length} 個人` : ''
-      }會變成沒有群組，也就是全部來源和功能都能用。這個動作不能復原。`;
+      }會離開這個群組。沒有別的群組的人，全部來源和功能都能用。這個動作不能復原。`;
     }
     const yes = await confirmBox({
       title: `刪除「${draft.name}」群組？`,
@@ -1264,7 +1267,7 @@ function GroupSheet({
       yes: '刪除群組',
       danger: true,
     });
-    if (yes && (await send('delete', draft.name, {}, people))) {
+    if (yes && (await send('delete', draft.name))) {
       toast(`已經刪除「${draft.name}」群組`);
     }
   };
@@ -1447,7 +1450,9 @@ function GroupList({
           {...shared}
           group={current}
           people={inGroup(current.name)}
-          onClose={() => setEditing(null)}
+          onClose={() =>
+            setEditing((now) => (now === current.name ? null : now))
+          }
         />
       )}
       {adding && <GroupSheet {...shared} people={[]} onClose={onAdded} />}
@@ -1463,8 +1468,11 @@ export function UsersPage(props: UsersProps) {
   const group = params.get('p') === 'group';
   const adding = params.get('do') === 'new' && !legacy;
   const home = TABS[group ? 1 : 0].href;
-  const setAdding = (on: boolean) =>
+  const setAdding = (on: boolean) => {
+    // 存到一半先關掉、去了別的地方，不要又把人拉回來
+    if (!on && !window.location.search.includes('do=new')) return;
     router.replace(on ? `${home}&do=new` : home, { scroll: false });
+  };
 
   let sub;
   if (users?.length && !search.trim()) {

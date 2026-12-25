@@ -32,8 +32,19 @@ import {
 
 import { AdminHead } from './frame';
 import { bind, Choice, Full, Out, useDraft } from './kit';
+import type { RegistrationSettings } from './registration';
 
-export type SiteSettings = AdminConfig['SiteConfig'];
+/** 只有這一頁的欄位。註冊、去廣告、求片存在同一段，但各有自己的頁 */
+export type SiteSettings = Required<
+  Omit<
+    AdminConfig['SiteConfig'],
+    | keyof RegistrationSettings
+    | 'CustomAdFilterCode'
+    | 'CustomAdFilterVersion'
+    | 'EnableMovieRequest'
+    | 'MovieRequestCooldown'
+  >
+>;
 
 interface PartProps {
   site: SiteSettings;
@@ -618,18 +629,21 @@ const PARTS = [
   },
 ];
 
-/** 網站設定：八段，各自儲存（送出的都是整份設定） */
+/** 網站設定：八段，各自儲存。只送改過的，別人剛在別段存的才不會被蓋回去 */
 export function SiteForm({
   saved,
   onSave,
 }: {
   saved: SiteSettings;
-  onSave: (settings: SiteSettings, settle: () => void) => Promise<void>;
+  onSave: (patch: Partial<SiteSettings>, settle: () => void) => Promise<void>;
 }) {
   const p = useSearchParams().get('p');
   const { Body, wide, value } =
     PARTS.find((part) => part.value === p) ?? PARTS[0];
-  const { draft, set, changes, reset, settle } = useDraft(saved, value);
+  const { draft, set, changes, changed, reset, settle } = useDraft(
+    saved,
+    value
+  );
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const whole = (number: number) => Number.isInteger(number) && number >= 1;
@@ -642,7 +656,14 @@ export function SiteForm({
       return;
     }
     setBusy(true);
-    await onSave(draft, settle);
+    await onSave(
+      Object.fromEntries(
+        Object.entries(draft).filter(([key]) =>
+          changed(key as keyof SiteSettings)
+        )
+      ),
+      settle
+    );
     setBusy(false);
   };
   return (

@@ -102,7 +102,10 @@ function QrLogin() {
   }
   if (step === 'done') {
     return (
-      <EntryFrame title='電視登入好了' sub='回頭看電視，已經進到首頁了。'>
+      <EntryFrame
+        title='手機這邊好了'
+        sub='回頭看電視，幾秒內會進到首頁。沒進去的話，再掃一次電視上的新碼。'
+      >
         {who}
         {HOME}
       </EntryFrame>

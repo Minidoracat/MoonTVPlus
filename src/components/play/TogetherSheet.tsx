@@ -31,8 +31,17 @@ export default function TogetherSheet({
   const [error, setError] = useState('');
   if (!watchRoom) return null;
 
-  const { currentRoom, isConnected, reconnectFailed, manualReconnect } =
-    watchRoom;
+  const {
+    currentRoom,
+    isConnected,
+    reconnectFailed,
+    signedOut,
+    manualReconnect,
+  } = watchRoom;
+  const lost = reconnectFailed ? '連不上觀影室' : '正在連觀影室…';
+  const why = reconnectFailed
+    ? '可能是網路斷了，或伺服器正在重新啟動。影片可以照常看。'
+    : '連上之後就可以開房間。';
   const roomName = name ?? title.slice(0, 50);
   const create = async () => {
     setBusy(true);
@@ -127,14 +136,16 @@ export default function TogetherSheet({
         <div className='ui-pa-t'>
           <Note
             kind='warn'
-            title={reconnectFailed ? '連不上觀影室' : '正在連觀影室…'}
+            title={signedOut ? '請重新登入' : lost}
             acts={
-              reconnectFailed && <Btn onClick={manualReconnect}>重新連線</Btn>
+              reconnectFailed && (
+                <Btn onClick={manualReconnect}>
+                  {signedOut ? '重新登入' : '重新連線'}
+                </Btn>
+              )
             }
           >
-            {reconnectFailed
-              ? '可能是網路斷了，或伺服器正在重新啟動。影片可以照常看。'
-              : '連上之後就可以開房間。'}
+            {signedOut ? '你的登入已經過期。登入以後會回到這裡。' : why}
           </Note>
         </div>
       )}

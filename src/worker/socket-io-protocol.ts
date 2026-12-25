@@ -81,6 +81,11 @@ export function encodeConnectAck(sid: string): string {
   return '40' + JSON.stringify({ sid });
 }
 
+/** 拒绝客户端的 CONNECT（'44'），客户端收到后不会自动重连 */
+export function encodeConnectError(message: string): string {
+  return '44' + JSON.stringify({ message });
+}
+
 /** 服务端 -> 客户端的 EVENT */
 export function encodeEvent(event: string, args: unknown[], id?: number): string {
   return '42' + (id === undefined ? '' : String(id)) + JSON.stringify([event, ...args]);

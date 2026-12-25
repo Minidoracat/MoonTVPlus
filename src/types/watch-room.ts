@@ -4,16 +4,16 @@ export interface Room {
   id: string;
   name: string;
   description: string;
-  password?: string;
+  hasPassword: boolean;
+  password?: string; // 伺服器不送；房主自己的裝置由 useWatchRoom 補上
   isPublic: boolean;
   roomType: RoomType;
   ownerId: string;
   ownerName: string;
-  ownerToken: string; // 房主令牌，用于重连时验证身份
+  ownerToken?: string; // 房主令牌，用于重连时验证身份；只在開房回應裡有，之後同上
   memberCount: number;
   currentState: PlayState | LiveState | ScreenState | MusicSyncState | null;
   createdAt: number;
-  lastOwnerHeartbeat: number;
 }
 
 export type RoomType = 'sync' | 'screen' | 'music';
@@ -27,7 +27,7 @@ export interface Member {
 
 export interface PlayState {
   type: 'play';
-  url: string;
+  url?: string; // 只有房主送出時有，伺服器不轉給別人
   currentTime: number;
   isPlaying: boolean;
   playbackRate?: number; // 播放倍速，观影室同步类型下由房主同步
@@ -43,7 +43,9 @@ export interface LiveState {
   type: 'live';
   channelId: string;
   channelName: string;
-  channelUrl: string;
+  channelUrl: string; // 網路直播放「平台:房間號」；電視直播的網址只有房主送出時有，伺服器轉給別人前清空
+  /** 電視直播的來源；舊版頁面和網路直播沒有 */
+  source?: string;
 }
 
 export interface ScreenState {

@@ -10,13 +10,13 @@
 // @ts-ignore 构建期由 opennextjs-cloudflare 生成
 import openNextWorker from './.open-next/worker.js';
 import type { DurableObjectNamespace, ExecutionContext } from './src/worker/cf-runtime';
+import { LOGIN_HEADER } from './src/worker/watch-room-hub';
 
 // 转发 OpenNext 自带的具名导出（DOQueueHandler / DOShardedTagCache / BucketCachePurge）。
 // 当前 open-next.config.ts 用的是 dummy 缓存/队列，暂时用不到；但一旦换成真缓存，
 // 这些类必须在入口注册，所以这里原样转发。
 // @ts-ignore 构建期由 opennextjs-cloudflare 生成
 export * from './.open-next/worker.js';
-
 export { WatchRoomHub } from './src/worker/watch-room-hub';
 
 interface Env {
@@ -33,8 +33,20 @@ export default {
     // 客户端在 internal 模式下连同源 /socket.io（server-config 默认就是 internal），
     // 所以这里在进 Next 之前拦下来。
     if (url.pathname === '/socket.io' || url.pathname.startsWith('/socket.io/')) {
+      // 登入算不算數交給 src/middleware.ts：拿連線的 cookie 打一次要登入的 API，再把結果告訴 hub
+      const login = await openNextWorker.fetch(
+        new Request(new URL('/api/watch-room-auth', url), {
+          headers: { cookie: request.headers.get('cookie') || '' },
+        }),
+        env,
+        ctx
+      );
+      // 問不到不等於沒登入，讓瀏覽器照原本的節奏重連
+      if (login.status >= 500) return new Response(null, { status: 503 });
+      const headers = new Headers(request.headers);
+      headers.set(LOGIN_HEADER, String(login.status));
       const id = env.WATCH_ROOM.idFromName('hub');
-      return env.WATCH_ROOM.get(id).fetch(request);
+      return env.WATCH_ROOM.get(id).fetch(new Request(request, { headers }));
     }
 
     return openNextWorker.fetch(request, env, ctx);

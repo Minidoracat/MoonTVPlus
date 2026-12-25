@@ -1,7 +1,7 @@
 // React Hook for Live Page Synchronization
 'use client';
 
-import { useCallback,useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
@@ -11,17 +11,19 @@ interface UseLiveSyncOptions {
   currentChannelId: string;
   currentChannelName: string;
   currentChannelUrl: string;
-  onChannelChange?: (channelId: string, channelUrl: string) => void;
+  currentSourceKey?: string;
+  /** 房主每次通知都會叫，同一台也會重複通知 */
+  onChannelChange?: (channelId: string, source?: string) => void;
 }
 
 export function useLiveSync({
   currentChannelId,
   currentChannelName,
   currentChannelUrl,
+  currentSourceKey,
   onChannelChange,
 }: UseLiveSyncOptions) {
   const watchRoom = useWatchRoomContextSafe();
-  const syncingRef = useRef(false); // 防止循环同步
 
   // 检查是否在房间内
   const isInRoom = !!(watchRoom && watchRoom.currentRoom);
@@ -32,7 +34,7 @@ export function useLiveSync({
 
   // 房主：广播频道切换
   const broadcastChannelChange = useCallback(() => {
-    if (!isOwner || !socket || syncingRef.current || !watchRoom) return;
+    if (!isOwner || !socket || !watchRoom) return;
 
     if (!currentChannelId || !currentChannelName || !currentChannelUrl) return;
 
@@ -41,32 +43,20 @@ export function useLiveSync({
       channelId: currentChannelId,
       channelName: currentChannelName,
       channelUrl: currentChannelUrl,
+      ...(currentSourceKey && { source: currentSourceKey }),
     };
 
     console.log('[LiveSync] Broadcasting channel change:', state);
     watchRoom.changeLiveChannel(state);
-  }, [isOwner, socket, currentChannelId, currentChannelName, currentChannelUrl, watchRoom]);
+  }, [isOwner, socket, currentChannelId, currentChannelName, currentChannelUrl, currentSourceKey, watchRoom]);
 
   // 房员：接收并同步房主的频道切换
   useEffect(() => {
     if (!socket || !currentRoom || isOwner || !isInRoom) return;
 
     const handleLiveChange = (state: LiveState) => {
-      if (syncingRef.current) return;
-
       console.log('[LiveSync] Received channel change:', state);
-      syncingRef.current = true;
-
-      try {
-        // 调用回调函数来切换频道
-        if (onChannelChange) {
-          onChannelChange(state.channelId, state.channelUrl);
-        }
-      } finally {
-        setTimeout(() => {
-          syncingRef.current = false;
-        }, 1000);
-      }
+      onChannelChange?.(state.channelId, state.source);
     };
 
     socket.on('live:change', handleLiveChange);
@@ -79,9 +69,6 @@ export function useLiveSync({
   // 房主：当频道改变时自动广播
   useEffect(() => {
     if (!isOwner || !currentChannelId || !isInRoom) return;
-
-    // 防止初始化时广播
-    if (syncingRef.current) return;
 
     const timer = setTimeout(() => {
       broadcastChannelChange();

@@ -11,24 +11,28 @@
 // 为什么用非休眠的 accept()（而不是 ctx.acceptWebSocket）：连接在、DO 就常驻内存，
 // 房间状态就能像原 server.js 一样只放内存，不用为每次 play:seek 写 storage。
 
-import type { ChatMessage, Member, Room, RoomType } from '@/types/watch-room';
-
-import { WebSocketPair } from './cf-runtime';
 import type { CfWebSocket, DurableObjectState } from './cf-runtime';
+import { WebSocketPair } from './cf-runtime';
 import {
+  decodeEngineFrame,
+  decodeSocketPacket,
   EIO_MESSAGE,
   EIO_PING,
   EIO_PONG,
+  encodeAck,
+  encodeConnectAck,
+  encodeConnectError,
+  encodeEvent,
+  encodeOpen,
   SIO_CONNECT,
   SIO_DISCONNECT,
   SIO_EVENT,
-  decodeEngineFrame,
-  decodeSocketPacket,
-  encodeAck,
-  encodeConnectAck,
-  encodeEvent,
-  encodeOpen,
 } from './socket-io-protocol';
+
+import type { ChatMessage, LiveState, Member, Room, RoomType } from '@/types/watch-room';
+
+/** cloudflare-worker.ts 問過 middleware 的結果（HTTP 狀態碼）；它一定會蓋掉外面自己帶的 */
+export const LOGIN_HEADER = 'x-watch-room-login';
 
 const PING_INTERVAL_MS = 25_000; // engine.io 心跳间隔（v4 由服务端发 ping）
 const PING_TIMEOUT_MS = 20_000;
@@ -36,6 +40,28 @@ const TICK_MS = 10_000; // 定时器节拍，替代原 setInterval(…, 10000)
 const STATE_CLEAR_MS = 30_000; // 房主静默多久清空播放状态
 const ROOM_DELETE_MS = 5 * 60_000; // 房主静默多久删房间
 const EMPTY_ROOM_GRACE_MS = 30_000; // 空房间保留多久
+
+interface HubRoom extends Room {
+  ownerToken: string;
+  lastOwnerHeartbeat: number;
+}
+
+/** 給 client 看的房間：密碼與房主憑證只留在伺服器。和 server.js 同一份規則 */
+function publicRoom({
+  password: _password,
+  ownerToken: _token,
+  lastOwnerHeartbeat: _beat,
+  ...room
+}: HubRoom): Room {
+  return room;
+}
+
+/** 轉給房員的播放狀態：影片和頻道網址可能帶訂閱帳密，房員用來源與編號自己開；「平台:房間號」不是網址，要留。和 server.js 同一份規則 */
+function sharedState(state: unknown): Room['currentState'] {
+  const shared = { ...(state as LiveState), url: undefined };
+  if (typeof shared.channelUrl === 'string' && shared.channelUrl.includes('://')) shared.channelUrl = '';
+  return shared;
+}
 
 interface SocketMeta {
   ws: CfWebSocket;
@@ -83,7 +109,7 @@ function generateMessageId(): string {
 export class WatchRoomHub {
   private ctx: DurableObjectState;
 
-  private rooms = new Map<string, Room>();
+  private rooms = new Map<string, HubRoom>();
   private members = new Map<string, Map<string, Member>>();
   private sockets = new Map<string, SocketMeta>();
   private socketToRoom = new Map<string, SocketRoomInfo>();
@@ -112,20 +138,28 @@ export class WatchRoomHub {
     server.accept();
 
     const socketId = this.nextSocketId();
-    this.sockets.set(socketId, { ws: server, userId: socketId });
-
-    server.addEventListener('message', (event) => this.onMessage(socketId, event));
-    server.addEventListener('close', () => this.onClose(socketId));
-    server.addEventListener('error', () => this.onClose(socketId));
-
-    // engine.io 握手必须先于一切
-    this.send(server, encodeOpen(socketId, PING_INTERVAL_MS, PING_TIMEOUT_MS));
-    this.scheduleTick();
-
-    return new Response(null, {
+    const accepted = new Response(null, {
       status: 101,
       webSocket: client,
     } as ResponseInit & { webSocket: CfWebSocket });
+
+    // engine.io 握手必须先于一切
+    this.send(server, encodeOpen(socketId, PING_INTERVAL_MS, PING_TIMEOUT_MS));
+
+    if (request.headers.get(LOGIN_HEADER) !== '200') {
+      // 握手完才拒絕，瀏覽器才知道是沒登入；直接回 401 它會當成網路斷了一直重連
+      this.send(server, encodeConnectError('未登录'));
+      server.close();
+      return accepted;
+    }
+
+    this.sockets.set(socketId, { ws: server, userId: socketId });
+    server.addEventListener('message', (event) => this.onMessage(socketId, event));
+    server.addEventListener('close', () => this.onClose(socketId));
+    server.addEventListener('error', () => this.onClose(socketId));
+    this.scheduleTick();
+
+    return accepted;
   }
 
   private onMessage(socketId: string, event: { data: unknown }): void {
@@ -199,16 +233,17 @@ export class WatchRoomHub {
       case 'room:create': {
         const data = (args[0] || {}) as ClientCreateData;
         const roomId = generateRoomId();
-        const room: Room = {
+        const room: HubRoom = {
           id: roomId,
           name: data.name,
           description: data.description,
           password: data.password,
+          hasPassword: Boolean(data.password),
           isPublic: data.isPublic,
           roomType: data.roomType || 'sync',
           ownerId: socketId,
           ownerName: data.userName,
-          ownerToken: generateRoomId(),
+          ownerToken: crypto.randomUUID(), // 不能和公開的房號用同一個亂數，會被推算出來
           memberCount: 1,
           currentState: null,
           createdAt: Date.now(),
@@ -228,7 +263,8 @@ export class WatchRoomHub {
           userName: data.userName,
           isOwner: true,
         });
-        ack({ success: true, room });
+        // 房主憑證只在這裡交給開房的人，之後重連由他自己帶回來
+        ack({ success: true, room: { ...publicRoom(room), ownerToken: room.ownerToken } });
         break;
       }
 
@@ -290,7 +326,7 @@ export class WatchRoomHub {
         this.toRoom(data.roomId, 'room:member-joined', [member], socketId);
         ack({
           success: true,
-          room,
+          room: publicRoom(room),
           members: Array.from(roomMembers?.values() || []),
         });
         break;
@@ -302,14 +338,15 @@ export class WatchRoomHub {
 
       case 'room:list': {
         const publicRooms = Array.from(this.rooms.values()).filter((room) => room.isPublic);
-        ack(publicRooms);
+        ack(publicRooms.map(publicRoom));
         break;
       }
 
       case 'play:update': {
         if (!info?.isOwner) return;
-        this.applyState(info.roomId, args[0] as Room['currentState']);
-        this.toRoom(info.roomId, 'play:update', [args[0]], socketId);
+        const state = sharedState(args[0]);
+        this.applyState(info.roomId, state);
+        this.toRoom(info.roomId, 'play:update', [state], socketId);
         break;
       }
 
@@ -333,8 +370,9 @@ export class WatchRoomHub {
 
       case 'play:change': {
         if (!info?.isOwner) return;
-        this.applyState(info.roomId, args[0] as Room['currentState']);
-        this.toRoom(info.roomId, 'play:change', [args[0]], socketId);
+        const state = sharedState(args[0]);
+        this.applyState(info.roomId, state);
+        this.toRoom(info.roomId, 'play:change', [state], socketId);
         break;
       }
 
@@ -347,8 +385,9 @@ export class WatchRoomHub {
 
       case 'live:change': {
         if (!info?.isOwner) return;
-        this.applyState(info.roomId, args[0] as Room['currentState']);
-        this.toRoom(info.roomId, 'live:change', [args[0]], socketId);
+        const state = sharedState(args[0]);
+        this.applyState(info.roomId, state);
+        this.toRoom(info.roomId, 'live:change', [state], socketId);
         break;
       }
 
@@ -562,7 +601,7 @@ export class WatchRoomHub {
 
   private scheduleTick(): void {
     if (this.sockets.size === 0 && this.rooms.size === 0) return;
-    void this.ctx.storage.setAlarm(Date.now() + TICK_MS).catch(() => {});
+    void this.ctx.storage.setAlarm(Date.now() + TICK_MS).catch(() => undefined);
   }
 
   async alarm(): Promise<void> {

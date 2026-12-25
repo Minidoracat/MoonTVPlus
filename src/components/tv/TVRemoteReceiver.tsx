@@ -111,6 +111,16 @@ export default function TVRemoteReceiver() {
         reconnectionDelay: 1000,
         reconnectionDelayMax: 5000,
       });
+      const refused = receiverState.socket;
+      // 登入 4 小時要換新，過期的伺服器不讓連也不會自己重連：打一次要登入的 API 就會換好，再連
+      refused.on('connect_error', async () => {
+        if (refused.active) return;
+        const response = await fetch('/api/watch-room-auth').catch(() => null);
+        if (response?.status === 401) return;
+        window.setTimeout(() => {
+          if (receiverState.socket === refused) refused.connect();
+        }, 1000);
+      });
     }
 
     const socket = receiverState.socket;

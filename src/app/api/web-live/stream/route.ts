@@ -67,6 +67,9 @@ async function getBilibiliStream(roomId: string) {
 
   // 获取房间详细信息（包含标题）
   let title = '';
+  // 平台有給才有
+  let cover: string | undefined;
+  let online: number | undefined;
   try {
     const roomInfoRes = await fetch(`https://api.live.bilibili.com/room/v1/Room/get_info?room_id=${realRoomId}`, {
       headers
@@ -74,6 +77,8 @@ async function getBilibiliStream(roomId: string) {
     const roomInfoData = await roomInfoRes.json();
     if (roomInfoData.code === 0) {
       title = roomInfoData.data?.title || '';
+      cover = roomInfoData.data?.user_cover || undefined;
+      online = roomInfoData.data?.online || undefined;
     }
   } catch (err) {
     console.warn('获取房间标题失败:', err);
@@ -128,7 +133,9 @@ async function getBilibiliStream(roomId: string) {
   return {
     url: m3u8Url,
     name: ownerName,
-    title: title
+    title: title,
+    cover,
+    online
   };
 }
 
@@ -202,7 +209,9 @@ async function getDouyinStream(roomId: string) {
   return {
     url: m3u8Url,
     name: jsonData.data.user?.nickname || '',
-    title: roomData.title || ''
+    title: roomData.title || '',
+    cover: roomData.cover?.url_list?.[0],
+    online: roomData.user_count_str || undefined
   };
 }
 
@@ -248,7 +257,10 @@ export async function GET(request: NextRequest) {
         url: proxyUrl,
         originalUrl: streamUrl,
         name: gameLiveInfo?.nick || '',
-        title: gameLiveInfo?.introduction || ''
+        title: gameLiveInfo?.introduction || '',
+        // 給的是 http 網址，https 網站上 Safari 不顯示
+        cover: gameLiveInfo?.screenshot?.replace(/^http:/, 'https:') || undefined,
+        online: gameLiveInfo?.totalCount || undefined
       });
     }
 
@@ -260,7 +272,9 @@ export async function GET(request: NextRequest) {
         url: proxyUrl,
         originalUrl: streamData.url,
         name: streamData.name,
-        title: streamData.title
+        title: streamData.title,
+        cover: streamData.cover,
+        online: streamData.online
       });
     }
 
@@ -272,7 +286,9 @@ export async function GET(request: NextRequest) {
         url: proxyUrl,
         originalUrl: streamData.url,
         name: streamData.name,
-        title: streamData.title
+        title: streamData.title,
+        cover: streamData.cover,
+        online: streamData.online
       });
     }
 

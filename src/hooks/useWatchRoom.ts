@@ -20,6 +20,17 @@ import type {
 
 const STORAGE_KEY = 'watch_room_info';
 
+/**
+ * 伺服器不送密碼與房主憑證，房主自己的那份由本機補上（own）。
+ * 站長接的外部觀影室伺服器可能還是舊版：沒有 hasPassword，而且把密碼送給每個人，這裡一起拿掉。
+ */
+const localRoom = (room: Room, own?: Pick<Room, 'password' | 'ownerToken'>): Room => ({
+  ...room,
+  hasPassword: room.hasPassword ?? Boolean(room.password),
+  password: own?.password,
+  ownerToken: own?.ownerToken,
+});
+
 export function useWatchRoom(
   onRoomDeleted?: (data?: { reason?: string }) => void,
   onStateCleared?: () => void
@@ -63,10 +74,11 @@ export function useWatchRoom(
         });
       });
 
-      setCurrentRoom(result.room);
-      setMembers(result.members);
       // 根据服务器返回的 room.ownerId 判断是否是房主
-      setIsOwner(result.room.ownerId === sock.id);
+      const isRoomOwner = result.room.ownerId === sock.id;
+      setCurrentRoom(localRoom(result.room, isRoomOwner ? info : undefined));
+      setMembers(result.members);
+      setIsOwner(isRoomOwner);
       console.log('[WatchRoom] Successfully rejoined room:', result.room.name);
     } catch (error) {
       console.error('[WatchRoom] Failed to rejoin room:', error);
@@ -101,6 +113,8 @@ export function useWatchRoom(
       }
     } catch (error) {
       console.error('[WatchRoom] Failed to connect:', error);
+      // 之後自己連上時，下面的 connect 監聽才接得到
+      setSocket(watchRoomSocketManager.getSocket());
       setIsConnected(false);
     }
   }, [scheduleRejoin]);
@@ -130,7 +144,11 @@ export function useWatchRoom(
       return new Promise<Room>((resolve, reject) => {
         sock.emit('room:create', data, (response) => {
           if (response.success && response.room) {
-            setCurrentRoom(response.room);
+            const room = localRoom(response.room, {
+              password: data.password,
+              ownerToken: response.room.ownerToken,
+            });
+            setCurrentRoom(room);
             setIsOwner(true);
             // 创建房间时，手动设置房主的成员信息
             setMembers([{
@@ -140,15 +158,15 @@ export function useWatchRoom(
               lastHeartbeat: Date.now(),
             }]);
             storeRoomInfo({
-              roomId: response.room.id,
-              roomName: response.room.name,
+              roomId: room.id,
+              roomName: room.name,
               isOwner: true,
               userName: data.userName,
               password: data.password,
-              ownerToken: response.room.ownerToken, // 保存房主令牌
+              ownerToken: room.ownerToken, // 保存房主令牌
               timestamp: Date.now(),
             });
-            resolve(response.room);
+            resolve(room);
           } else {
             reject(new Error(response.error || '创建房间失败'));
           }
@@ -169,21 +187,22 @@ export function useWatchRoom(
       return new Promise<{ room: Room; members: Member[] }>((resolve, reject) => {
         sock.emit('room:join', data, (response) => {
           if (response.success && response.room && response.members) {
-            setCurrentRoom(response.room);
-            setMembers(response.members);
             // 根据服务器返回的 room.ownerId 判断是否是房主
             const isRoomOwner = response.room.ownerId === sock.id;
+            const room = localRoom(response.room, isRoomOwner ? data : undefined);
+            setCurrentRoom(room);
+            setMembers(response.members);
             setIsOwner(isRoomOwner);
             storeRoomInfo({
-              roomId: response.room.id,
-              roomName: response.room.name,
+              roomId: room.id,
+              roomName: room.name,
               isOwner: isRoomOwner,
               userName: data.userName,
               password: data.password,
-              ownerToken: isRoomOwner ? (response.room.ownerToken || data.ownerToken) : undefined,
+              ownerToken: room.ownerToken,
               timestamp: Date.now(),
             });
-            resolve({ room: response.room, members: response.members });
+            resolve({ room, members: response.members });
           } else {
             reject(new Error(response.error || '加入房间失败'));
           }
@@ -215,7 +234,7 @@ export function useWatchRoom(
 
     return new Promise((resolve) => {
       sock.emit('room:list', (rooms) => {
-        resolve(rooms);
+        resolve(rooms.map((room) => localRoom(room)));
       });
     });
   }, []);

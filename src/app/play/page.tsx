@@ -98,7 +98,7 @@ import {
   EPISODE_TITLE_CORRECTION_EVENT,
   getEpisodeTitleCorrection,
 } from '@/lib/episode-title-correction';
-import { findSaved, spaced } from '@/lib/film';
+import { findSaved, spaced, splitKey } from '@/lib/film';
 import { dropHidden } from '@/lib/hide-rules';
 import {
   createAdFilteringHlsLoader,
@@ -261,6 +261,7 @@ interface SearchCachePayload {
 
 type CustomSubtitleEngine = 'native' | 'jassub' | 'bitsub';
 type PlaybackSourceBadge = 'local' | 'offline' | null;
+type KeptSpot = Spot & { from?: [source: string, id: string] };
 type HarmonyHlsPlaybackMode = 'hlsjs' | 'native';
 type NetdiskHlsPlaybackMode = 'hlsjs' | 'native';
 
@@ -2313,8 +2314,8 @@ function PlayPageClient() {
   // 用于记录是否需要在播放器 ready 后跳转到指定进度
   const resumeTimeRef = useRef<number | null>(null);
   // 這條線路沒有原本那一集、先播別集時，記著原本看到哪裡：紀錄不能被蓋掉，換回去還要接著播。
-  // from 是紀錄還放在哪個來源底下
-  const keptSpotRef = useRef<(Spot & { from?: [string, string] }) | null>(null);
+  // from 是紀錄還放在哪個來源底下。要改它用 keepSpot
+  const keptSpotRef = useRef<KeptSpot | null>(null);
   // 切换鸿蒙 HLS 内核时，同时恢复切换前的播放/暂停状态。
   const resumePlayingAfterHlsModeSwitchRef = useRef<boolean | null>(null);
   // 播放记录跳转按钮状态
@@ -6045,6 +6046,7 @@ function PlayPageClient() {
         params.delete('prefer');
         params.delete('ep');
         params.delete('episode');
+        params.delete('kept');
         // 只有当元数据不是从文件获取时，才删除fileName参数
         if (metadataSource !== 'file') params.delete('fileName');
       });
@@ -6061,8 +6063,10 @@ function PlayPageClient() {
           searchType,
         });
         const allRecords = await getAllPlayRecords();
+        const keptKey = searchParams.get('kept') ?? '';
+        const keptFrom = allRecords[keptKey] && splitKey(keptKey);
         const key = generateStorageKey(detailData.source, detailData.id);
-        const record = allRecords[key];
+        const record = allRecords[keptKey] ?? allRecords[key];
 
         // 确定初始集数索引
         let initialIndex = 0;
@@ -6105,7 +6109,12 @@ function PlayPageClient() {
             const land = landOn(length, spot);
             initialIndex = land.index;
             resumeTimeRef.current = land.startTime;
-            keptSpotRef.current = land.kept;
+            keepSpot(
+              land.kept && {
+                ...land.kept,
+                from: keptFrom && [keptFrom.source, keptFrom.id],
+              }
+            );
             if (land.kept) {
               toast(`${fewerText(length, land.index)}。原本看到的第 ${spot.index + 1} 集還記著`);
             }
@@ -6252,6 +6261,18 @@ function PlayPageClient() {
       setSubtitleLabel(SUBTITLE_OFF);
     }
   }, [detail, currentEpisodeIndex]);
+
+  /**
+   * 記住或忘掉「先播別集之前看到哪裡」。那段時間不存紀錄，所以也寫進網址：
+   * 重新整理（手機切出去再回來也會）才找得回原本那一筆。
+   */
+  const keepSpot = (kept: KeptSpot | null) => {
+    keptSpotRef.current = kept;
+    rewriteUrl((params) => {
+      if (kept?.from) params.set('kept', generateStorageKey(...kept.from));
+      else params.delete('kept');
+    });
+  };
 
   /** 看到哪裡；影片還沒讀到的話，就是等一下要從哪裡接 */
   const currentSpot = (): Spot => {
@@ -6444,10 +6465,9 @@ function PlayPageClient() {
         ? loadLocalEpisodeProgress(newEpisodeProgressContentKey, targetIndex)
         : await getSourceSwitchResumeTime(targetIndex, spot.at);
       resumeTimeRef.current = resumeTime;
-      keptSpotRef.current = land.kept && {
-        ...land.kept,
-        from: [previousSource, previousId],
-      };
+      keepSpot(
+        land.kept && { ...land.kept, from: [previousSource, previousId] }
+      );
 
       // 更新URL参数（不刷新页面）
       const { year, title, activeLine } = newDetail;
@@ -6645,7 +6665,7 @@ function PlayPageClient() {
       // 还要走一遍切集的准备（保存单集进度、显示加载、恢复音量倍速），
       // 否则重建播放器后进度停在 0、音量回到 0.7。
       prepareEpisodeSwitch();
-      keptSpotRef.current = land.kept;
+      keepSpot(land.kept);
       resumeTimeRef.current =
         land.startTime ||
         loadLocalEpisodeProgress(episodeProgressContentKey, targetIndex);
@@ -6769,7 +6789,7 @@ function PlayPageClient() {
   };
 
   const prepareEpisodeSwitch = () => {
-    keptSpotRef.current = null;
+    keepSpot(null);
     if (artPlayerRef.current) {
       lastPlaybackRateRef.current =
         artPlayerRef.current.playbackRate || lastPlaybackRateRef.current;

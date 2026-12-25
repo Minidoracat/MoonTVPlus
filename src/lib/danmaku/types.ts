@@ -58,6 +58,8 @@ export interface DanmakuSettings {
   unlimited: boolean; // 无限弹幕
   synchronousPlayback: boolean; // 同步播放
   maxCount?: number; // 弹幕加载上限
+  modes?: (0 | 1 | 2)[]; // 要看哪幾種：0 滾動、1 固定在上面、2 固定在下面；沒有就是全部
+  antiOverlap?: boolean; // 不要疊在一起；沒有就是開
 }
 
 // 自动匹配请求

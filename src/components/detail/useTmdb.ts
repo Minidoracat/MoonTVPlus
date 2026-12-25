@@ -27,7 +27,7 @@ interface Got<T> {
 }
 
 /** 抓一個網址的 JSON。data 是 undefined 而且沒有 failed 就是還在抓；url 是 null 就不抓 */
-const useJson = <T>(url: string | null) => {
+export const useJson = <T>(url: string | null) => {
   const [got, setGot] = useState<Got<T> | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {

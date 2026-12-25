@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
+import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
+
+import { useJson } from '@/components/detail/useTmdb';
 import { useNav } from '@/components/shell/nav';
 import { type ActProps, Act, Avatar, Btn, Pic } from '@/components/ui';
 
@@ -130,9 +133,13 @@ export function FoundBar({
 
 /** 找演員、導演時，最上面先看到這個人 */
 export function Who({ name, sub }: { name: string; sub: ReactNode }) {
+  const { data } = useJson<{ person?: { profile_path?: string } }>(
+    `/api/tmdb/search?query=${encodeURIComponent(name)}`
+  );
+  const photo = data?.person?.profile_path;
   return (
     <div className='ui-fa-who'>
-      <Avatar name={name} />
+      <Avatar name={name} src={photo && getTMDBImageUrl(photo, 'w185')} />
       <div>
         <h2>{name}</h2>
         <p className='ui-dim ui-num'>{sub}</p>

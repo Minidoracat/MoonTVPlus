@@ -235,7 +235,7 @@ function Home({ site, set }: PartProps) {
           [
             { value: 'Douban', label: '豆瓣' },
             { value: 'TMDB', label: 'TMDB' },
-            { value: 'TX', label: 'TX' },
+            { value: 'TX', label: '騰訊影片' },
           ],
           '大圖用哪裡的影片'
         )}

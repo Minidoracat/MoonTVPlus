@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 
+import { willScrollBack } from '@/lib/layers';
 import { MANGA_BROWSE_STATE_KEY } from '@/lib/manga-browse-state';
 
 export default function RouteScrollReset() {
@@ -15,7 +16,7 @@ export default function RouteScrollReset() {
       (pathname.startsWith('/manga') || pathname.startsWith('/books')) &&
       pathname !== '/manga/read' &&
       pathname !== '/books/read';
-    if (!isBrowsePage) return;
+    if (!isBrowsePage || willScrollBack()) return;
     try {
       if (pathname === '/manga' && sessionStorage.getItem(MANGA_BROWSE_STATE_KEY)) return;
     } catch {

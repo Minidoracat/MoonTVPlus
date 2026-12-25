@@ -1612,7 +1612,7 @@ html.dark .ui-when-l {
   margin-bottom: 4px;
 }
 /* 人像照是直的，裁成跟沒照片時一樣的圓 */
-.ui-ps .ui-av img {
+.ui-av img {
   width: 100%;
   aspect-ratio: 1;
   border-radius: 50%;
@@ -1842,10 +1842,28 @@ html.dark .ui-when-l {
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--edge), 0 8px 30px rgb(0 0 0/0.5);
 }
-/* 面板開著時移到最上面，才不會擋住面板裡的按鈕 */
-body:has(.ui-sheet) .ui-toast {
+/* 面板或底部那排按鈕開著時移到最上面，才不會擋住 */
+body:has(:is(.ui-sheet, .ui-savebar)) .ui-toast {
   top: calc(12px + env(safe-area-inset-top));
   bottom: auto;
+}
+[role='status']:has(> .ui-slow) {
+  position: relative;
+}
+.ui-slow {
+  position: absolute;
+  z-index: 2;
+  top: 64px;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 0.9375rem;
+  animation: ui-fade 0.2s 8s both;
 }
 .ui-sk .ui-im {
   background: var(--surface2);
@@ -2548,12 +2566,14 @@ body:has(.ui-sheet) .ui-toast {
     overflow: hidden;
   }
   .ui-hero-more .ui-rc {
+    width: auto !important;
+  }
+  .ui-hero-more :is(.ui-rc:not(.ui-fa-vc), .ui-fa-vk) {
     display: grid !important;
     grid-template-columns: 164px minmax(0, 1fr);
     grid-template-rows: auto auto;
     align-content: center;
     gap: 0 16px;
-    width: auto !important;
   }
   .ui-hero-more .ui-rc .ui-im {
     grid-row: 1/3;

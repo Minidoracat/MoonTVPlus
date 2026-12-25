@@ -14,7 +14,8 @@ import {
 import type { SavedRecord } from '@/hooks/useMine';
 
 import LazyPanelBoundary from '@/components/LazyPanelBoundary';
-import { Act, Bar, Btn, Pic, Rail, Resume, Sec } from '@/components/ui';
+import { Act, Bar, Btn, Pic, Rail, Sec, SlowNote } from '@/components/ui';
+import VideoCard from '@/components/VideoCard';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
 const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
@@ -23,6 +24,7 @@ const DetailPanel = dynamic(() => import('@/components/DetailPanel'));
 export function HeroSkel() {
   return (
     <div className='ui-hero ui-sk' role='status' aria-label='載入中'>
+      <SlowNote />
       <div className='ui-hero-c'>
         <span className='ui-im ui-b' />
         <div className='ui-tx'>
@@ -56,20 +58,14 @@ export default function ContinueWatching({
   const inRoom = Boolean(useWatchRoomContextSafe()?.currentRoom);
   const [showDetail, setShowDetail] = useState(false);
 
-  const cards = (records ?? []).slice(0, 11).map((record) => {
-    const target = recordTarget(record.key, record);
-    const { episode, left, progress } = recordProgress(record);
-    return {
-      record,
-      target,
-      progress,
-      episode,
-      left,
-      href: playHref(target, inRoom),
-      flag: record.new_episodes ? `多了 ${record.new_episodes} 集` : undefined,
-    };
-  });
-  const [now, ...rest] = cards;
+  const [first, ...rest] = (records ?? []).slice(0, 11);
+  const target = first && recordTarget(first.key, first);
+  const now = first && {
+    record: first,
+    target,
+    ...recordProgress(first),
+    href: playHref(target, inRoom),
+  };
 
   return (
     <Sec title='接著看' more='/mine' moreText='收藏與紀錄'>
@@ -81,7 +77,9 @@ export default function ContinueWatching({
               aria-label={`接著播${now.record.title}${now.episode}`}
             >
               <Pic src={now.record.cover} kind='b' eager>
-                {now.flag && <em className='ui-flag'>{now.flag}</em>}
+                {Boolean(first.new_episodes) && (
+                  <em className='ui-flag'>多了 {first.new_episodes} 集</em>
+                )}
                 <span className='ui-go ui-say'>
                   <Play className='ui-ic' aria-hidden />
                   接著播
@@ -104,24 +102,33 @@ export default function ContinueWatching({
           </div>
           {rest.length > 0 && (
             <Rail className='ui-hero-more'>
-              {rest.map((card) => (
-                <Resume
-                  key={card.record.key}
-                  href={card.href}
-                  name={card.record.title}
-                  src={card.record.cover}
-                  progress={card.progress}
-                  flag={card.flag}
-                  meta={
-                    <>
-                      {card.episode && (
-                        <span className='ui-num'>{card.episode}</span>
-                      )}
-                      <span className='ui-num'>{card.left}</span>
-                    </>
-                  }
-                />
-              ))}
+              {rest.map((record) => {
+                const { source, id, type } = recordTarget(record.key, record);
+                return (
+                  <VideoCard
+                    key={record.key}
+                    from='playrecord'
+                    orientation='horizontal'
+                    source={source}
+                    id={id}
+                    type={type}
+                    title={record.title}
+                    query={record.search_title}
+                    poster={record.cover}
+                    year={record.year}
+                    source_name={record.source_name}
+                    episodes={record.total_episodes}
+                    currentEpisode={record.index}
+                    playTime={record.play_time}
+                    totalTime={record.total_time}
+                    newEpisodes={record.new_episodes}
+                    origin={record.origin}
+                    line={record.line}
+                    isDuanju={record.is_duanju}
+                    isAnime={record.is_anime}
+                  />
+                );
+              })}
             </Rail>
           )}
         </div>

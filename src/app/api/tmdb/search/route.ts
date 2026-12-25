@@ -61,6 +61,10 @@ export async function GET(request: NextRequest) {
       success: true,
       results: validResults,
       total: validResults.length,
+      // 找演員、導演時放照片用，TMDB 把最有名的排在前面
+      person: response.results.find(
+        (item: any) => item.media_type === 'person'
+      ),
     });
   } catch (error) {
     console.error('TMDB搜索失败:', error);

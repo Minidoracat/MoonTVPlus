@@ -24,6 +24,7 @@ import {
   NETFLIX_MOVIE_RECOMMEND_PARAMS,
   NETFLIX_TV_RECOMMEND_PARAMS,
 } from '@/lib/douban.client';
+import { willScrollBack } from '@/lib/layers';
 import {
   type NetflixTop10Result,
   fetchNetflixTop10,
@@ -126,6 +127,9 @@ interface Films {
   failed: boolean;
 }
 
+/** 看過的片單。按返回回來就接著看，不用從第一頁重讀 */
+const kept = new Map<string, Films>();
+
 /** 片單。key 換了就重來，more() 接著載下一頁；paged 是 false 就只有一頁 */
 const useFilms = (
   key: string,
@@ -142,8 +146,8 @@ const useFilms = (
     failed: false,
   };
   const [films, setFilms] = useState(fresh);
-  const latest = useRef({ key, load, fresh, paged });
-  latest.current = { key, load, fresh, paged };
+  const latest = useRef({ key, load, fresh, paged, films });
+  latest.current = { key, load, fresh, paged, films };
   /** 第幾次重來。換到別的條件又換回來，key 一樣，也要認得出是上一次的 */
   const turn = useRef(0);
 
@@ -174,9 +178,14 @@ const useFilms = (
 
   const ready = Boolean(load);
   useEffect(() => {
-    if (ready) void run(0);
+    const before = willScrollBack() ? kept.get(key) : undefined;
+    if (ready && before) setFilms(before);
+    else if (ready) void run(0);
     return () => {
       turn.current += 1;
+      const { films: left } = latest.current;
+      // 只有一頁的（官方榜單、時刻表）重讀很快，也要靠重讀拿到有哪些週次
+      if (left.more || left.page) kept.set(left.key, { ...left, busy: false });
     };
   }, [key, ready, run]);
 

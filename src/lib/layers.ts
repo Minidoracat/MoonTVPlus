@@ -46,6 +46,17 @@ let leavingUntil = 0;
 /** 面板那幾筆退到剩 keep 筆才能做的事 */
 const waiting: { run: () => void; keep: number }[] = [];
 
+/** 每一頁離開時捲到哪裡；重新整理就忘了 */
+const tops = new Map<string, number>();
+/** 按返回回到看過的頁，還沒再去別頁 */
+let returned = false;
+/** 而且還沒捲回去。之後同一頁只是換網址，不能又捲一次 */
+let unscrolled = false;
+let scrollFrame = 0;
+/** 這幾種頁自己管捲動，或一進去就該看到最上面的播放器 */
+const OWN_SCROLL =
+  /^\/(tv|play|live|duanju\/play|manga\/read|books\/read)(\/|$)/;
+
 /** 井字號後面不算：只換那一段不是換頁 */
 const here = () => window.location.pathname + window.location.search;
 
@@ -65,12 +76,35 @@ const stamp = () => window.history.replaceState(window.history.state, '');
 
 const closeAll = () => [...stack].reverse().forEach((layer) => layer.close());
 
+const ensureId = () => {
+  if (pageId) return;
+  pageId = `${Date.now()}-${Math.random()}`;
+  stamp();
+};
+
+/** 這次返回的那一頁，知不知道離開時捲到哪裡 */
+export const willScrollBack = () =>
+  returned && tops.has(pageId) && !OWN_SCROLL.test(window.location.pathname);
+
+const stopScroll = () => window.cancelAnimationFrame(scrollFrame);
+
+/** 內容是陸續讀到的：先捲到底，清單會接著載入，夠高了才停 */
+const scrollBack = (top: number) => {
+  const until = Date.now() + 8000;
+  const step = () => {
+    // 只能寫 body：寫到 html 上，iOS 會整頁點不動
+    document.body.scrollTop = top;
+    if (document.body.scrollTop < top - 1 && Date.now() < until) {
+      scrollFrame = window.requestAnimationFrame(step);
+    }
+  };
+  stopScroll();
+  scrollFrame = window.requestAnimationFrame(step);
+};
+
 /** 多放一筆 */
 const enter = () => {
-  if (!pageId) {
-    pageId = `${Date.now()}-${Math.random()}`;
-    stamp();
-  }
+  ensureId();
   depth += 1;
   window.history.pushState(
     { ...window.history.state, uiLayer: depth } as Marks,
@@ -144,7 +178,10 @@ const handlePopState = (event: PopStateEvent) => {
     }
     flush();
   } else {
+    if (pageId) tops.set(pageId, document.body.scrollTop);
     adopt(state);
+    returned = true;
+    unscrolled = true;
     remember();
     closeAll();
     // 路由器處理完這次返回再換頁，不然會被它取消
@@ -184,6 +221,10 @@ if (typeof window !== 'undefined') {
   // 在模組載入時就掛上，才會比 Next 的路由器先收到
   window.addEventListener('popstate', handlePopState);
   window.addEventListener('keydown', handleEscape);
+  // 使用者自己開始捲或按了，就不要再搶
+  ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach((type) =>
+    window.addEventListener(type, stopScroll, { capture: true, passive: true })
+  );
   // 面板開著時重新整理：等頁面畫好，sync 會發現沒有面板，自己退掉那幾筆
   adopt(history.state);
   stamp();
@@ -212,6 +253,12 @@ export const navigate = (
     const from = here();
     // 又按回現在這個網址：前一次換頁已經被取消
     pending = pathname + search === from ? null : { from, push };
+    returned = false;
+    stopScroll();
+    if (push) {
+      ensureId();
+      tops.set(pageId, document.body.scrollTop);
+    }
     load(!push || depth > 0);
   };
   if (push && depth > 1) {
@@ -243,6 +290,8 @@ export const finishNavigation = (pageChanged: boolean) => {
   stamp();
   leavingUntil = Math.min(leavingUntil, Date.now() + 300);
   if (pageChanged) closeAll();
+  if (unscrolled && willScrollBack()) scrollBack(tops.get(pageId) ?? 0);
+  unscrolled = false;
   schedule(pageChanged ? 50 : 0);
 };
 

@@ -744,10 +744,25 @@ export function FormSheet({
   const form = useRef<HTMLFormElement>(null);
   const edited = useRef(false);
   const [busy, setBusy] = useState(false);
+  const filled = () =>
+    Array.from(form.current?.elements ?? [], (element) => {
+      const { value, checked } = element as HTMLInputElement;
+      return `${value} ${checked}`;
+    }).join('\n');
+  const before = useRef('');
+  useEffect(() => {
+    before.current = filled();
+  }, []);
   return (
     <Sheet
       open
-      onClose={() => void leave(!quick && edited.current, onClose)}
+      onClose={() =>
+        // 打了又刪掉，跟剛打開時一樣就不用問
+        void leave(
+          !quick && edited.current && filled() !== before.current,
+          onClose
+        )
+      }
       title={title}
       foot={
         <Btn

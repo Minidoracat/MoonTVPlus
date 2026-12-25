@@ -71,6 +71,7 @@ import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-sour
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { BookSource } from '@/lib/book.types';
 import { replaceUrl } from '@/lib/layers';
+import { type OpenCCConverter, getInterfaceConverter } from '@/lib/opencc-client';
 import { MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { MovieRequest } from '@/lib/types';
@@ -1796,16 +1797,24 @@ const VideoSourceConfig = ({
   // 有問題的排最前面；檢查中先照舊的結果排，列才不會一直跳
   const rank = (source: DataSource) =>
     ({ bad: 0, empty: 1, ok: 2 }[results[source.key] ?? 'ok']);
-  const word = query.trim().toLowerCase();
+  // 名稱多半是簡體，畫面上是轉過的繁體，照看到的打也要找得到
+  const [plain, setPlain] = useState<OpenCCConverter>();
+  useEffect(() => {
+    void getInterfaceConverter('simplified').then((convert) => {
+      if (convert) setPlain(() => convert);
+    });
+  }, []);
+  const lower = (text: string) => (plain?.(text) ?? text).toLowerCase();
+  const word = lower(query.trim());
   const shown = (
     { bad, empty, off }[only] ??
     [...sources].sort((a, b) => rank(a) - rank(b))
   ).filter(
     (source) =>
       !word ||
-      `${source.name}\n${source.key}\n${source.api}\n${source.detail ?? ''}`
-        .toLowerCase()
-        .includes(word)
+      lower(
+        `${source.name}\n${source.key}\n${source.api}\n${source.detail ?? ''}`
+      ).includes(word)
   );
   // 只算看得到的，換了篩選就不會動到沒看見的來源
   const chosen = shown.filter((source) => picked.has(source.key));

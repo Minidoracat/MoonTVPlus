@@ -152,10 +152,10 @@ const voteText = (count: number) =>
     ? `${Number((count / 10000).toFixed(1))} 萬人評分`
     : `${count.toLocaleString()} 人評分`;
 
-/** 「118分钟(中国大陆)」→「1 小時 58 分」 */
+/** 「118分钟(中国大陆)」→「1 小時 58 分」；有的來源不知道片長就寫 0 */
 const lengthText = (duration?: string) => {
   const minutes = Number(duration?.match(/\d+/)?.[0]);
-  if (!minutes) return duration;
+  if (!minutes) return minutes === 0 ? undefined : duration;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return [hours && `${hours} 小時`, rest && `${rest} 分`]

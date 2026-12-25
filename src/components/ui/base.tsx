@@ -13,6 +13,8 @@ import {
   useRef,
 } from 'react';
 
+import ProxyImage from '../ProxyImage';
+
 export interface ActProps extends HTMLAttributes<HTMLElement> {
   /** 有 href 是換頁（連結），沒有就是動作（按鈕） */
   href?: string;
@@ -334,11 +336,23 @@ export function Rate({ value }: { value?: string | number | null }) {
   );
 }
 
-/** 沒有照片的人，用第一個字的圓圈 */
-export function Avatar({ name, big }: { name: string; big?: boolean }) {
+/** 頭像；沒有照片就用名字的第一個字 */
+export function Avatar({
+  name,
+  src,
+  big,
+}: {
+  name: string;
+  src?: string;
+  big?: boolean;
+}) {
   return (
     <span className={clsx('ui-av', big && 'ui-xl')} aria-hidden>
-      {Array.from(name)[0]}
+      {src ? (
+        <ProxyImage originalSrc={src} alt='' referrerPolicy='no-referrer' />
+      ) : (
+        Array.from(name)[0]
+      )}
     </span>
   );
 }

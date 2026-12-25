@@ -49,7 +49,6 @@ export interface VideoCardProps {
   episodes?: number;
   source_name?: string;
   source_names?: string[];
-  progress?: number;
   year?: string;
   from:
     | 'playrecord'
@@ -89,6 +88,8 @@ export interface VideoCardProps {
   /** 看到第幾秒 */
   playTime?: number;
   totalTime?: number;
+  /** 上次看完之後多了幾集 */
+  newEpisodes?: number;
   cmsData?: {
     desc?: string;
     episodes?: string[];
@@ -216,6 +217,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         }),
       }),
     };
+    const fix = useTitleFix(fixKey(film));
+    const name = fix?.title || title;
+    const cover = fix?.posterPath ? getTMDBImageUrl(fix.posterPath) : poster;
+    const fixedYear = fix?.releaseDate?.slice(0, 4) || year;
+
     const byTitle = from === 'douban' || from === 'tmdb' || invalid;
     const target: PlayTarget = {
       title,
@@ -224,6 +230,14 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       year,
       type,
       query: props.query,
+      // 照片名去找的，換過正確的片就找換過的那部
+      ...(byTitle &&
+        fix && {
+          title: name,
+          year: fixedYear,
+          type: fix.mediaType || type,
+          query: undefined,
+        }),
       prefer: isAggregate,
       origin,
       line: from === 'playrecord' ? props.line : undefined,
@@ -234,10 +248,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       onBeforeNavigate?.();
       goPlay(router, playHref(to, inRoom));
     };
-
-    const fix = useTitleFix(fixKey(film));
-    const name = fix?.title || title;
-    const cover = fix?.posterPath ? getTMDBImageUrl(fix.posterPath) : poster;
 
     // 直播、貼網址播放的沒有資料可看；接著看的橫卡和短劇按了就是要看
     const hasDetail = !live && !direct;
@@ -260,8 +270,10 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     else if (days !== null && days > 0) flag = `還有 ${days} 天`;
     else if (days !== null) flag = days ? '已經上映' : '今天上映';
     else if (rank) flag = `第 ${rank} 名`;
+    else if (props.newEpisodes) flag = `多了 ${props.newEpisodes} 集`;
 
-    const rate = Number(props.rate) > 0 ? props.rate : undefined;
+    const score = fix ? fix.voteAverage?.toFixed(1) : props.rate;
+    const rate = Number(score) > 0 ? score : undefined;
     const sources = isAggregate ? new Set(sourceNames).size : 0;
     const showSource = ['playrecord', 'favorite', 'search'].includes(from);
     let count = '';
@@ -274,7 +286,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     }
     let facts = [
       upcoming && releaseDate ? `${dayText(releaseDate)}上映` : undefined,
-      upcoming ? undefined : year?.match(/\d{4}/)?.[0],
+      upcoming ? undefined : fixedYear?.match(/\d{4}/)?.[0],
       props.seasonName ||
         (props.seasonNumber ? `第 ${props.seasonNumber} 季` : undefined),
       count,
@@ -357,16 +369,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                 </span>
               )}
             </Pic>
-            {horizontal && (
-              <Bar
-                value={
-                  props.totalTime
-                    ? progress.progress
-                    : (props.progress ?? 0) / 100
-                }
-                label='已看進度'
-              />
-            )}
+            {horizontal && <Bar value={progress.progress} label='已看進度' />}
             <span className='ui-tx'>
               <b>{name}</b>
               {(shown.length > 0 || (rate && flag)) && (

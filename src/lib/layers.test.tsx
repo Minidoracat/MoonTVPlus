@@ -360,6 +360,59 @@ it('連按兩下「返回」只退一頁，畫面還沒換好時按的也不算'
   expect(at()).toBe('/a');
 });
 
+it('返回時捲回離開前的位置：內容不夠長就等，使用者自己捲就不搶', async () => {
+  let height = 1000;
+  let top = 0;
+  Object.defineProperty(document.body, 'scrollTop', {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => {
+      top = Math.min(value, height);
+    },
+  });
+  await start();
+  document.body.scrollTop = 700;
+  await move('/movie?type=new');
+  document.body.scrollTop = 50;
+  await move('/detail');
+  document.body.scrollTop = 0;
+
+  // 往回兩次，每一頁記自己的
+  await back();
+  act(() => finishNavigation(true));
+  await wait();
+  expect(top).toBe(50);
+  height = 300;
+  await back();
+  act(() => finishNavigation(false));
+  await wait();
+  expect(top).toBe(300);
+  height = 1000;
+  await wait();
+  expect(top).toBe(700);
+
+  // 停在這一頁換網址，不會又捲一次
+  document.body.scrollTop = 20;
+  replaceUrl('/movie?type=hot&day=1');
+  act(() => finishNavigation(false));
+  await wait();
+  expect(top).toBe(20);
+
+  // 還在等內容的時候使用者自己捲了
+  document.body.scrollTop = 900;
+  await move('/detail');
+  height = 300;
+  await back();
+  act(() => finishNavigation(true));
+  await wait();
+  window.dispatchEvent(new Event('wheel'));
+  height = 1000;
+  document.body.scrollTop = 100;
+  await wait();
+  expect(top).toBe(100);
+  Reflect.deleteProperty(document.body, 'scrollTop');
+});
+
 it('Esc 關最上面那層', async () => {
   const { view } = await start();
   await open('篩選');

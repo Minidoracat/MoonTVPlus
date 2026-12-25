@@ -475,6 +475,9 @@ export function Empty({
   );
 }
 
+/** 等了 8 秒還沒好才出現，不然只有灰格子，像是壞了 */
+export const SlowNote = () => <p className='ui-slow'>還在讀，網路可能有點慢</p>;
+
 /** 載入中的灰底格子 */
 export function Skel({
   count = 6,
@@ -491,6 +494,7 @@ export function Skel({
       role='status'
       aria-label='載入中'
     >
+      <SlowNote />
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
@@ -675,13 +679,7 @@ export function Person({
 }: ActProps & { name: string; role?: string; src?: string }) {
   return (
     <Act {...rest} className='ui-ps'>
-      {src ? (
-        <span className='ui-av'>
-          <ProxyImage originalSrc={src} alt='' referrerPolicy='no-referrer' />
-        </span>
-      ) : (
-        <Avatar name={name} />
-      )}
+      <Avatar name={name} src={src} />
       <b>{name}</b>
       {role && <small>{role}</small>}
     </Act>

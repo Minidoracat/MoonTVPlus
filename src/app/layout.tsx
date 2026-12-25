@@ -21,6 +21,7 @@ import { DownloadBubble } from '../components/DownloadBubble';
 import { DownloadPanel } from '../components/DownloadPanel';
 import RouteScrollReset from '../components/RouteScrollReset';
 import { RootJobs } from '../components/shell/RootJobs';
+import { UpdateNotice } from '../components/shell/UpdateNotice';
 import { SiteProvider } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
 import { TokenRefreshManager } from '../components/TokenRefreshManager';
@@ -30,6 +31,7 @@ import { UiHost } from '../components/ui/overlay';
 import ChatFloatingWindow from '../components/watch-room/ChatFloatingWindow';
 import { WatchRoomProvider } from '../components/WatchRoomProvider';
 import { DownloadProvider } from '../contexts/DownloadContext';
+import { DEPLOY_ID } from '../lib/deploy-id';
 import { getPalette, paletteCss } from '../styles/palettes';
 
 export const dynamic = 'force-dynamic';
@@ -531,6 +533,7 @@ export default async function RootLayout({
               </DownloadProvider>
               <RootJobs />
               <UiHost />
+              <UpdateNotice build={DEPLOY_ID} />
             </WatchRoomProvider>
           </SiteProvider>
         </ThemeProvider>

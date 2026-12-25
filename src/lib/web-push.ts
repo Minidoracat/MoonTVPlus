@@ -351,7 +351,7 @@ export function getNotificationClickUrl(notification: Notification): string {
   }
 
   if (notification.type === 'movie_request') {
-    return '/admin';
+    return '/admin?s=request';
   }
 
   if (notification.type === 'request_fulfilled') {

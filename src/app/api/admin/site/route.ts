@@ -65,6 +65,7 @@ export async function POST(request: NextRequest) {
       BannerDataSource,
       RecommendationDataSource,
       LocalSettingsSyncMode,
+      DefaultLanguage,
       PansouApiUrl,
       PansouUsername,
       PansouPassword,
@@ -135,6 +136,7 @@ export async function POST(request: NextRequest) {
       BannerDataSource?: string;
       RecommendationDataSource?: string;
       LocalSettingsSyncMode?: 'off' | 'manual' | 'auto';
+      DefaultLanguage?: 'browser' | 'traditional' | 'simplified';
       PansouApiUrl?: string;
       PansouUsername?: string;
       PansouPassword?: string;
@@ -225,6 +227,10 @@ export async function POST(request: NextRequest) {
         LocalSettingsSyncMode !== 'off' &&
         LocalSettingsSyncMode !== 'manual' &&
         LocalSettingsSyncMode !== 'auto') ||
+      (DefaultLanguage !== undefined &&
+        DefaultLanguage !== 'browser' &&
+        DefaultLanguage !== 'traditional' &&
+        DefaultLanguage !== 'simplified') ||
       (PansouKeywordBlocklist !== undefined &&
         typeof PansouKeywordBlocklist !== 'string') ||
       (MagnetProxy !== undefined && typeof MagnetProxy !== 'string') ||
@@ -297,6 +303,8 @@ export async function POST(request: NextRequest) {
     // 更新缓存中的站点设置
     // API Base URL 统一去尾斜杠，避免运行时拼接路径出现 //
     adminConfig.SiteConfig = {
+      // 這裡沒收的欄位（例如求片設定）照原本的留著，不要因為存了網站設定就不見
+      ...adminConfig.SiteConfig,
       SiteName,
       Announcement,
       AnnouncementDisplayMode,
@@ -331,6 +339,7 @@ export async function POST(request: NextRequest) {
       BannerDataSource,
       RecommendationDataSource,
       LocalSettingsSyncMode,
+      DefaultLanguage,
       PansouApiUrl: normalizeApiBaseUrl(PansouApiUrl),
       PansouUsername,
       PansouPassword,

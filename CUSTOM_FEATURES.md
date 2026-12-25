@@ -111,9 +111,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 ## 4. 點選影片先開詳情
 
 - `src/components/VideoCard.tsx` 的 `activate`：點卡片開 `DetailPanel`，要不要看由使用者在那裡決定。上游的卡片是點了直接播，合併時不可退回。
-- 直接播的只有：接著看的橫卡（`horizontal`）、短劇、直播、貼網址播放、來源已經沒了的收藏（重新找來源）。
+- 直接播的只有：接著看的橫卡（`horizontal`）、短劇、直播、貼網址播放。來源已經沒了的收藏改連到搜尋重新找（`src/app/mine/MineClient.tsx`）。
 - 右鍵或長按開 `src/components/detail/CardMenu.tsx`；上游在卡片上加的小按鈕放進這個選單，不疊在海報上。
 - 詳情的播放鈕要一直在，查不到資料時也一樣（`DetailPanel.test.tsx`）。
+- 「換成正確的片」（`src/hooks/useTitleFix.ts`）：照片名找的卡片，換過之後播放和「看到哪裡」都認換過的那部（`fixedFilm`），收藏仍認原本那張卡。有來源、或好幾個來源合成一張的，播的還是原本那個檔案，只換海報和介紹。
 
 ## 5. Netflix / TMDB 熱門與官方 Top 10
 
@@ -497,7 +498,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   `layers.ts` 載入時會改寫 `history.replaceState`，替每次重寫補回這三個記號，不可拿掉
 - `layers.ts` 的 `popstate` 監聽要比 Next 先掛上，所以寫在模組最外層，不能搬進元件；換頁由 `src/components/TopProgressBar.tsx` 通知它。
   「換好了沒有」看 `TopProgressBar` 和路由器同一批更新的次數，不能改用計時：載入比計時久的話，返回鍵會跳過一頁。改這兩個檔一定要跑 `src/lib/layers.test.tsx` 與 `src/lib/layers.reload.test.ts`
-- **貼在畫面底部的東西要讓出小播放列**：`bottom: calc(… + var(--dock-h, 0px) + env(safe-area-inset-bottom))`。`--dock-h` 由 `MusicDock.tsx` 量實際高度，沒在播是 `0px`；寫死數字的話，字放大或換行就會被蓋住
+- **返回時捲回離開前的位置**：整站捲動的是 `document.body`，讀寫都用 `document.body.scrollTop`。`layers.ts` 替每一頁記住位置；自己管捲動的頁寫進它的 `OWN_SCROLL`，資料比較晚到的頁用 `scrollBack(top, ready)` 等到齊再捲。
+  內容不夠長就等、使用者自己捲了就停，不要另外寫計時重試
+- **貼在畫面底部的東西要讓出小播放列**：`bottom: calc(… + var(--dock-h, 0px) + env(safe-area-inset-bottom))`。`--dock-h` 由 `MusicDock.tsx` 量實際高度，沒在播是 `0px`；寫死數字的話，字放大或換行就會被蓋住。
+  底部有儲存列（`.ui-savebar`）或開著面板時，提示改出現在最上面（`src/styles/ui/kit.css` 的 `.ui-toast`），才不會蓋住按鈕
 - **電視版的字不跟著使用者的字級**：`/tv` 不套 `uiTextSize`，`src/styles/ui/tv.css` 讓根字級只跟畫面大小走（1920 寬時 1rem＝16px）。電視的版面全用 rem，套了放大字會整頁跑版
 - **會改資料的接口不能用 GET**，後台的測試也算。登入的 cookie 是 `sameSite: 'lax'`，站長點到別人給的連結就會執行；`src/app/api/admin/reset/route.ts` 與 `src/app/api/admin/reload/route.ts` 上游是 GET，合併時不可退回
 - **原樣轉交別站內容的網址要有 `sandbox`**：`next.config.js` 的 `headers()` 給圖片、影片、台標、音樂等轉交網址加 `Content-Security-Policy: sandbox` 與 `X-Content-Type-Options: nosniff`。
@@ -508,9 +512,17 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   送給別人的房間資料一律經過 `publicRoom`、`sharedState`，密碼、房主憑證、影片與頻道的網址（可能帶訂閱帳密）都不能出去。這兩個函式在 `server.js` 和 `src/worker/watch-room-hub.ts` 各有一份，要改一起改（後者有測試）。
   改了 `server.js` 要重啟網站才生效；外接的觀影室伺服器不會跟著更新，要自己換
 - **`next-pwa` 維持 `register: false`**。瀏覽器註冊的是 `public/push-sw.js`（推播、離線頁、已下載影片），由 `UpdateNotice.tsx` 註冊；改回自動註冊會多裝一份 `/sw.js`，兩份搶同一個網站。它只存 `/offline` 這一頁，不存登入後的內容
-- **後台存檔只送自己改的那一段**：`/api/admin/config`、`/api/admin/site` 會把收到的欄位併到資料庫現在的設定上。上游的寫法是送整份（`{ ...config, … }`），
-  那是頁面打開時的舊快照，會把別的分頁、別人後來存的蓋回去，合併時要拿掉。`SiteConfig`、`OPDSConfig` 分給好幾頁存，伺服器多併一層；新的設定段若也分給不只一頁，要比照加
-- **讀不到資料庫時不存設定**：`getConfig()` 這時給的是臨時預設值，`db.saveAdminConfig` 看到它會丟錯，存進去等於把整站設定清掉
+- **看到哪一集只照一份規則**：`src/lib/play-link.ts` 的 `recordProgress`、`resumeSpot`（看完接下一集；像廣告的短片不算看完，`isTooShort`）、`landOn`（換到集數不夠的線路時先播別集，不蓋掉原本看到哪裡）。
+  卡片、選單、播放頁、電視版、短劇都從這裡來，不要各寫一份。跳片尾之前也要先問 `isTooShort`，不然來源只給廣告時會一路跳到最後一集
+- **紀錄、收藏的代號用 `splitKey` 拆**（`src/lib/film.ts`）：影片編號裡可以有加號，`split('+')` 會寫到別部片
+- **下載的資料庫版本維持 2**（`src/lib/download-db.ts`）：加高的話，換回舊版網站會整個打不開。選好的資料夾另外放在 `MoonTVPlus-dir`；每一筆下載記著自己存在哪個資料夾，換過位置的舊片才能播、能刪
+- **後台存檔只送自己改的那一段**：`PATCH /api/admin/config`、`/api/admin/site` 會把收到的欄位併到資料庫現在的設定上。上游是 `POST` 送整份（`{ ...config, … }`），
+  那是頁面打開時的舊快照，會把別的分頁、別人後來存的蓋回去，合併時要拿掉。`SiteConfig`、`OPDSConfig` 分給好幾頁存，伺服器多併一層；新的設定段若也分給不只一頁，要比照加。
+  兩種送法不可併成一種：換版時還開著的舊頁送整份 `POST`，新版回 409 請他重新整理；新頁碰到舊版伺服器時，`PATCH` 沒人接，不會被當成整份、清掉整站設定
+- **存設定一律走 `db.saveAdminConfig`**，不要直接呼叫 storage 的 `setAdminConfig`（上游的郵件、Telegram 是這樣寫的）。讀不到資料庫時 `getConfig()` 給的是臨時預設值，記號跟著它走、複製過也在，`saveAdminConfig` 看到就丟錯；存進去等於把整站設定清掉
+- **記憶體裡的設定換內容、不換物件**（`src/lib/config.ts` 的 `setCachedConfig`）：抓頻道、掃影片庫會拿著同一個物件做好幾分鐘才存，換成新物件的話，它們會把舊的那份存回去。
+  存失敗時 `saveAdminConfig` 會清掉記憶體，沒存成功的改動才不會跟著下一次存進去（`src/lib/config-save.test.ts`）
+- **`server.js` 的 `net.setDefaultAutoSelectFamilyAttemptTimeout(1000)` 不可拿掉**：Node 24 連外時每個位址只等 250 毫秒，TMDB 常常要 300 毫秒，會變成「片庫連不上」
 - **匯入的備份沒附漫畫或電子書時，先讀出來的書架要寫回去**（`src/app/api/admin/data_migration/import/route.ts`）。上游在這裡提早 `return`，結果是清空
 - **一次只有一個聲音**：會出聲的新功能呼叫 `claimMediaFocus`，並用 `onMediaFocusLost` 讓開（`src/lib/media-focus.ts`）
 - 站內連結用 `Act` 或 `<Link prefetch={false}>`：一頁上百個連結時，預取會先把伺服器塞滿
@@ -549,6 +561,8 @@ git merge --no-ff upstream/main   # 保留既有 v223/v224 merge boundary；rere
 pnpm typecheck && pnpm test -- src/lib/title-alias.test.ts src/lib/search-title-match.test.ts src/lib/tmdb.client.test.ts src/lib/netflix-top10.test.ts src/lib/playback-auto-next.test.ts src/components/ProxyImage.test.tsx src/app/search/page.test.tsx --runInBand
 # 新介面必跑：返回鍵與面板、連載章節過濾、觀影室登入與保密、配色對比、詳情的播放鈕、書庫帳密、找設定
 pnpm test -- src/lib/layers.test.tsx src/lib/layers.reload.test.ts src/app/books/read/chapter-html.test.ts src/worker/watch-room-hub.test.ts src/styles/palettes.test.ts src/components/DetailPanel.test.tsx src/app/api/books/sources/route.test.ts src/lib/server/book-fetch.test.ts src/components/admin/find-index.test.ts src/components/TraditionalChineseProvider.test.tsx --runInBand
+# 後台存檔、看到哪一集、下載
+pnpm test -- src/app/api/admin/config/route.test.ts src/lib/config-save.test.ts src/lib/play-link.test.ts src/lib/film.test.ts src/lib/downloads.test.ts src/app/tv/play/play.test.tsx --runInBand
 ```
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，

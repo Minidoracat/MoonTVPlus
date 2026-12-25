@@ -128,9 +128,10 @@ export default function TVSearchPage() {
   const remote = usePhoneRemote();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const empty = useRef<HTMLDivElement>(null);
   const timer = useRef(0);
   const stop = useRef<AbortController>();
-  /** 按了完成或點了詞：找到之後直接停在第一部 */
+  /** 按了完成或點了詞：找到之後直接停在第一部，沒找到就停在底下的按鈕 */
   const toFirst = useRef(false);
 
   const cards = useMemo(() => (found ? toCards(found) : []), [found]);
@@ -208,13 +209,16 @@ export default function TVSearchPage() {
   }, []);
 
   useEffect(() => {
-    if (!toFirst.current || !cards.length) return;
+    const over = found && found.state !== 'busy';
+    if (!toFirst.current || !(cards.length || over)) return;
     toFirst.current = false;
     // 等的時候已經自己移開了，就不要搶
     if (document.activeElement !== input.current) return;
-    const card = list.current?.querySelector<HTMLElement>('a');
-    if (card) focusTV(card);
-  }, [cards]);
+    const first = (list.current ?? empty.current)?.querySelector<HTMLElement>(
+      'a, button'
+    );
+    if (first) focusTV(first);
+  }, [cards, found]);
 
   const phase = !found ? 'idle' : typing ? 'typing' : 'results';
   const failed = found?.state === 'failed';
@@ -329,7 +333,7 @@ export default function TVSearchPage() {
           </div>
         )}
         {found && none && (
-          <div className='ui-tv-none'>
+          <div ref={empty} className='ui-tv-none'>
             <h1>{failed ? '沒有找成功' : `找不到「${found.text}」`}</h1>
             <p role='alert'>
               {failed

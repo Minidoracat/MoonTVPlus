@@ -112,7 +112,7 @@ import {
 } from '@/lib/ios-pwa';
 import { replaceUrl, useLayer } from '@/lib/layers';
 import { isNetdiskSource, normalizeNetdiskSource } from '@/lib/netdisk/source';
-import { goPlay, playHref } from '@/lib/play-link';
+import { goPlay, playHref, resumeSpot } from '@/lib/play-link';
 import { episodeLabel } from '@/lib/play-panel';
 import { shouldBlockSuspiciousAutoNext } from '@/lib/playback-auto-next';
 import {
@@ -6038,19 +6038,18 @@ function PlayPageClient() {
 
         // 确定初始集数索引
         let initialIndex = 0;
-        let shouldResumeTime = false;
 
         if (record) {
           // 有播放记录
           const recordIndex = record.index - 1;
-          const recordTime = record.play_time;
+          const spot = resumeSpot(record, detailData.episodes.length);
+          const recordTime = spot.at;
 
           // 如果有initialEpisodeIndex（用户从文件点击进入）
           if (detailData.initialEpisodeIndex !== undefined) {
             // 如果播放记录的集数和点击的文件集数一致，则使用播放记录的时间
             if (recordIndex === detailData.initialEpisodeIndex) {
               initialIndex = recordIndex;
-              shouldResumeTime = true;
               resumeTimeRef.current = recordTime;
               console.log('[Play] 播放记录集数与点击文件一致，恢复播放进度:', recordTime);
             } else {
@@ -6065,8 +6064,7 @@ function PlayPageClient() {
             }
           } else {
             // 没有initialEpisodeIndex，使用播放记录
-            initialIndex = recordIndex;
-            shouldResumeTime = true;
+            initialIndex = spot.index;
             resumeTimeRef.current = recordTime;
             console.log('[Play] 使用播放记录集数:', initialIndex);
           }
@@ -9202,7 +9200,7 @@ function PlayPageClient() {
 
               if (record) {
                 const recordIndex = record.index - 1;
-                const recordTime = record.play_time;
+                const recordTime = resumeSpot(record).at;
 
                 // 检查是否是当前集数且播放记录时间大于10秒且当前时间小于10秒
                 if (

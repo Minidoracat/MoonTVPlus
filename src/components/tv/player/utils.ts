@@ -100,11 +100,8 @@ export function getCachedSearchResults(query?: string | null) {
     const cached = sessionStorage.getItem(`search_cache_${keyword}`);
     if (!cached) return null;
     const parsed = JSON.parse(cached) as SearchCachePayload;
-    if (
-      Array.isArray(parsed.results) &&
-      (parsed.results.length > 0 || parsed.status === 'complete')
-    )
-      return parsed.results;
+    // 空的不算：多半是來源一時沒回應，按「再試一次」要真的重找
+    if (parsed.results.length) return parsed.results;
   } catch {
     // ignore invalid cache
   }

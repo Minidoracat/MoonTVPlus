@@ -19,7 +19,7 @@ import {
   saveFavorite,
 } from '@/lib/db.client';
 import { goBack } from '@/lib/layers';
-import { recordProgress } from '@/lib/play-link';
+import { recordProgress, resumeSpot } from '@/lib/play-link';
 import {
   type TVDetailMetadata,
   fetchTVDetailMetadata,
@@ -194,8 +194,11 @@ function TVDetail() {
   const solo = film && episodes.length < 2;
   const first = current?.initialEpisodeIndex ?? 0;
   const watched = record ? record.index - 1 : -1;
+  const spot = record && resumeSpot(record, episodes.length || undefined);
+  /** 上次那一集看完了：打勾，從下一集開始 */
+  const done = spot?.done;
   // 影庫裡點的是某一個檔案，就播那一個，不管上次看到哪
-  const wanted = record && !asked.fileName ? watched : first;
+  const wanted = spot && !asked.fileName ? spot.index : first;
   // 換到的來源集數可能比較少
   const start = episodes.length
     ? Math.min(wanted, episodes.length - 1)
@@ -247,10 +250,10 @@ function TVDetail() {
     });
     if (asked.searchQuery) params.set('q', asked.searchQuery);
     if (index !== undefined) params.set('index', String(index));
-    else if (record && savedKey(current) !== record.key) {
+    else if (spot && savedKey(current) !== record.key) {
       // 換了來源，播放頁找不到它的紀錄。先寫一筆的話，來源是壞的也會留下來，所以帶在網址上
-      params.set('index', String(watched));
-      params.set('t', String(Math.floor(record.play_time)));
+      params.set('index', String(spot.index));
+      params.set('t', String(Math.floor(spot.at)));
     }
     if (line) params.set('line', line.name);
     if (
@@ -353,6 +356,7 @@ function TVDetail() {
       .join('　') || detail?.type_name;
   let go = film ? '播放' : `播放第 ${start + 1} 集`;
   if (resume) go = film ? '接著看' : `從第 ${start + 1} 集接著看`;
+  if (resume && done) go = '再看一次';
   const desc = (metadata?.overview || detail?.desc || '')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ')
@@ -464,6 +468,7 @@ function TVDetail() {
                 const at = shown * SEGMENT + place;
                 const name = getTVEpisodeName(names[at], at);
                 const on = at === watched;
+                const seen = at < watched || (on && done);
                 return (
                   <Act
                     key={at}
@@ -471,10 +476,10 @@ function TVDetail() {
                     aria-current={on || undefined}
                     className={clsx(
                       'ui-tv-ep',
-                      at < watched && 'ui-seen',
+                      seen && 'ui-seen',
                       on && 'ui-on'
                     )}
-                    onClick={() => play(on ? undefined : at)}
+                    onClick={() => play(on && !done ? undefined : at)}
                   >
                     {name ? (
                       <>
@@ -484,13 +489,13 @@ function TVDetail() {
                     ) : (
                       <b>第 {at + 1} 集</b>
                     )}
-                    {at < watched && (
+                    {seen && (
                       <>
                         <Check className='ui-ic' aria-hidden />
                         <span className='ui-vh'>看過了</span>
                       </>
                     )}
-                    {on && record && (
+                    {on && !done && record && (
                       <Bar
                         value={recordProgress(record).progress}
                         label='看到哪裡'

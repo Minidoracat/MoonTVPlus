@@ -267,7 +267,8 @@ function TVLivePlay() {
       watchTyped();
       return true;
     }
-    if (empty) return false;
+    // 沒有台、或頻道表還沒讀到：畫面上只有按鈕，讓它們接確定鍵
+    if (empty || !channel) return false;
     if (key === 'menu') {
       setPanel(Boolean(source));
       return true;
@@ -317,7 +318,9 @@ function TVLivePlay() {
               : undefined
           }
           note={source ? `直播來源是${source.name}` : undefined}
-        />
+        >
+          {!channel && back}
+        </TVWait>
       )}
 
       {failed && channel && !panel && (

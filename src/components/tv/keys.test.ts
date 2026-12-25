@@ -27,6 +27,8 @@ describe('按的是哪一顆', () => {
     ['', 82, 'menu'],
     ['r', 82, 'r'],
     [']', 93, ']'],
+    ['MediaPlayPause', 179, 'playpause'],
+    ['Unidentified', 415, 'playpause'],
     ['PageDown', 34, 'PageDown'],
   ])('%p（代號 %d）是 %s', (key, keyCode, name) => {
     expect(nameOf(new KeyboardEvent('keydown', { key, keyCode }))).toBe(name);

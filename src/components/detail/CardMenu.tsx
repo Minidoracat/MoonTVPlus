@@ -6,6 +6,7 @@ import {
   playHref,
   recordProgress,
   recordTarget,
+  resumeSpot,
 } from '@/lib/play-link';
 import { type FilmInfo, removeRecord, useFilmMine } from '@/hooks/useFilmMine';
 
@@ -16,9 +17,9 @@ import { type Extra, ExtraRow } from './extras';
 /** 主按鈕寫的字：看過的寫從第幾集接著看 */
 export const playText = (record?: PlayRecord) => {
   if (!record) return '播放';
-  const { episode, left } = recordProgress(record);
-  if (episode) return `從${episode}接著看`;
-  return left === '看完了' ? '再看一次' : '接著看';
+  const { done, index } = resumeSpot(record);
+  if (done && index < record.index) return '再看一次';
+  return record.total_episodes > 1 ? `從第 ${index + 1} 集接著看` : '接著看';
 };
 
 /** 「看到 8 分，還有 16 分鐘」 */

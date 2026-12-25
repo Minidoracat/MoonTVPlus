@@ -1,5 +1,10 @@
 import type { PlayRecord } from './db.client';
-import { playHref, recordProgress, recordTarget } from './play-link';
+import {
+  playHref,
+  recordProgress,
+  recordTarget,
+  resumeSpot,
+} from './play-link';
 
 const record = {
   title: '夜航燈塔',
@@ -63,5 +68,12 @@ describe('看到哪裡', () => {
       '看到 12 分鐘'
     );
     expect(recordProgress({ ...movie, play_time: 2690 }).left).toBe('看完了');
+  });
+
+  it('再打開時：看到一半的接著播，看完的接下一集，沒有下一集就從頭', () => {
+    const ended = { ...record, play_time: 2690 };
+    expect(resumeSpot(record)).toEqual({ done: false, index: 7, at: 750 });
+    expect(resumeSpot(ended, 24)).toEqual({ done: true, index: 8, at: 0 });
+    expect(resumeSpot(ended, 8)).toEqual({ done: true, index: 7, at: 0 });
   });
 });

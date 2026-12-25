@@ -687,7 +687,14 @@ async function handleDatabaseOperationFailure(
     });
   } catch (refreshErr) {
     console.error(`刷新${dataType}缓存失败:`, refreshErr);
-    triggerGlobalError(`刷新${dataType}缓存失败`);
+    const name = {
+      playRecords: '观看纪录',
+      favorites: '收藏',
+      searchHistory: '搜索纪录',
+      mangaShelf: '漫画书架',
+      mangaHistory: '漫画纪录',
+    }[dataType];
+    triggerGlobalError(`${name}没有存成功，看看网络是不是断了`);
   }
 }
 

@@ -15,7 +15,7 @@ import { isTVRemoteMenuKey } from '@/lib/tv-remote-core';
  * 確定在放開時才算數，按住就變成選單鍵。
  */
 
-/** up down left right ok menu back home，其他鍵就是原本的 event.key */
+/** up down left right ok menu back home playpause，其他鍵就是原本的 event.key */
 type Handler = (key: string, info: { repeat: boolean }) => boolean | void;
 type Way = 'up' | 'down' | 'left' | 'right';
 interface Box {
@@ -26,6 +26,8 @@ interface Box {
 }
 
 const HOLD_MS = 600;
+/** 兩下離得比這個近就算連按，焦點直接跳過去；慢慢捲會追不上 */
+const QUICK_MS = 150;
 const KEYS: Record<string, string> = {
   ArrowUp: 'up',
   ArrowDown: 'down',
@@ -41,8 +43,14 @@ const KEYS: Record<string, string> = {
   XF86Back: 'back',
   Backspace: 'back',
   Home: 'home',
+  MediaPlayPause: 'playpause',
+  MediaPlay: 'playpause',
+  MediaPause: 'playpause',
 };
-/** 有些電視只給代號不給名字。返回：Android、瀏覽器、webOS、Tizen；確定：Enter、Android */
+/**
+ * 有些電視只給代號不給名字。返回：Android、瀏覽器、webOS、Tizen；確定：Enter、Android；
+ * 播放、暫停：webOS 與 Tizen 的播放和暫停、Tizen 和瀏覽器兩用的那顆
+ */
 const CODES: Record<number, string> = {
   4: 'back',
   166: 'back',
@@ -50,6 +58,10 @@ const CODES: Record<number, string> = {
   10009: 'back',
   13: 'ok',
   23: 'ok',
+  415: 'playpause',
+  19: 'playpause',
+  10252: 'playpause',
+  179: 'playpause',
 };
 
 const FOCUSABLE =
@@ -213,12 +225,16 @@ export const useTVKeyboard = () => {
         ? document.activeElement
         : null;
 
+    let moved = 0;
     const run = (key: string, repeat = false) => {
       for (let i = handlers.length - 1; i >= 0; i -= 1) {
         if (handlers[i]?.(key, { repeat })) return true;
       }
-      if (/^(up|down|left|right)$/.test(key)) moveFocus(key as Way, !repeat);
-      else if (key === 'ok') active()?.click();
+      if (/^(up|down|left|right)$/.test(key)) {
+        const now = performance.now();
+        moveFocus(key as Way, !repeat && now - moved > QUICK_MS);
+        moved = now;
+      } else if (key === 'ok') active()?.click();
       else if (key === 'menu') {
         active()?.dispatchEvent(
           new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
@@ -254,9 +270,10 @@ export const useTVKeyboard = () => {
         if (key === 'ok' && !(event.isTrusted && event.key === 'Enter')) {
           el.form?.requestSubmit();
         }
-        if (event.isComposing || key === 'ok' || event.key === 'Backspace') {
-          return;
-        }
+        // 有的遙控器返回鍵送的是 Backspace：格子空的就當返回，按住刪到空的不算
+        const erase =
+          event.key === 'Backspace' && (el.value !== '' || event.repeat);
+        if (event.isComposing || key === 'ok' || erase) return;
         const { selectionStart: start, selectionEnd: end, value } = el;
         if (key === 'left' && (start ?? 0) > 0) return;
         if (key === 'right' && (end ?? 0) < value.length) return;

@@ -28,8 +28,11 @@ import {
   getSkipConfig,
   savePlayRecord,
 } from '@/lib/db.client';
+import { isDuanjuTypeName } from '@/lib/duanju.client';
 import { spaced } from '@/lib/film';
 import { goBack, replaceUrl } from '@/lib/layers';
+import { resumeSpot } from '@/lib/play-link';
+import { shouldBlockSuspiciousAutoNext } from '@/lib/playback-auto-next';
 import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
 import {
   mergeTVBoxBridgePlaybackSources,
@@ -327,8 +330,9 @@ function TVPlayClient() {
       const record = await readRecord(oldSource, oldId);
       if (mine !== switchRef.current || explicitIndex || !record?.index)
         return record;
-      setEpisodeIndex(record.index - 1);
-      timeRef.current = { current: record.play_time, duration: 0 };
+      const { index, at } = resumeSpot(record);
+      setEpisodeIndex(index);
+      timeRef.current = { current: at, duration: 0 };
       setTime(timeRef.current);
       return record;
     };
@@ -351,15 +355,14 @@ function TVPlayClient() {
         return;
       }
       if (mine !== switchRef.current) return;
-      const seen = record?.index ? record.index - 1 : 0;
       const count = ready.episodes.length;
+      const last = record?.index ? resumeSpot(record, count) : undefined;
+      const seen = last?.index ?? 0;
       const land = landOn(
         count,
         explicitIndex
           ? { index: initialIndex, at: initialTime }
-          : record?.index
-          ? { index: seen, at: record.play_time }
-          : { index: ready.initialEpisodeIndex || 0, at: 0 }
+          : last ?? { index: ready.initialEpisodeIndex || 0, at: 0 }
       );
       startRef.current = land.startTime;
       setTarget(null);
@@ -538,6 +541,17 @@ function TVPlayClient() {
       skippedOutroRef.current !== episodeKey
     ) {
       skippedOutroRef.current = episodeKey;
+      switchEpisode(episodeIndex + 1);
+    }
+  };
+
+  const onEnded = () => {
+    const { current, duration } = timeRef.current;
+    // 只播了廣告就結束的不接；短劇一集本來就短，不用擋
+    if (
+      isDuanjuTypeName(detail?.type_name || detail?.class || '') ||
+      !shouldBlockSuspiciousAutoNext(current, duration)
+    ) {
       switchEpisode(episodeIndex + 1);
     }
   };
@@ -812,6 +826,10 @@ function TVPlayClient() {
     }
     setTouched((count) => count + 1);
 
+    if (key === 'playpause') {
+      if (!waiting && !failed) togglePlay();
+      return true;
+    }
     if (/^\d$/.test(key)) {
       if (!movie && (!pane || pane === 'episodes')) {
         setDigits((typed) => `${typed}${key}`.slice(-3));
@@ -959,6 +977,7 @@ function TVPlayClient() {
           playbackRate={playbackRate}
           startTime={startRef.current}
           onTime={onTime}
+          onEnded={onEnded}
           onPlayingChange={setIsPlaying}
           onBufferingChange={setIsBuffering}
           onLoadingChange={(value) => {

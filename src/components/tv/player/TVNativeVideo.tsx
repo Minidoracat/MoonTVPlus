@@ -44,6 +44,7 @@ export default function TVNativeVideo({
   volume,
   muted,
   onTime,
+  onEnded,
   onError: onPlaybackError,
   onPlayingChange,
   onBufferingChange,
@@ -62,6 +63,7 @@ export default function TVNativeVideo({
   volume: number;
   muted: boolean;
   onTime?: (current: number, duration: number) => void;
+  onEnded?: () => void;
   onError?: () => void;
   onPlayingChange?: (playing: boolean) => void;
   onBufferingChange?: (buffering: boolean) => void;
@@ -74,6 +76,7 @@ export default function TVNativeVideo({
 }) {
   const on = useRef({
     time: onTime,
+    ended: onEnded,
     error: onPlaybackError,
     playing: onPlayingChange,
     buffering: onBufferingChange,
@@ -81,6 +84,7 @@ export default function TVNativeVideo({
   });
   on.current = {
     time: onTime,
+    ended: onEnded,
     error: onPlaybackError,
     playing: onPlayingChange,
     buffering: onBufferingChange,
@@ -280,6 +284,8 @@ export default function TVNativeVideo({
       on.current.time?.(videoEl.currentTime || 0, videoEl.duration || 0);
     };
 
+    const onVideoEnded = () => on.current.ended?.();
+
     videoEl.addEventListener('loadedmetadata', seekToInitialTime);
     videoEl.addEventListener('loadeddata', onLoaded);
     videoEl.addEventListener('canplay', onLoaded);
@@ -293,6 +299,7 @@ export default function TVNativeVideo({
     videoEl.addEventListener('seeked', clearBuffering);
     videoEl.addEventListener('error', onError);
     videoEl.addEventListener('timeupdate', onTimeUpdate);
+    videoEl.addEventListener('ended', onVideoEnded);
 
     return () => {
       disposed = true;
@@ -309,6 +316,7 @@ export default function TVNativeVideo({
       videoEl.removeEventListener('seeked', clearBuffering);
       videoEl.removeEventListener('error', onError);
       videoEl.removeEventListener('timeupdate', onTimeUpdate);
+      videoEl.removeEventListener('ended', onVideoEnded);
       clearBuffering();
       cleanup();
     };

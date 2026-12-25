@@ -1,5 +1,6 @@
 import type { PlayRecord } from './db.client';
 import { isDuanjuVerticalDisabled } from './duanju.client';
+import { isWatched } from './episode-progress';
 import { appendSpecialSourceParam } from './special-source.client';
 
 export interface PlayTarget {
@@ -81,16 +82,32 @@ export const recordTarget = (key: string, record: PlayRecord): PlayTarget => {
 export const recordProgress = (record: PlayRecord) => {
   const { play_time: at, total_time: total } = record;
   const progress = total > 0 ? Math.min(1, at / total) : 0;
-  const rest = total - at;
   let left = `看到 ${Math.max(1, Math.floor(at / 60))} 分鐘`;
   if (total > 0) {
-    // 剩一分鐘內算看完；短劇一集才一兩分鐘，改看剩不到一成
-    const done = rest <= Math.min(60, total / 10);
-    left = done ? '看完了' : `還有 ${Math.ceil(rest / 60)} 分鐘`;
+    left = isWatched(at, total)
+      ? '看完了'
+      : `還有 ${Math.ceil((total - at) / 60)} 分鐘`;
   }
   return {
     episode: record.total_episodes > 1 ? `第 ${record.index} 集` : '',
     left: record.origin === 'live' ? '直播' : left,
     progress: record.origin === 'live' ? 0 : progress,
+  };
+};
+
+/**
+ * 再打開看過的片，從第幾集（0 起算）、第幾秒開始。
+ * 看完的接下一集；沒有下一集就從頭，不要一打開就停在片尾。
+ */
+export const resumeSpot = (
+  record: PlayRecord,
+  total = record.total_episodes
+) => {
+  const done = recordProgress(record).left === '看完了';
+  const more = done && record.index < total;
+  return {
+    done,
+    index: more ? record.index : record.index - 1,
+    at: done ? 0 : record.play_time,
   };
 };

@@ -268,12 +268,17 @@ export function loadLocalEpisodeProgressRecord(
   return episodes[String(episodeIndex)] || null;
 }
 
+/** 剩一分鐘內算看完；短劇一集才一兩分鐘，改看剩不到一成 */
+export const isWatched = (playTime: number, totalTime: number) =>
+  totalTime > 0 && totalTime - playTime <= Math.min(60, totalTime / 10);
+
+/** 選了這一集要從第幾秒接。看完的又選一次是想重看，從頭播，不然會停在片尾又跳到下一集 */
 export function loadLocalEpisodeProgress(
   contentKey: string | null,
   episodeIndex: number
 ) {
   const record = loadLocalEpisodeProgressRecord(contentKey, episodeIndex);
-  if (!record) {
+  if (!record || isWatched(record.playTime, record.totalTime)) {
     return null;
   }
 

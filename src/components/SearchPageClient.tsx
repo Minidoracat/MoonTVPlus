@@ -1,19 +1,16 @@
-/* eslint-disable react-hooks/exhaustive-deps, @typescript-eslint/no-explicit-any,@typescript-eslint/no-non-null-assertion,no-empty */
+/* eslint-disable react-hooks/exhaustive-deps, @typescript-eslint/no-explicit-any,@typescript-eslint/no-non-null-assertion */
 'use client';
 
+import clsx from 'clsx';
 import {
-  ChevronUp,
-  Film,
-  Grid2x2,
+  CloudOff,
   HardDrive,
-  List,
+  Heart,
   ListVideo,
-  Magnet,
   RefreshCw,
-  Search,
-  X,
+  RotateCw,
+  SlidersHorizontal,
 } from 'lucide-react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, {
   startTransition,
@@ -22,17 +19,17 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
+
+import '@/styles/ui/film.css';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
-import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import {
   addSearchHistory,
-  clearSearchHistory,
-  deleteSearchHistory,
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { playHref, recordProgress, recordTarget } from '@/lib/play-link';
 import { titleMatchesSearchOrAlias } from '@/lib/search-title-match';
 import {
   appendSpecialSourceParam,
@@ -40,29 +37,59 @@ import {
   SPECIAL_SOURCE_PATH,
 } from '@/lib/special-source.client';
 import { SearchResult } from '@/lib/types';
-import { processImageUrl } from '@/lib/utils';
+import { usePlayRecords } from '@/hooks/useMine';
 
 import AcgSearch from '@/components/AcgSearch';
-import CapsuleSwitch from '@/components/CapsuleSwitch';
-import ContinueWatching from '@/components/ContinueWatching';
 import DetailPanel from '@/components/DetailPanel';
-import ImageViewer from '@/components/ImageViewer';
-import PageLayout from '@/components/PageLayout';
-import PansouSearch, { CLOUD_TYPE_NAMES } from '@/components/PansouSearch';
-import ProxyImage from '@/components/ProxyImage';
+import PageLayout, { Zone } from '@/components/PageLayout';
+import PansouSearch from '@/components/PansouSearch';
+import {
+  isPrivateSource,
+  matchesFilter,
+  NO_FILTER,
+  partlyMatches,
+} from '@/components/search/filter';
+import {
+  OtherSearch,
+  RecentSearches,
+  SpecialSearches,
+  WeekHot,
+} from '@/components/search/Idle';
+import {
+  AskStep,
+  FoundBar,
+  Hit,
+  HitSkel,
+  NotFound,
+  Step,
+  ToTop,
+  Who,
+} from '@/components/search/Results';
 import SearchResultFilter, {
-  SearchFilterCategory,
+  type ResultView,
+  FilterBar,
+  PickedFilters,
 } from '@/components/SearchResultFilter';
 import SearchSuggestions from '@/components/SearchSuggestions';
-import Toast, { type ToastProps } from '@/components/Toast';
+import {
+  Btn,
+  Empty,
+  Fold,
+  Li,
+  List,
+  Note,
+  Rail,
+  Resume,
+  SearchBox,
+  Sec,
+  Skel,
+  Sw,
+  Tabs,
+} from '@/components/ui';
 import VideoCard, { VideoCardHandle } from '@/components/VideoCard';
 import VirtualScrollableGrid from '@/components/VirtualScrollableGrid';
-import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 
-const PANSOU_CLOUD_TYPE_OPTIONS = Object.entries(CLOUD_TYPE_NAMES).map(
-  ([value, label]) => ({ value, label })
-);
-
+type SearchTab = 'video' | 'pansou' | 'acg';
 type VideoSearchMode = 'title' | 'person';
 
 type SearchCachePayload = {
@@ -73,30 +100,30 @@ type SearchCachePayload = {
   searchMode?: VideoSearchMode;
   // 三地片名搜索的别名集合（可选，旧缓存无此字段）
   aliases?: string[];
+  // 找了幾個來源、哪幾個沒回應
+  total?: number;
+  failed?: string[];
 };
 
-type SearchListItem = {
-  key: string;
-  title: string;
-  poster: string;
-  year?: string;
-  type: 'movie' | 'tv';
-  episodes?: number;
-  sourceName?: string;
-  sourceNames?: string[];
-  doubanId?: number;
-  desc?: string;
-  vodRemarks?: string;
-  isAggregate?: boolean;
-  source?: string;
-  id?: string;
-  query?: string;
-  cmsData?: {
-    desc?: string;
-    episodes?: string[];
-    episodes_titles?: string[];
-  };
-};
+/** 清單的一列點開後，給詳情面板用的資料 */
+type HitDetail = Pick<
+  React.ComponentProps<typeof DetailPanel>,
+  | 'title'
+  | 'poster'
+  | 'doubanId'
+  | 'type'
+  | 'year'
+  | 'cmsData'
+  | 'source'
+  | 'sourceId'
+> & { url: string };
+
+/** 這一頁離開時記在瀏覽紀錄裡的東西，返回時還原 */
+interface KeptPage {
+  y: number;
+  filter: typeof NO_FILTER;
+  loose: boolean;
+}
 
 export function SearchPageClient({ searchBase = '/search' }: { searchBase?: string }) {
   // 特殊源入口（/under）只提供影视搜索，不挂网盘/磁力 tab
@@ -105,49 +132,38 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   // 返回顶部按钮显示状态
   const [showBackToTop, setShowBackToTop] = useState(false);
-  // 选项卡状态: 'video' 或 'pansou' 或 'acg'
-  const [activeTab, setActiveTab] = useState<'video' | 'pansou' | 'acg'>(
-    'video'
-  );
-  // Pansou 搜索触发标志
-  const [triggerPansouSearch, setTriggerPansouSearch] = useState(false);
-  // ACG 搜索触发标志
-  const [triggerAcgSearch, setTriggerAcgSearch] = useState(false);
-  const [selectedPansouCloudTypes, setSelectedPansouCloudTypes] = useState<
-    string[]
-  >([]);
-  const [pansouCloudFilterOpen, setPansouCloudFilterOpen] = useState(false);
-  const [pansouCloudFilterPosition, setPansouCloudFilterPosition] = useState({
-    x: 0,
-    y: 0,
-    width: 0,
-  });
-  const pansouCloudFilterButtonRef = useRef<HTMLButtonElement | null>(null);
-  const pansouCloudFilterDropdownRef = useRef<HTMLDivElement | null>(null);
   // 用户权限
-  const [userRole, setUserRole] = useState<'owner' | 'admin' | 'user' | null>(
-    null
-  );
   const [netdiskSearchEnabled, setNetdiskSearchEnabled] = useState(false);
   const [magnetSearchEnabled, setMagnetSearchEnabled] = useState(false);
   // 源站寻片开关（/under 需要它的特殊源版本入口）
   const [sourceSearchEnabled, setSourceSearchEnabled] = useState(false);
   const [privateLibrarySearchEnabled, setPrivateLibrarySearchEnabled] =
     useState(false);
-  const [featureFlagsReady, setFeatureFlagsReady] = useState(false);
-  const [toast, setToast] = useState<ToastProps | null>(null);
+  // 權限和這台裝置的設定都讀好了，可以開始找
+  const [ready, setReady] = useState(false);
 
   const router = useRouter();
   const searchParams = useSearchParams();
   const submittedSearchQuery = searchParams.get('q')?.trim() || '';
   const searchMode: VideoSearchMode =
     searchParams.get('mode') === 'person' ? 'person' : 'title';
+  const typeParam = searchParams.get('type');
+  // 站上沒開的分頁、只能找影片的 /under，都當成找影片
+  let activeTab: SearchTab = 'video';
+  if (!isSpecialEntry && typeParam === 'pansou' && netdiskSearchEnabled) {
+    activeTab = 'pansou';
+  } else if (!isSpecialEntry && typeParam === 'acg' && magnetSearchEnabled) {
+    activeTab = 'acg';
+  }
   const currentQueryRef = useRef<string>('');
   const searchActionIdRef = useRef(0);
   const pendingSearchActionRef = useRef<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [showResults, setShowResults] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const focusInput = () =>
+    searchBoxRef.current?.querySelector('input')?.focus();
+  // 按了搜尋、網址還沒換好
+  const [submitting, setSubmitting] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   // 三地片名搜索：后端解析出的别名集合（精确搜索过滤时一并匹配）
   const [searchAliases, setSearchAliases] = useState<string[]>([]);
@@ -162,7 +178,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const [completedSources, setCompletedSources] = useState(0);
   const pendingResultsRef = useRef<SearchResult[]>([]);
   const flushTimerRef = useRef<number | null>(null);
-  const [useFluidSearch, setUseFluidSearch] = useState(true);
+  const [failedSources, setFailedSources] = useState<string[]>([]);
+  // 搜尋的服務連不上，和「沒找到」是兩回事
+  const [searchFailed, setSearchFailed] = useState(false);
+  // 繁簡轉換沒有載入，用原本打的字找
+  const [convertFailed, setConvertFailed] = useState(false);
   // 聚合卡片 refs 与聚合统计缓存
   const groupRefs = useRef<Map<string, React.RefObject<VideoCardHandle>>>(
     new Map()
@@ -173,18 +193,29 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       { douban_id?: number; episodes?: number; source_names: string[] }
     >
   >(new Map());
-  // 强制刷新状态
-  const [forceRefresh, setForceRefresh] = useState(false);
-  // 是否使用了缓存结果
-  const [isFromCache, setIsFromCache] = useState(false);
+  // 每加一次就不用快取、重新找一次
+  const [refreshId, setRefreshId] = useState(0);
+  const refreshedRef = useRef(0);
+  const refresh = () => setRefreshId((id) => id + 1);
+  // 用的是先前找好的結果時，那次是什麼時候找的
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
   // 精确搜索开关
   const [exactSearch, setExactSearch] = useState(true);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [privateLibraryOnly, setPrivateLibraryOnly] = useState(false);
-  const [privateLibraryOnlyReady, setPrivateLibraryOnlyReady] = useState(false);
-  const privateLibraryOnlyLoadedRef = useRef(false);
-  const advancedButtonRefs = useRef<HTMLButtonElement[]>([]);
-  const advancedDropdownRefs = useRef<HTMLDivElement[]>([]);
+  const showResults = Boolean(submittedSearchQuery) || submitting;
+  // 已經找完的是哪一次；和現在要找的不是同一次，就是還在找
+  const searchKey = [
+    submittedSearchQuery,
+    searchMode,
+    privateLibraryOnly,
+    refreshId,
+  ].join('|');
+  const [settledKey, setSettledKey] = useState('');
+  const isLoading =
+    submitting ||
+    (activeTab === 'video' &&
+      Boolean(submittedSearchQuery) &&
+      settledKey !== searchKey);
 
   // 生成缓存键
   const getCacheKey = (query: string) => {
@@ -208,7 +239,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (
         parsed?.status === 'complete' &&
         parsed.searchMode === searchMode &&
-        Array.isArray(parsed.results)
+        parsed.results?.length > 0
       ) {
         return parsed;
       }
@@ -222,7 +253,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const setCachedResults = (
     query: string,
     results: SearchResult[],
-    status: SearchCachePayload['status'] = 'complete'
+    status: SearchCachePayload['status'] = 'complete',
+    sources?: Pick<SearchCachePayload, 'total' | 'failed'>
   ) => {
     if (typeof window === 'undefined') return;
     try {
@@ -234,6 +266,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         updatedAt: Date.now(),
         searchMode,
         aliases: searchAliasesRef.current,
+        ...sources,
       };
       sessionStorage.setItem(cacheKey, JSON.stringify(payload));
     } catch (error) {
@@ -264,11 +297,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
   const buildSearchUrl = (
     query: string,
-    type: 'video' | 'pansou' | 'acg' = activeTab,
+    type: SearchTab = activeTab,
     mode: VideoSearchMode = searchMode
   ) => {
     const params = new URLSearchParams();
-    params.set('q', query);
+    if (query) params.set('q', query);
     params.set('type', type);
     if (type === 'video') params.set('mode', mode);
     return `${searchBase}?${params.toString()}`;
@@ -297,17 +330,14 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     try {
       const converter = await loadTraditionalToSimplifiedConverter();
       if (converter) {
+        setConvertFailed(false);
         return converter(text);
       }
     } catch (error) {
       console.error('繁体转简体转换失败:', error);
     }
 
-    setToast({
-      message: '繁簡轉換載入失敗，已使用原關鍵字搜尋，請稍後重試。',
-      type: 'error',
-      onClose: () => setToast(null),
-    });
+    setConvertFailed(true);
     return text;
   };
 
@@ -372,65 +402,15 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
     return { episodes, source_names, douban_id };
   };
-  // 过滤器：非聚合与聚合
-  const [filterAll, setFilterAll] = useState<{
-    source: string;
-    title: string;
-    year: string;
-    yearOrder: 'none' | 'asc' | 'desc';
-  }>({
-    source: 'all',
-    title: 'all',
-    year: 'all',
-    yearOrder: 'none',
-  });
-  const [filterAgg, setFilterAgg] = useState<{
-    source: string;
-    title: string;
-    year: string;
-    yearOrder: 'none' | 'asc' | 'desc';
-  }>({
-    source: 'all',
-    title: 'all',
-    year: 'all',
-    yearOrder: 'none',
-  });
-
-  // 获取默认聚合设置：只读取用户本地设置，默认为 true
-  const getDefaultAggregate = () => {
-    if (typeof window !== 'undefined') {
-      const userSetting = localStorage.getItem('defaultAggregateSearch');
-      if (userSetting !== null) {
-        return JSON.parse(userSetting);
-      }
-    }
-    return true; // 默认启用聚合
-  };
-
-  const [viewMode, setViewMode] = useState<'agg' | 'all'>(() => {
-    return getDefaultAggregate() ? 'agg' : 'all';
-  });
-  const [resultDisplayMode, setResultDisplayMode] = useState<'card' | 'list'>(
-    () => {
-      if (typeof window !== 'undefined') {
-        const saved = localStorage.getItem('searchResultDisplayMode');
-        if (saved === 'card' || saved === 'list') {
-          return saved;
-        }
-      }
-      return 'card';
-    }
-  );
-  const [expandedSourceTags, setExpandedSourceTags] = useState<
-    Record<string, boolean>
-  >({});
-  const [previewImage, setPreviewImage] = useState<{
-    url: string;
-    alt: string;
-  } | null>(null);
-  const [selectedListDetail, setSelectedListDetail] = useState<
-    (SearchListItem & { url: string }) | null
-  >(null);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [filterOpen, setFilterOpen] = useState(false);
+  // 沒有完全符合的時候，把片名只對到一部分的也列出來
+  const [loose, setLoose] = useState(false);
+  // 同一部片合成一張；清單還是海報
+  const [merge, setMerge] = useState(true);
+  const [asList, setAsList] = useState(true);
+  const [selectedListDetail, setSelectedListDetail] =
+    useState<HitDetail | null>(null);
 
   // 在“无排序”场景用于每个源批次的预排序：完全匹配标题优先，其次年份倒序，未知年份最后
   const sortBatchForNoOrder = (items: SearchResult[]) => {
@@ -478,10 +458,13 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
   // 规范化标题用于聚合（去除特殊符号、括号、空格和全角空格）
   const normalizeTitle = (title: string) => {
-    return title
-      .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
-      .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
-      .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
+    return (
+      title
+        .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
+        .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
+        .replace(/[^\w\u4e00-\u9fa5]/g, '') || // 去除特殊符号，保留字母、数字、下划线和中文
+      title // 整個是假名或諺文的片名會被清光，用原文才不會全部併成一張
+    );
   };
 
   // 辅助函数：获取视频类型
@@ -534,20 +517,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     return titleMatchesSearchOrAlias(title, query, searchAliases, exactSearch);
   };
 
-  const allExactSearchResults = useMemo(() => {
-    if (!exactSearch) return searchResults;
-
-    return searchResults.filter((item) =>
-      titleContainsQuery(item.title, submittedSearchQuery)
-    );
-  }, [searchResults, submittedSearchQuery, exactSearch, searchAliases]);
-
-  // 聚合后的结果（按标题和年份分组）
-  const aggregatedResults = useMemo(() => {
+  // 聚合：按标题和年份分组
+  const groupResults = (items: SearchResult[]) => {
     //===== 阶段1：按 normalizedTitle-type 初步分组 =====
     const preliminaryMap = new Map<string, SearchResult[]>();
 
-    allExactSearchResults.forEach((item) => {
+    items.forEach((item) => {
       const normalizedTitle = normalizeTitle(item.title);
       const type = getType(item);
       const preliminaryKey = `${normalizedTitle}-${type}`;
@@ -608,11 +583,42 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     return keyOrder.map(
       (key) => [key, finalMap.get(key)!] as [string, SearchResult[]]
     );
-  }, [allExactSearchResults]);
+  };
+
+  // 合成一張時一組是同一部片；不合成時一筆自己一組
+  const groups = useMemo(() => {
+    const items = searchResults.filter(({ title }) =>
+      exactSearch && loose
+        ? partlyMatches(title, [submittedSearchQuery, ...searchAliases])
+        : titleContainsQuery(title, submittedSearchQuery)
+    );
+    return merge
+      ? groupResults(items)
+      : items.map((item): [string, SearchResult[]] => [
+          `${item.source}-${item.id}`,
+          [item],
+        ]);
+  }, [
+    searchResults,
+    submittedSearchQuery,
+    exactSearch,
+    loose,
+    merge,
+    searchAliases,
+  ]);
+  const groupItems = useMemo(() => groups.map(([, group]) => group), [groups]);
+  // 一部都沒有時，看看有幾部片名只對到一部分
+  const partialCount = useMemo(() => {
+    if (groups.length) return 0;
+    const items = searchResults.filter(({ title }) =>
+      partlyMatches(title, [submittedSearchQuery, ...searchAliases])
+    );
+    return merge ? groupResults(items).length : items.length;
+  }, [groups, searchResults, merge]);
 
   // 当聚合结果变化时，如果某个聚合已存在，则调用其卡片 ref 的 set 方法增量更新
   useEffect(() => {
-    aggregatedResults.forEach(([mapKey, group]) => {
+    groups.forEach(([mapKey, group]) => {
       const stats = computeGroupStats(group);
       const prev = groupStatsRef.current.get(mapKey);
       if (!prev) {
@@ -637,241 +643,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         groupStatsRef.current.set(mapKey, stats);
       }
     });
-  }, [aggregatedResults]);
+  }, [groups]);
 
-  // 构建筛选选项
-  const filterOptions = useMemo(() => {
-    const exactSearchFiltered = exactSearch
-      ? searchResults.filter((item) =>
-          titleContainsQuery(item.title, currentQueryRef.current)
-        )
-      : searchResults;
-
-    const buildSourceOptions = (
-      sourceEntries: Array<{ source: string; source_name: string }>
-    ) => [
-      { label: '全部来源', value: 'all' },
-      ...Array.from(
-        new Map(
-          sourceEntries
-            .filter(
-              (item) =>
-                item.source &&
-                item.source_name &&
-                item.source.trim() !== '' &&
-                item.source_name.trim() !== ''
-            )
-            .map((item) => [item.source, item.source_name])
-        ).entries()
-      )
-        .sort((a, b) => {
-          const aIsOpenList = a[0] === 'openlist';
-          const bIsOpenList = b[0] === 'openlist';
-          const aIsEmby = a[0] === 'emby' || a[0].startsWith('emby_');
-          const bIsEmby = b[0] === 'emby' || b[0].startsWith('emby_');
-
-          const aPriority = aIsOpenList ? 100 : aIsEmby ? 90 : 0;
-          const bPriority = bIsOpenList ? 100 : bIsEmby ? 90 : 0;
-
-          if (aPriority !== bPriority) {
-            return bPriority - aPriority;
-          }
-
-          return a[1].localeCompare(b[1]);
-        })
-        .map(([value, label]) => ({ label, value })),
-    ];
-
-    const buildTitleOptions = (titles: string[]) => [
-      { label: '全部标题', value: 'all' },
-      ...Array.from(new Set(titles))
-        .filter((title) => title && title.trim() !== '')
-        .sort((a, b) => a.localeCompare(b))
-        .map((title) => ({ label: title, value: title })),
-    ];
-
-    const buildYearOptions = (years: string[]) => {
-      const yearSet = Array.from(
-        new Set(years.filter((year) => year && year.trim() !== ''))
-      );
-      const knownYears = yearSet
-        .filter((year) => year !== 'unknown')
-        .sort((a, b) => parseInt(b) - parseInt(a));
-      const hasUnknown = yearSet.includes('unknown');
-
-      return [
-        { label: '全部年份', value: 'all' },
-        ...knownYears.map((year) => ({ label: year, value: year })),
-        ...(hasUnknown ? [{ label: '未知', value: 'unknown' }] : []),
-      ];
-    };
-
-    const allForSourceOptions = exactSearchFiltered.filter((item) => {
-      if (filterAll.title !== 'all' && item.title !== filterAll.title)
-        return false;
-      if (filterAll.year !== 'all' && item.year !== filterAll.year)
-        return false;
-      return true;
-    });
-
-    const allForTitleOptions = exactSearchFiltered.filter((item) => {
-      if (filterAll.source !== 'all' && item.source !== filterAll.source)
-        return false;
-      if (filterAll.year !== 'all' && item.year !== filterAll.year)
-        return false;
-      return true;
-    });
-
-    const allForYearOptions = exactSearchFiltered.filter((item) => {
-      if (filterAll.source !== 'all' && item.source !== filterAll.source)
-        return false;
-      if (filterAll.title !== 'all' && item.title !== filterAll.title)
-        return false;
-      return true;
-    });
-
-    const aggForSourceOptions = aggregatedResults.filter(([_, group]) => {
-      const gTitle = group[0]?.title ?? '';
-      const gYear = group[0]?.year ?? 'unknown';
-      if (filterAgg.title !== 'all' && gTitle !== filterAgg.title) return false;
-      if (filterAgg.year !== 'all' && gYear !== filterAgg.year) return false;
-      return true;
-    });
-
-    const aggForTitleOptions = aggregatedResults.filter(([_, group]) => {
-      const gYear = group[0]?.year ?? 'unknown';
-      const hasSource =
-        filterAgg.source === 'all'
-          ? true
-          : group.some((item) => item.source === filterAgg.source);
-      if (!hasSource) return false;
-      if (filterAgg.year !== 'all' && gYear !== filterAgg.year) return false;
-      return true;
-    });
-
-    const aggForYearOptions = aggregatedResults.filter(([_, group]) => {
-      const gTitle = group[0]?.title ?? '';
-      const hasSource =
-        filterAgg.source === 'all'
-          ? true
-          : group.some((item) => item.source === filterAgg.source);
-      if (!hasSource) return false;
-      if (filterAgg.title !== 'all' && gTitle !== filterAgg.title) return false;
-      return true;
-    });
-
-    const categoriesAll: SearchFilterCategory[] = [
-      {
-        key: 'source',
-        label: '来源',
-        options: buildSourceOptions(
-          allForSourceOptions.map((item) => ({
-            source: item.source,
-            source_name: item.source_name,
-          }))
-        ),
-      },
-      {
-        key: 'title',
-        label: '标题',
-        options: buildTitleOptions(
-          allForTitleOptions.map((item) => item.title)
-        ),
-      },
-      {
-        key: 'year',
-        label: '年份',
-        options: buildYearOptions(allForYearOptions.map((item) => item.year)),
-      },
-    ];
-
-    const categoriesAgg: SearchFilterCategory[] = [
-      {
-        key: 'source',
-        label: '来源',
-        options: buildSourceOptions(
-          aggForSourceOptions.flatMap(([_, group]) =>
-            group.map((item) => ({
-              source: item.source,
-              source_name: item.source_name,
-            }))
-          )
-        ),
-      },
-      {
-        key: 'title',
-        label: '标题',
-        options: buildTitleOptions(
-          aggForTitleOptions.map(([_, group]) => group[0]?.title ?? '')
-        ),
-      },
-      {
-        key: 'year',
-        label: '年份',
-        options: buildYearOptions(
-          aggForYearOptions.map(([_, group]) => group[0]?.year ?? 'unknown')
-        ),
-      },
-    ];
-
-    return { categoriesAll, categoriesAgg };
-  }, [
-    searchResults,
-    aggregatedResults,
-    exactSearch,
-    filterAll,
-    filterAgg,
-    searchAliases,
-  ]);
-
-  // 非聚合：应用筛选与排序
-  const filteredAllResults = useMemo(() => {
-    const { source, title, year, yearOrder } = filterAll;
-
-    const filtered = allExactSearchResults.filter((item) => {
-      if (source !== 'all' && item.source !== source) return false;
-      if (title !== 'all' && item.title !== title) return false;
-      if (year !== 'all' && item.year !== year) return false;
-      return true;
-    });
-
-    // 如果是无排序状态，直接返回过滤后的原始顺序
-    if (yearOrder === 'none') {
-      return filtered;
-    }
-
-    // 简化排序：1. 年份排序，2. 年份相同时精确匹配在前，3. 标题排序
-    return filtered.sort((a, b) => {
-      // 首先按年份排序
-      const yearComp = compareYear(a.year, b.year, yearOrder);
-      if (yearComp !== 0) return yearComp;
-
-      // 年份相同时，精确匹配在前
-      const aExactMatch = a.title === searchQuery.trim();
-      const bExactMatch = b.title === searchQuery.trim();
-      if (aExactMatch && !bExactMatch) return -1;
-      if (!aExactMatch && bExactMatch) return 1;
-
-      // 最后按标题排序，正序时字母序，倒序时反字母序
-      return yearOrder === 'asc'
-        ? a.title.localeCompare(b.title)
-        : b.title.localeCompare(a.title);
-    });
-  }, [allExactSearchResults, filterAll, searchQuery]);
-
-  // 聚合：应用筛选与排序
-  const filteredAggResults = useMemo(() => {
-    const { source, title, year, yearOrder } = filterAgg as any;
-    const filtered = aggregatedResults.filter(([_, group]) => {
-      const gTitle = group[0]?.title ?? '';
-      const gYear = group[0]?.year ?? 'unknown';
-      const hasSource =
-        source === 'all' ? true : group.some((item) => item.source === source);
-      if (!hasSource) return false;
-      if (title !== 'all' && gTitle !== title) return false;
-      if (year !== 'all' && gYear !== year) return false;
-      return true;
-    });
+  // 应用筛选与排序
+  const shownGroups = useMemo(() => {
+    const { yearOrder } = filter;
+    const filtered = groups.filter(([, group]) => matchesFilter(group, filter));
 
     // 如果是无排序状态，保持按关键字+年份+类型出现的原始顺序
     if (yearOrder === 'none') {
@@ -887,8 +664,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a[1][0].title === searchQuery.trim();
-      const bExactMatch = b[1][0].title === searchQuery.trim();
+      const aExactMatch = a[1][0].title === submittedSearchQuery;
+      const bExactMatch = b[1][0].title === submittedSearchQuery;
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -899,273 +676,35 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         ? aTitle.localeCompare(bTitle)
         : bTitle.localeCompare(aTitle);
     });
-  }, [aggregatedResults, filterAgg, searchQuery]);
+  }, [groups, filter, submittedSearchQuery]);
 
-  const useVirtualGrid = useMemo(() => {
-    const cardCount =
-      viewMode === 'agg'
-        ? filteredAggResults.length
-        : filteredAllResults.length;
-    return resultDisplayMode === 'card' && cardCount >= 100;
-  }, [
-    viewMode,
-    resultDisplayMode,
-    filteredAggResults.length,
-    filteredAllResults.length,
-  ]);
-
-  const resultCountMeta = useMemo(() => {
-    const isAggregateView = viewMode === 'agg';
-    const visibleCount = isAggregateView
-      ? filteredAggResults.length
-      : filteredAllResults.length;
-    const totalCount = isAggregateView
-      ? aggregatedResults.length
-      : allExactSearchResults.length;
-
-    return {
-      visibleCount,
-      totalCount,
-      isFiltered: visibleCount !== totalCount,
-      modeLabel: isAggregateView ? '聚合结果' : '搜索结果',
-      unit: isAggregateView ? '组' : '条',
-    };
-  }, [
-    viewMode,
-    filteredAggResults.length,
-    filteredAllResults.length,
-    aggregatedResults.length,
-    allExactSearchResults.length,
-  ]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('searchResultDisplayMode', resultDisplayMode);
-    }
-  }, [resultDisplayMode]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined' && privateLibraryOnlyLoadedRef.current) {
-      localStorage.setItem('searchPrivateLibraryOnly', String(privateLibraryOnly));
-    }
-  }, [privateLibraryOnly]);
-
-  useEffect(() => {
-    if (!advancedOpen) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      const clickedButton = advancedButtonRefs.current.some((ref) =>
-        ref?.contains(target)
-      );
-      const clickedDropdown = advancedDropdownRefs.current.some((ref) =>
-        ref?.contains(target)
-      );
-
-      if (!clickedButton && !clickedDropdown) {
-        setAdvancedOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [advancedOpen]);
-
-  const getSearchResultUrl = (params: {
-    title: string;
-    year?: string;
-    type?: string;
-    source?: string;
-    id?: string;
-    query?: string;
-    isAggregate?: boolean;
-  }) => {
-    const yearParam =
-      params.year && params.year !== 'unknown' ? `&year=${params.year}` : '';
-    const queryParam = params.query
-      ? `&stitle=${encodeURIComponent(params.query.trim())}`
-      : '';
-    const typeParam = params.type ? `&stype=${params.type}` : '';
-    const preferParam = params.isAggregate ? '&prefer=true' : '';
-
-    if (params.isAggregate || !params.source || !params.id) {
-      return appendSpecialSourceParam(
-        `/play?title=${encodeURIComponent(
-          params.title.trim()
-        )}${yearParam}${typeParam}${preferParam}${queryParam}`
-      );
-    }
-
-    return appendSpecialSourceParam(
-      `/play?source=${params.source}&id=${
-        params.id
-      }&title=${encodeURIComponent(
-        params.title.trim()
-      )}${yearParam}${preferParam}${queryParam}${typeParam}`
-    );
+  const view: ResultView = {
+    ...filter,
+    merge,
+    list: asList,
+    privateOnly: privateLibraryOnly,
   };
-
-  const renderTag = (label: string, className: string) => (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-1 text-[11px] font-medium ${className}`}
-    >
-      {label}
-    </span>
-  );
-
-  const renderListItem = (item: SearchListItem) => {
-    const yearText = item.year && item.year !== 'unknown' ? item.year : '';
-    const sourceTags = item.isAggregate
-      ? Array.from(new Set(item.sourceNames || []))
-      : item.sourceName
-      ? [item.sourceName]
-      : [];
-    const isExpanded = !!expandedSourceTags[item.key];
-    const maxVisibleSourceTags = 3;
-    const visibleSourceTags = isExpanded
-      ? sourceTags
-      : sourceTags.slice(0, maxVisibleSourceTags);
-    const hiddenSourceCount = Math.max(
-      0,
-      sourceTags.length - visibleSourceTags.length
-    );
-    const description = (item.desc || '').trim();
-    const itemUrl = getSearchResultUrl({
-      title: item.title,
-      year: item.year,
-      type: item.type,
-      source: item.source,
-      id: item.id,
-      query: item.query,
-      isAggregate: item.isAggregate,
-    });
-
-    return (
-      <button
-        key={item.key}
-        type='button'
-        onClick={() => {
-          setSelectedListDetail({ ...item, url: itemUrl });
-        }}
-        className='group w-full rounded-2xl border border-gray-200/80 bg-white/90 p-3 text-left shadow-sm transition-all hover:border-green-300 hover:shadow-md dark:border-gray-700 dark:bg-gray-900/70 dark:hover:border-green-700'
-      >
-        <div className='flex items-start gap-4'>
-          <div className='relative h-32 w-24 shrink-0 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800'>
-            <ProxyImage
-              originalSrc={item.poster}
-              alt={item.title}
-              className='h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]'
-              loading='lazy'
-              onClick={(e) => {
-                e.stopPropagation();
-                setPreviewImage({
-                  url: processImageUrl(item.poster),
-                  alt: item.title,
-                });
-              }}
-            />
-          </div>
-
-          <div className='min-w-0 flex-1'>
-            <div className='flex items-start justify-between gap-3'>
-              <div className='min-w-0'>
-                <h3 className='line-clamp-2 text-base font-semibold text-gray-900 dark:text-gray-100'>
-                  {item.title}
-                </h3>
-                <div className='mt-2 flex flex-wrap gap-2'>
-                  {renderTag(
-                    item.type === 'movie' ? '电影' : '剧集',
-                    'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                  )}
-                  {yearText &&
-                    renderTag(
-                      yearText,
-                      'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
-                    )}
-                  {item.episodes &&
-                    item.episodes > 0 &&
-                    renderTag(
-                      `${item.episodes}集`,
-                      'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                    )}
-                  {item.vodRemarks &&
-                    renderTag(
-                      item.vodRemarks,
-                      'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-                    )}
-                  {item.doubanId &&
-                    item.doubanId > 0 &&
-                    renderTag(
-                      '豆瓣',
-                      'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                    )}
-                </div>
-              </div>
-            </div>
-
-            {description && (
-              <p className='mt-3 line-clamp-3 text-sm leading-6 text-gray-600 dark:text-gray-400'>
-                {description}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {sourceTags.length > 0 && (
-          <div
-            className={`mt-3 flex gap-2 ${
-              isExpanded ? 'flex-wrap' : 'flex-nowrap overflow-hidden'
-            }`}
-          >
-            {visibleSourceTags.map((sourceName) => (
-              <span
-                key={`${item.key}-${sourceName}`}
-                className='inline-flex max-w-full shrink-0 items-center truncate rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
-                title={sourceName}
-              >
-                {sourceName}
-              </span>
-            ))}
-            {hiddenSourceCount > 0 && (
-              <button
-                type='button'
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpandedSourceTags((prev) => ({
-                    ...prev,
-                    [item.key]: true,
-                  }));
-                }}
-                className='inline-flex shrink-0 items-center rounded-full border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 dark:border-green-800 dark:bg-green-900/30 dark:text-green-300 dark:hover:bg-green-900/50'
-                aria-label={`展开剩余${hiddenSourceCount}个来源`}
-              >
-                +{hiddenSourceCount}
-              </button>
-            )}
-          </div>
-        )}
-      </button>
-    );
+  const applyView = ({
+    merge: nextMerge,
+    list,
+    privateOnly,
+    ...next
+  }: ResultView) => {
+    setFilter(next);
+    setMerge(nextMerge);
+    setAsList(list);
+    setPrivateLibraryOnly(privateOnly);
+    // 有改才記，沒動過的人以後跟著預設值走
+    if (list !== asList) {
+      localStorage.setItem('searchResultDisplayMode', list ? 'list' : 'card');
+    }
+    if (privateOnly !== privateLibraryOnly) {
+      localStorage.setItem('searchPrivateLibraryOnly', String(privateOnly));
+    }
   };
-
-  // 监听选项卡切换，自动执行搜索
-  useEffect(() => {
-    // 如果切换到网盘搜索选项卡，且有搜索关键词，且已显示结果，则触发搜索
-    if (activeTab === 'pansou' && searchQuery.trim() && showResults) {
-      setTriggerPansouSearch((prev) => !prev);
-    }
-    // 如果切换到 ACG 磁力搜索选项卡，且有搜索关键词，且已显示结果，则触发搜索
-    if (activeTab === 'acg' && searchQuery.trim() && showResults) {
-      setTriggerAcgSearch((prev) => !prev);
-    }
-  }, [activeTab]);
 
   useEffect(() => {
     // 获取用户权限
-    const authInfo = getAuthInfoFromBrowserCookie();
-    setUserRole(authInfo?.role || null);
     const runtimeConfig = (window as any).RUNTIME_CONFIG || {};
     setNetdiskSearchEnabled(!!runtimeConfig.NETDISK_SEARCH_ENABLED);
     setMagnetSearchEnabled(!!runtimeConfig.MAGNET_SEARCH_ENABLED);
@@ -1173,44 +712,25 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     setSourceSearchEnabled(runtimeConfig.ENABLE_SOURCE_SEARCH !== false);
     const hasPrivateLibrary = !!runtimeConfig.PRIVATE_LIBRARY_ENABLED;
     setPrivateLibrarySearchEnabled(hasPrivateLibrary);
-    // 无私人影库权限时，强制关闭"只搜私人影库"（防止 localStorage 残留旧设置继续过滤）
-    if (!hasPrivateLibrary) {
-      setPrivateLibraryOnly(false);
-    }
-    setFeatureFlagsReady(true);
-
     // 初始加载搜索历史
     getSearchHistory().then(setSearchHistory);
 
-    // 读取流式搜索设置
-    if (typeof window !== 'undefined') {
-      const savedFluidSearch = localStorage.getItem('fluidSearch');
-      const defaultFluidSearch =
-        (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
-      if (savedFluidSearch !== null) {
-        setUseFluidSearch(JSON.parse(savedFluidSearch));
-      } else if (defaultFluidSearch !== undefined) {
-        setUseFluidSearch(defaultFluidSearch);
-      }
-
-      // 读取精确搜索设置
-      const savedExactSearch = localStorage.getItem('exactSearch');
-      if (savedExactSearch !== null) {
-        setExactSearch(savedExactSearch === 'true');
-      }
-
-      // /under 特殊源入口只搜影视源，一律关掉「只搜私人影库」（跳过 localStorage 恢复）
-      if (hasPrivateLibrary && !isSpecialEntry) {
-        const savedPrivateLibraryOnly = localStorage.getItem(
-          'searchPrivateLibraryOnly'
-        );
-        if (savedPrivateLibraryOnly !== null) {
-          setPrivateLibraryOnly(savedPrivateLibraryOnly === 'true');
-        }
-      }
-      privateLibraryOnlyLoadedRef.current = true;
-      setPrivateLibraryOnlyReady(true);
+    // 读取精确搜索设置
+    const savedExactSearch = localStorage.getItem('exactSearch');
+    if (savedExactSearch !== null) {
+      setExactSearch(savedExactSearch === 'true');
     }
+    setMerge(localStorage.getItem('defaultAggregateSearch') !== 'false');
+    setAsList(localStorage.getItem('searchResultDisplayMode') !== 'card');
+
+    // 沒有私人影庫權限時不讀，免得留在這台的舊設定繼續過濾；
+    // /under 特殊源入口只搜影视源，一律关掉「只搜私人影库」
+    if (hasPrivateLibrary && !isSpecialEntry) {
+      setPrivateLibraryOnly(
+        localStorage.getItem('searchPrivateLibraryOnly') === 'true'
+      );
+    }
+    setReady(true);
 
     // 监听搜索历史更新事件
     const unsubscribe = subscribeToDataUpdates(
@@ -1220,83 +740,83 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       }
     );
 
-    // 获取滚动位置的函数 - 专门针对 body 滚动
-    const getScrollTop = () => {
-      return document.body.scrollTop || 0;
-    };
-
-    // 使用 requestAnimationFrame 持续检测滚动位置
-    let isRunning = false;
-    const checkScrollPosition = () => {
-      if (!isRunning) return;
-
-      const scrollTop = getScrollTop();
-      const shouldShow = scrollTop > 300;
-      setShowBackToTop(shouldShow);
-
-      requestAnimationFrame(checkScrollPosition);
-    };
-
-    // 启动持续检测
-    isRunning = true;
-    checkScrollPosition();
-
     // 监听 body 元素的滚动事件
-    const handleScroll = () => {
-      const scrollTop = getScrollTop();
-      setShowBackToTop(scrollTop > 300);
-    };
+    const handleScroll = () =>
+      setShowBackToTop(document.body.scrollTop > 300);
 
     document.body.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
       unsubscribe();
-      isRunning = false; // 停止 requestAnimationFrame 循环
-
-      // 移除 body 滚动事件监听器
       document.body.removeEventListener('scroll', handleScroll);
     };
   }, []);
 
+  // 返回這一頁時要捲回的位置
+  const scrollBackRef = useRef(0);
   useEffect(() => {
-    if (!featureFlagsReady) return;
+    if (!searchParams.get('q')) focusInput();
 
-    const typeParam = searchParams.get('type');
-    const query = searchParams.get('q');
+    // 返回這一頁：接回離開時選的條件和捲到的位置；新的搜尋就從頭開始
+    const kept: KeptPage | undefined = window.history.state?.searchPage;
+    setFilter(kept?.filter ?? NO_FILTER);
+    setLoose(kept?.loose ?? false);
+    scrollBackRef.current = kept?.y ?? 0;
+  }, [searchParams]);
 
-    if (isSpecialEntry) {
-      // /under 特殊源入口只有影视搜索；忽略 URL 里的 type
-      setActiveTab('video');
-    } else if (typeParam === 'pansou') {
-      if (netdiskSearchEnabled) {
-        setActiveTab('pansou');
-      } else {
-        setActiveTab('video');
+  // 結果出來、頁面夠高了才捲得回去
+  useEffect(() => {
+    if (isLoading || !scrollBackRef.current) return undefined;
+    let frame = 0;
+    let tries = 0;
+    const scrollBack = () => {
+      const { body } = document;
+      const top = scrollBackRef.current;
+      tries += 1;
+      if (body.scrollHeight - body.clientHeight < top && tries < 60) {
+        frame = window.requestAnimationFrame(scrollBack);
+        return;
       }
-    } else if (typeParam === 'acg') {
-      if (magnetSearchEnabled) {
-        setActiveTab('acg');
-      } else {
-        setActiveTab('video');
-      }
-    } else {
-      setActiveTab('video');
-    }
+      scrollBackRef.current = 0;
+      body.scrollTop = top;
+    };
+    scrollBack();
+    return () => window.cancelAnimationFrame(frame);
+  }, [isLoading, activeTab, searchParams]);
 
-    if (!query) {
-      document.getElementById('searchInput')?.focus();
+  // 按了東西就先記下捲到哪、選了什麼條件，換頁後才回得來
+  useEffect(() => {
+    const keep = () => {
+      const { state } = window.history;
+      // 面板開著時，最上面那一筆是面板的，不是這一頁
+      if (state?.uiLayer) return;
+      window.history.replaceState(
+        {
+          ...state,
+          searchPage: { y: document.body.scrollTop, filter, loose },
+        },
+        ''
+      );
+    };
+    document.addEventListener('click', keep, true);
+    return () => document.removeEventListener('click', keep, true);
+  }, [filter, loose]);
+
+  // 關掉還開著的串流連線，還沒放進畫面的結果交還給呼叫的人
+  const stopStream = () => {
+    const rest = pendingResultsRef.current;
+    pendingResultsRef.current = [];
+    eventSourceRef.current?.close();
+    eventSourceRef.current = null;
+    if (flushTimerRef.current) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
     }
-  }, [
-    searchParams,
-    netdiskSearchEnabled,
-    magnetSearchEnabled,
-    featureFlagsReady,
-  ]);
+    return rest;
+  };
 
   useEffect(() => {
-    if (!privateLibraryOnlyReady) {
-      return;
-    }
+    if (!ready) return undefined;
 
     let cancelled = false;
     const runSearch = async () => {
@@ -1310,130 +830,53 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
         // 如果转换后的文本与原文本不同，更新 URL
         if (originalQuery !== query) {
-          const urlType = searchParams.get('type');
-          const nextType =
-            urlType === 'pansou' || urlType === 'acg' ? urlType : 'video';
           // 使用 replace 而不是 push，避免在历史记录中留下繁体版本
-          router.replace(buildSearchUrl(query.trim(), nextType));
+          router.replace(buildSearchUrl(query.trim()));
           return; // 等待 URL 更新后重新触发此 effect
         }
       }
 
-
-    currentQueryRef.current = query.trim();
-
-    const typeParam = searchParams.get('type');
-    const isVideoSearchType = !typeParam || typeParam === 'video';
-
-    if (!isVideoSearchType) {
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      pendingResultsRef.current = [];
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      setIsLoading(false);
-      setSearchResults([]);
-      setTotalSources(0);
-      setCompletedSources(0);
-      setIsFromCache(false);
-      if (query) {
-        setSearchQuery(query);
-        setShowResults(true);
-        setShowSuggestions(false);
-        addSearchHistory(query);
-      } else {
-        setShowResults(false);
-        setShowSuggestions(false);
-      }
-      if (forceRefresh) {
-        setForceRefresh(false);
-      }
-      return;
-    }
-
-    if (query) {
-      setSearchQuery(query);
-
       const trimmed = query.trim();
+      // 本來就沒有搜尋字時，不要清掉正在打的字
+      if (trimmed || currentQueryRef.current) setSearchQuery(query);
+      currentQueryRef.current = trimmed;
+      setShowSuggestions(false);
 
-      // 检查是否有缓存且不是强制刷新
-      if (!forceRefresh) {
-        const cachedPayload = getCachedResults(trimmed);
-        if (cachedPayload && cachedPayload.results.length > 0) {
-          // 使用缓存的结果
-          setIsLoading(false); // 先设置加载状态为 false
-          setSearchResults(cachedPayload.results);
-          applySearchAliases(cachedPayload.aliases || []);
-          setShowResults(true);
-          setTotalSources(1);
-          setCompletedSources(1);
-          setShowSuggestions(false);
-          setIsFromCache(true); // 标记为缓存结果
-          // 保存到搜索历史
-          addSearchHistory(query);
-          return;
-        }
-      }
+      const refreshing = refreshedRef.current !== refreshId;
+      refreshedRef.current = refreshId;
 
-      // 如果是强制刷新，清除缓存
-      if (forceRefresh) {
-        clearCachedResults(trimmed);
-        setForceRefresh(false);
-      }
+      // 新的搜尋：關掉舊連線、清掉舊結果；有先前找好的就直接用
+      stopStream();
+      const searching = activeTab === 'video' && Boolean(trimmed);
+      if (searching && refreshing) clearCachedResults(trimmed);
+      const cached = searching ? getCachedResults(trimmed) : null;
+      setSearchResults(cached?.results ?? []);
+      applySearchAliases(cached?.aliases ?? []);
+      setTotalSources(cached?.total ?? 0);
+      setCompletedSources(cached?.total ?? 0);
+      setFailedSources(cached?.failed ?? []);
+      setCachedAt(cached?.updatedAt ?? null);
+      setSearchFailed(false);
+      setSettledKey(cached ? searchKey : '');
 
-      // 开始新搜索时，重置缓存标记
-      setIsFromCache(false);
-
-      // 新搜索：关闭旧连接并清空结果
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      // 先设置加载状态，再清空结果，避免短暂显示"暂无搜索结果"
-      setIsLoading(true);
-      setShowResults(true);
-      setSearchResults([]);
-      applySearchAliases([]);
-      setTotalSources(0);
-      setCompletedSources(0);
-      // 清理缓冲
-      pendingResultsRef.current = [];
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
+      // 保存到搜索历史 (事件监听会自动更新界面)
+      if (trimmed) addSearchHistory(query);
+      if (!searching || cached) return;
 
       // 每次搜索时重新读取设置，确保使用最新的配置
-      let currentFluidSearch = useFluidSearch;
-      if (typeof window !== 'undefined') {
-        const savedFluidSearch = localStorage.getItem('fluidSearch');
-        if (savedFluidSearch !== null) {
-          currentFluidSearch = JSON.parse(savedFluidSearch);
-        } else {
-          const defaultFluidSearch =
-            (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
-          currentFluidSearch = defaultFluidSearch;
-        }
-      }
-
-      // 如果读取的配置与当前状态不同，更新状态
-      if (currentFluidSearch !== useFluidSearch) {
-        setUseFluidSearch(currentFluidSearch);
-      }
+      const savedFluidSearch = localStorage.getItem('fluidSearch');
+      const fluidSearch =
+        savedFluidSearch !== null
+          ? JSON.parse(savedFluidSearch)
+          : (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
 
       // 片名模式只做三地片名别名；人物模式才展开演员/导演作品，避免默认搜索过度发散。
       const aliasParam = getAliasParam();
 
-      if (currentFluidSearch) {
+      if (fluidSearch) {
         // 流式搜索：打开新的流式连接
+        const failed: string[] = [];
+        let total = 0;
         const searchUrl = `/api/search/ws?q=${encodeURIComponent(trimmed)}${aliasParam}${
           privateLibraryOnly ? '&privateOnly=1' : ''
         }`;
@@ -1447,8 +890,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             if (currentQueryRef.current !== trimmed) return;
             switch (payload.type) {
               case 'start':
-                setTotalSources(payload.totalSources || 0);
-                setCompletedSources(0);
+                total = payload.totalSources || 0;
+                setTotalSources(total);
                 break;
               case 'aliases':
                 // 三地片名搜索：记录别名，供精确搜索过滤匹配
@@ -1466,15 +909,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   payload.results.length > 0
                 ) {
                   // 缓冲新增结果，节流刷入，避免频繁重渲染导致闪烁
-                  const activeYearOrder =
-                    viewMode === 'agg'
-                      ? filterAgg.yearOrder
-                      : filterAll.yearOrder;
-                  const incoming: SearchResult[] =
-                    activeYearOrder === 'none'
-                      ? sortBatchForNoOrder(payload.results as SearchResult[])
-                      : (payload.results as SearchResult[]);
-                  pendingResultsRef.current.push(...incoming);
+                  pendingResultsRef.current.push(
+                    ...sortBatchForNoOrder(payload.results)
+                  );
                   if (!flushTimerRef.current) {
                     flushTimerRef.current = window.setTimeout(() => {
                       const toAppend = pendingResultsRef.current;
@@ -1489,65 +926,43 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                 break;
               }
               case 'source_error':
+                failed.push(payload.sourceName || payload.source);
                 setCompletedSources((prev) => prev + 1);
                 break;
-              case 'complete':
-                setCompletedSources(payload.completedSources || totalSources);
+              case 'complete': {
                 // 完成前确保将缓冲写入
-                if (pendingResultsRef.current.length > 0) {
-                  const toAppend = pendingResultsRef.current;
-                  pendingResultsRef.current = [];
-                  if (flushTimerRef.current) {
-                    clearTimeout(flushTimerRef.current);
-                    flushTimerRef.current = null;
-                  }
-                  startTransition(() => {
-                    setSearchResults((prev) => {
-                      const newResults = prev.concat(toAppend);
-                      // 缓存完整的搜索结果
-                      setCachedResults(trimmed, newResults);
-                      return newResults;
-                    });
-                  });
-                } else {
-                  // 即使没有待写入的缓冲，也缓存当前结果
+                const rest = stopStream();
+                setCompletedSources(payload.completedSources || total);
+                setFailedSources(failed);
+                setSearchFailed(failed.length > 0 && failed.length >= total);
+                // 和結果同一批更新，中間才不會閃過「沒找到」
+                startTransition(() => {
                   setSearchResults((prev) => {
-                    setCachedResults(trimmed, prev);
-                    return prev;
+                    const results = prev.concat(rest);
+                    // 缓存完整的搜索结果
+                    setCachedResults(trimmed, results, 'complete', {
+                      total,
+                      failed,
+                    });
+                    return results;
                   });
-                }
-                setIsLoading(false);
-                try {
-                  es.close();
-                } catch {}
-                if (eventSourceRef.current === es) {
-                  eventSourceRef.current = null;
-                }
+                  setSettledKey(searchKey);
+                });
                 break;
+              }
             }
-          } catch {}
+          } catch {
+            // 看不懂的訊息跳過，後面的照收
+          }
         };
 
         es.onerror = () => {
-          setIsLoading(false);
-          // 错误时也清空缓冲
-          if (pendingResultsRef.current.length > 0) {
-            const toAppend = pendingResultsRef.current;
-            pendingResultsRef.current = [];
-            if (flushTimerRef.current) {
-              clearTimeout(flushTimerRef.current);
-              flushTimerRef.current = null;
-            }
-            startTransition(() => {
-              setSearchResults((prev) => prev.concat(toAppend));
-            });
-          }
-          try {
-            es.close();
-          } catch {}
-          if (eventSourceRef.current === es) {
-            eventSourceRef.current = null;
-          }
+          const rest = stopStream();
+          setSearchFailed(true);
+          startTransition(() => {
+            setSearchResults((prev) => prev.concat(rest));
+            setSettledKey(searchKey);
+          });
         };
       } else {
         // 传统搜索：使用普通接口
@@ -1557,38 +972,22 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         fetch(appendSpecialSourceParam(searchUrl))
           .then((response) => response.json())
           .then((data) => {
-            if (currentQueryRef.current !== trimmed) return;
+            if (cancelled) return;
+            if (!Array.isArray(data.results)) throw new Error(data.error);
 
             // 三地片名搜索：记录别名，供精确搜索过滤匹配
             applySearchAliases(Array.isArray(data.aliases) ? data.aliases : []);
-
-            if (data.results && Array.isArray(data.results)) {
-              const activeYearOrder =
-                viewMode === 'agg' ? filterAgg.yearOrder : filterAll.yearOrder;
-              const results: SearchResult[] =
-                activeYearOrder === 'none'
-                  ? sortBatchForNoOrder(data.results as SearchResult[])
-                  : (data.results as SearchResult[]);
-
-              setSearchResults(results);
-              // 缓存搜索结果
-              setCachedResults(trimmed, results);
-              setTotalSources(1);
-              setCompletedSources(1);
-            }
-            setIsLoading(false);
+            const results = sortBatchForNoOrder(data.results);
+            setSearchResults(results);
+            // 缓存搜索结果
+            setCachedResults(trimmed, results);
+            setSettledKey(searchKey);
           })
           .catch(() => {
-            setIsLoading(false);
+            if (cancelled) return;
+            setSearchFailed(true);
+            setSettledKey(searchKey);
           });
-      }
-      setShowSuggestions(false);
-
-      // 保存到搜索历史 (事件监听会自动更新界面)
-      addSearchHistory(query);
-      } else {
-        setShowResults(false);
-        setShowSuggestions(false);
       }
     };
 
@@ -1596,88 +995,34 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     return () => {
       cancelled = true;
     };
-  }, [
-    searchParams,
-    forceRefresh,
-    privateLibraryOnlyReady,
-    privateLibraryOnly,
-  ]);
-
-  useEffect(() => {
-    if (!featureFlagsReady) return;
-
-    const typeParam = searchParams.get('type');
-    const query = searchParams.get('q');
-    if (!query || !query.trim()) return;
-
-    if (typeParam === 'pansou' && netdiskSearchEnabled) {
-      setSearchQuery(query);
-      setShowResults(true);
-      setTimeout(() => {
-        setTriggerPansouSearch((prev) => !prev);
-      }, 100);
-    } else if (typeParam === 'acg' && magnetSearchEnabled) {
-      setSearchQuery(query);
-      setShowResults(true);
-      setTimeout(() => {
-        setTriggerAcgSearch((prev) => !prev);
-      }, 100);
-    }
-  }, [
-    searchParams,
-    netdiskSearchEnabled,
-    magnetSearchEnabled,
-    featureFlagsReady,
-  ]);
+  }, [searchParams, refreshId, ready, privateLibraryOnly]);
 
   // 组件卸载时，关闭可能存在的连接
   useEffect(() => {
     return () => {
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      pendingResultsRef.current = [];
+      stopStream();
       searchActionIdRef.current += 1;
       pendingSearchActionRef.current = null;
     };
   }, []);
 
-  // 输入框内容变化时触发，显示搜索建议
+  // 改了字或換頁，還在轉換的那次搜尋就不算了
   const invalidateSearchAction = () => {
     const hadPendingAction = pendingSearchActionRef.current !== null;
     searchActionIdRef.current += 1;
     pendingSearchActionRef.current = null;
-    if (hadPendingAction) setIsLoading(false);
+    if (hadPendingAction) setSubmitting(false);
   };
 
   useEffect(() => {
     invalidateSearchAction();
+    setSubmitting(false);
   }, [searchParams]);
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
+  const handleInputChange = (value: string) => {
     invalidateSearchAction();
     setSearchQuery(value);
-
-    if (value.trim()) {
-      setShowSuggestions(true);
-    } else {
-      setShowSuggestions(false);
-    }
-  };
-
-  // 搜索框聚焦时触发，显示搜索建议
-  const handleInputFocus = () => {
-    if (searchQuery.trim()) {
-      setShowSuggestions(true);
-    }
+    setShowSuggestions(Boolean(value.trim()));
   };
 
   const runSearchAction = async (rawQuery: string) => {
@@ -1686,1061 +1031,633 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
     const actionId = ++searchActionIdRef.current;
     pendingSearchActionRef.current = actionId;
-    const tab = activeTab;
-    setShowResults(true);
     setShowSuggestions(false);
-    setIsLoading(true);
+    setSubmitting(true);
+    // 收起手機的鍵盤，才看得到結果
+    searchBoxRef.current?.querySelector('input')?.blur();
 
     const processedQuery = await convertSearchText(query);
     if (actionId !== searchActionIdRef.current) return;
     pendingSearchActionRef.current = null;
 
     setSearchQuery(processedQuery);
-    router.push(buildSearchUrl(processedQuery, tab));
-
-    if (tab === 'pansou') {
-      setTriggerPansouSearch((prev) => !prev);
-    } else if (tab === 'acg') {
-      setTriggerAcgSearch((prev) => !prev);
-    }
-  };
-
-  const submitSearch = () => {
-    void runSearchAction(searchQuery);
-  };
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    submitSearch();
-  };
-
-  const handleSuggestionSelect = (suggestion: string) => {
-    void runSearchAction(suggestion);
-  };
-
-  const togglePansouCloudType = (cloudType: string) => {
-    setSelectedPansouCloudTypes((prev) =>
-      prev.includes(cloudType)
-        ? prev.filter((type) => type !== cloudType)
-        : [...prev, cloudType]
-    );
-  };
-
-  const calculatePansouCloudFilterPosition = () => {
-    const element = pansouCloudFilterButtonRef.current;
-    if (!element) return;
-
-    const rect = element.getBoundingClientRect();
-    const viewportWidth = window.innerWidth;
-    const padding = 16;
-    const width = Math.min(320, viewportWidth - padding * 2);
-    let x = rect.left;
-
-    if (x + width > viewportWidth - padding) {
-      x = viewportWidth - width - padding;
-    }
-    if (x < padding) {
-      x = padding;
-    }
-
-    setPansouCloudFilterPosition({ x, y: rect.bottom + 8, width });
-  };
-
-  const selectedPansouCloudTypeLabels = selectedPansouCloudTypes
-    .map((type) => CLOUD_TYPE_NAMES[type] || type)
-    .filter(Boolean);
-
-  const renderPansouCloudTypeFilter = () => {
-    const hasFilter = selectedPansouCloudTypes.length > 0;
-    const displayText = hasFilter
-      ? selectedPansouCloudTypes.length === 1
-        ? selectedPansouCloudTypeLabels[0]
-        : `网盘类型 · ${selectedPansouCloudTypes.length}`
-      : '网盘类型';
-
-    return (
-      <div className='mx-auto mt-4 flex max-w-2xl justify-end overflow-visible'>
-        <button
-          ref={pansouCloudFilterButtonRef}
-          type='button'
-          onClick={() => {
-            if (!pansouCloudFilterOpen) {
-              calculatePansouCloudFilterPosition();
-            }
-            setPansouCloudFilterOpen((prev) => !prev);
-          }}
-          className={`relative z-10 rounded-full px-3 py-1 text-xs font-medium transition-all duration-200 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 ${
-            hasFilter
-              ? 'cursor-pointer text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300'
-              : 'cursor-pointer text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
-          }`}
-          aria-expanded={pansouCloudFilterOpen}
-          aria-haspopup='listbox'
-        >
-          <span>{displayText}</span>
-          <svg
-            className={`ml-1 inline-block h-3 w-3 transition-transform duration-200 ${
-              pansouCloudFilterOpen ? 'rotate-180' : ''
-            }`}
-            fill='none'
-            stroke='currentColor'
-            viewBox='0 0 24 24'
-            aria-hidden='true'
-          >
-            <path
-              strokeLinecap='round'
-              strokeLinejoin='round'
-              strokeWidth={2}
-              d='M19 9l-7 7-7-7'
-            />
-          </svg>
-        </button>
-      </div>
-    );
-  };
-
-  useEffect(() => {
-    if (!pansouCloudFilterOpen) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        pansouCloudFilterButtonRef.current?.contains(target) ||
-        pansouCloudFilterDropdownRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setPansouCloudFilterOpen(false);
-    };
-
-    const handleScroll = () => setPansouCloudFilterOpen(false);
-    const handleResize = () => calculatePansouCloudFilterPosition();
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.body.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.body.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleResize);
-    };
-  }, [pansouCloudFilterOpen]);
-
-  // 返回顶部功能
-  const scrollToTop = () => {
-    try {
-      // 根据调试结果，真正的滚动容器是 document.body
-      document.body.scrollTo({
-        top: 0,
-        behavior: 'smooth',
-      });
-    } catch (error) {
-      // 如果平滑滚动完全失败，使用立即滚动
-      document.body.scrollTop = 0;
-    }
-  };
-
-  // 处理标签切换
-  const handleTabChange = (newTab: 'video' | 'pansou' | 'acg') => {
-    invalidateSearchAction();
-    setActiveTab(newTab);
-
-    // 如果有搜索关键词，更新 URL
-    const currentQuery = searchParams.get('q');
-    if (currentQuery) {
-      router.push(buildSearchUrl(currentQuery, newTab));
-    }
-  };
-
-  const handleSearchModeChange = (mode: VideoSearchMode) => {
-    if (mode === searchMode) return;
-    invalidateSearchAction();
-
-    const currentQuery = (
-      searchQuery.trim() ||
-      searchParams.get('q')?.trim() ||
-      ''
-    ).replace(/\s+/g, ' ');
-
-    applySearchAliases([]);
-    setIsFromCache(false);
-    setShowSuggestions(false);
-
-    if (currentQuery) {
-      setSearchQuery(currentQuery);
-      setShowResults(true);
-      setIsLoading(true);
-      router.push(buildSearchUrl(currentQuery, 'video', mode));
+    // 同一個字再找一次：網址不會變，直接重新找，也不多記一筆瀏覽紀錄
+    if (processedQuery === submittedSearchQuery) {
+      setSubmitting(false);
+      refresh();
       return;
     }
-
-    router.replace(buildSearchUrl('', 'video', mode));
-    document.getElementById('searchInput')?.focus();
+    router.push(buildSearchUrl(processedQuery));
   };
 
-  return (
-    <PageLayout title='搜尋' back='/' find={null}>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
-        {/* 搜索框 */}
-        <div className='mb-0'>
-          <form onSubmit={handleSearch} className='max-w-2xl mx-auto'>
-            <div className='relative'>
-              <Search className='absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400 dark:text-gray-500' />
-              <input
-                id='searchInput'
-                type='text'
-                value={searchQuery}
-                onChange={handleInputChange}
-                onFocus={handleInputFocus}
-                placeholder={
-                  searchMode === 'person'
-                    ? '搜尋演員、導演...'
-                    : '搜尋電影、電視劇...'
-                }
-                autoComplete='off'
-                className='w-full h-12 rounded-lg bg-gray-50/80 py-3 pl-10 pr-12 text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-400 focus:bg-white border border-gray-200/50 shadow-sm dark:bg-gray-800 dark:text-gray-300 dark:placeholder-gray-500 dark:focus:bg-gray-700 dark:border-gray-700'
-              />
+  const goTab = (tab: SearchTab, mode: VideoSearchMode) => {
+    const query = (searchQuery.trim() || submittedSearchQuery).replace(
+      /\s+/g,
+      ' '
+    );
+    invalidateSearchAction();
+    setShowSuggestions(false);
+    if (!query) {
+      router.replace(buildSearchUrl('', tab, mode));
+      focusInput();
+      return;
+    }
+    const url = buildSearchUrl(query, tab, mode);
+    if (url !== buildSearchUrl(submittedSearchQuery)) router.push(url);
+  };
 
-              {/* 清除按钮 */}
-              {searchQuery && (
-                <button
-                  type='button'
-                  onClick={() => {
-                    invalidateSearchAction();
-                    setSearchQuery('');
-                    setShowSuggestions(false);
-                    document.getElementById('searchInput')?.focus();
-                  }}
-                  className='absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors dark:text-gray-500 dark:hover:text-gray-300'
-                  aria-label='清除搜索内容'
-                >
-                  <X className='h-5 w-5' />
-                </button>
-              )}
+  // 上下鍵在搜尋框和建議之間移動，Esc 收起建議
+  const moveInSuggestions = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!showSuggestions) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      focusInput();
+      setShowSuggestions(false);
+      return;
+    }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    const stops = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('input, [role=option]')
+    );
+    const next =
+      stops[stops.indexOf(document.activeElement as HTMLElement) + step];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
 
-              {/* 搜索建议 */}
-              <SearchSuggestions
-                query={searchQuery}
-                isVisible={showSuggestions}
-                onSelect={handleSuggestionSelect}
-                onClose={() => setShowSuggestions(false)}
-                onEnterKey={() => {
-                  void submitSearch();
-                }}
-              />
-            </div>
-          </form>
+  const records = usePlayRecords();
+  const recordsByTitle = useMemo(() => {
+    const byTitle = new Map<string, NonNullable<typeof records>>();
+    records?.forEach((record) => {
+      const key = normalizeTitle(record.title);
+      byTitle.set(key, [...(byTitle.get(key) ?? []), record]);
+    });
+    return byTitle;
+  }, [records]);
+  // 看過的片從上次那一集接著看；兩邊都有年份時年份也要對
+  const resumeOf = ({ title, year }: SearchResult) => {
+    const record = recordsByTitle
+      .get(normalizeTitle(title))
+      ?.find(
+        (one) => !parseInt(one.year) || !parseInt(year) || one.year === year
+      );
+    if (!record) return undefined;
+    const { episode } = recordProgress(record);
+    return {
+      text: episode ? `從${episode}接著看` : '接著看',
+      href: playHref(recordTarget(record.key, record)),
+    };
+  };
+  const firstSeen = asList
+    ? shownGroups.find(([, group]) => resumeOf(group[0]))?.[0]
+    : undefined;
 
-          {/* 选项卡：特殊源入口（/under）只有影视搜索，整块隐藏 */}
-          {!isSpecialEntry && (
-            <div className='flex justify-center mt-6'>
-              <CapsuleSwitch
-                options={[
-                  {
-                    label: '影视搜索',
-                    value: 'video',
-                    icon: <Film size={16} />,
-                  },
-                  ...(netdiskSearchEnabled
-                    ? [
-                        {
-                          label: '网盘搜索',
-                          value: 'pansou' as const,
-                          icon: <HardDrive size={16} />,
-                        },
-                      ]
-                    : []),
-                  ...(magnetSearchEnabled
-                    ? [
-                        {
-                          label: '动漫磁力',
-                          value: 'acg' as const,
-                          icon: <Magnet size={16} />,
-                        },
-                      ]
-                    : []),
-                ]}
-                active={activeTab}
-                onChange={(value) =>
-                  handleTabChange(value as 'video' | 'pansou' | 'acg')
-                }
-              />
-            </div>
-          )}
+  const cards = shownGroups.map(([key, group]) => {
+    const item = group[0];
+    const { episodes, source_names, douban_id } = computeGroupStats(group);
+    const type = getType(item);
+    const isAnime = group.some((one) =>
+      isAnimeCategoryText(one.type_name || one.class)
+    );
+    const year = item.year === 'unknown' ? undefined : item.year;
+    // 有些來源沒有簡介時會寫「暂无简介，敬请期待」
+    const desc = group.find(
+      (one) => one.desc && one.desc !== one.title && !/^暂无/.test(one.desc)
+    )?.desc;
+    // 有豆瓣編號的，詳情用豆瓣的；沒有才用來源自己寫的
+    const cmsData = douban_id
+      ? undefined
+      : {
+          desc,
+          episodes: merge ? Array(episodes).fill('') : item.episodes,
+          episodes_titles: merge ? undefined : item.episodes_titles,
+        };
+    const query =
+      submittedSearchQuery !== item.title ? submittedSearchQuery : '';
 
-          {/* 特殊源入口（/under）：不挂网盘/磁力 tab，改为提供一个「源站寻片」
-              特殊源版本的入口；进入后只浏览/搜索特殊源。
-              href 直接写死 special=1：本块只在 /under 渲染，用
-              appendSpecialSourceParam 会在 SSR（无 window）与客户端首帧不一致 */}
-          {isSpecialEntry && sourceSearchEnabled && (
-            <div className='flex justify-center mt-6'>
-              <Link
-                href='/source-search?special=1'
-                prefetch={false}
-                className='inline-flex items-center gap-2 rounded-full border border-blue-200/60 bg-blue-50/80 px-4 py-2 text-sm font-medium text-blue-600 transition-colors hover:bg-blue-100/80 dark:border-blue-800/60 dark:bg-blue-900/20 dark:text-blue-400 dark:hover:bg-blue-900/40'
-              >
-                <ListVideo size={16} />
-                源站寻片
-              </Link>
-            </div>
-          )}
+    if (!asList) {
+      return merge ? (
+        <VideoCard
+          key={key}
+          ref={getGroupRef(key)}
+          from='search'
+          isAggregate
+          title={item.title}
+          poster={item.poster}
+          year={year}
+          episodes={episodes}
+          source_names={source_names}
+          douban_id={douban_id}
+          cmsData={cmsData}
+          query={query}
+          type={type}
+          isAnime={isAnime}
+          typeName={item.type_name || item.class}
+          onBeforeNavigate={savePartialCacheForPlayback}
+        />
+      ) : (
+        <VideoCard
+          key={key}
+          from='search'
+          id={item.id}
+          source={item.source}
+          source_name={item.source_name}
+          title={item.title}
+          poster={item.poster}
+          year={year}
+          episodes={episodes}
+          douban_id={douban_id}
+          cmsData={cmsData}
+          posterCaption={[year, item.source_name].filter(Boolean).join('　')}
+          query={query}
+          type={type}
+          isAnime={isAnime}
+          typeName={item.type_name || item.class}
+          onBeforeNavigate={savePartialCacheForPlayback}
+        />
+      );
+    }
 
-          {activeTab === 'video' && (
-            <div className='mt-3 flex justify-center'>
-              <div className='inline-flex rounded-full bg-gray-100 p-1 text-xs font-medium text-gray-500 shadow-sm dark:bg-gray-800 dark:text-gray-400'>
-                {[
-                  { label: '片名', value: 'title' },
-                  { label: '演員/導演', value: 'person' },
-                ].map((option) => (
-                  <button
-                    key={option.value}
-                    type='button'
-                    onClick={() =>
-                      handleSearchModeChange(option.value as VideoSearchMode)
-                    }
-                    aria-pressed={searchMode === option.value}
-                    className={`rounded-full px-3 py-1.5 transition-colors ${
-                      searchMode === option.value
-                        ? 'bg-green-500 text-white shadow'
-                        : 'hover:bg-gray-200 dark:hover:bg-gray-700'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+    let kind = type === 'movie' ? '電影' : '劇集';
+    if (isAnime) kind = '動漫';
+    const target = merge ? {} : { source: item.source, id: item.id };
+    return (
+      <Hit
+        key={key}
+        hit={{
+          title: item.title,
+          poster: item.poster,
+          kind,
+          year,
+          episodes,
+          source:
+            source_names.length > 1
+              ? `${source_names.length} 個來源`
+              : source_names[0],
+          hasPrivate: group.some((one) => isPrivateSource(one.source)),
+          remarks: group.find((one) => one.vod_remarks)?.vod_remarks,
+          desc,
+        }}
+        resume={key === firstSeen ? resumeOf(item) : undefined}
+        onOpen={() =>
+          setSelectedListDetail({
+            title: item.title,
+            poster: item.poster,
+            doubanId: douban_id,
+            type,
+            year,
+            cmsData,
+            source: target.source,
+            sourceId: target.id,
+            url: playHref({
+              title: item.title,
+              ...target,
+              year,
+              type,
+              query,
+              prefer: merge,
+            }),
+          })
+        }
+      />
+    );
+  });
 
-          {activeTab === 'pansou' &&
-            netdiskSearchEnabled &&
-            renderPansouCloudTypeFilter()}
+  let results = null;
+  if (asList) {
+    results = (
+      <div className='ui-fa-hits'>
+        {cards}
+        {isLoading && <HitSkel count={cards.length ? 2 : 6} />}
+      </div>
+    );
+  } else if (cards.length >= 100) {
+    results = (
+      <VirtualScrollableGrid gridClassName='ui-grid'>
+        {cards}
+      </VirtualScrollableGrid>
+    );
+  } else if (cards.length) {
+    results = <div className='ui-grid'>{cards}</div>;
+  } else if (isLoading) {
+    results = <Skel count={12} />;
+  }
 
-          {activeTab === 'acg' && magnetSearchEnabled && (
-            <div className='mt-4'>
-              <AcgSearch keyword={searchQuery} controlsOnly />
-            </div>
-          )}
+  const unit = merge ? '部' : '筆';
+  const facts: string[] = [];
+  if (cards.length !== groups.length) {
+    facts.push(`篩選前有 ${groups.length} ${unit}`);
+  }
+  if (isLoading) {
+    facts.push(
+      totalSources
+        ? `已找 ${completedSources}／${totalSources} 個來源，還在找`
+        : '還在找'
+    );
+  } else if (searchFailed) {
+    facts.push(
+      totalSources
+        ? `只找了 ${completedSources}／${totalSources} 個來源`
+        : '只找到一半'
+    );
+  } else if (cachedAt) {
+    const minutes = Math.floor((Date.now() - cachedAt) / 60000);
+    facts.push(minutes ? `${minutes} 分鐘前找的` : '剛剛找的');
+  } else if (loose) {
+    facts.push('片名或別名裡，有幾個字和你打的一樣');
+  } else {
+    facts.push(
+      totalSources > 1 ? `${totalSources} 個來源都找過了` : '都找過了'
+    );
+    if (failedSources.length) {
+      facts.push(`${failedSources.length} 個沒有回應`);
+    }
+  }
+  let foundTitle = `找到 ${cards.length} ${unit}`;
+  if (isLoading && !cards.length) foundTitle = `正在找「${searchQuery.trim()}」`;
+  else if (loose) foundTitle = `只對到一部分的 ${cards.length} ${unit}`;
 
-          {activeTab === 'video' && !showResults && (
-            <div className='mx-auto mt-4 flex max-w-2xl justify-end'>
-              <div className='relative'>
-                <button
-                  ref={(el) => {
-                    if (el) advancedButtonRefs.current[0] = el;
-                  }}
-                  type='button'
-                  onClick={() => setAdvancedOpen((prev) => !prev)}
-                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors ${
-                    advancedOpen
-                      ? 'bg-green-50 text-green-600 dark:bg-gray-700/70 dark:text-green-400'
-                      : 'text-gray-600 hover:bg-green-50 hover:text-green-600 dark:text-gray-400 dark:hover:bg-gray-700/50 dark:hover:text-green-400'
-                  }`}
-                  aria-expanded={advancedOpen}
-                >
-                  <span>高级</span>
-                  <ChevronUp
-                    className={`h-4 w-4 transition-transform ${
-                      advancedOpen ? '' : 'rotate-180'
-                    }`}
-                  />
-                </button>
-                {advancedOpen && (
-                  <div
-                    ref={(el) => {
-                      if (el) advancedDropdownRefs.current[0] = el;
-                    }}
-                    className='absolute right-0 z-[70] mt-2 w-56 rounded-xl border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-900'
-                  >
-                    <label className='flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-1 py-2'>
-                      <span className='text-sm text-gray-700 dark:text-gray-300'>
-                        聚合
-                      </span>
-                      <div className='relative'>
-                        <input
-                          type='checkbox'
-                          className='peer sr-only'
-                          checked={viewMode === 'agg'}
-                          onChange={() =>
-                            setViewMode(viewMode === 'agg' ? 'all' : 'agg')
-                          }
-                        />
-                        <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
-                        <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
-                      </div>
-                    </label>
-                    {privateLibrarySearchEnabled && !isSpecialEntry && (
-                      <label className='flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-1 py-2'>
-                        <span className='text-sm text-gray-700 dark:text-gray-300'>
-                          只搜私人影库
-                        </span>
-                        <div className='relative'>
-                          <input
-                            type='checkbox'
-                            className='peer sr-only'
-                            checked={privateLibraryOnly}
-                            onChange={(e) =>
-                              setPrivateLibraryOnly(e.target.checked)
-                            }
-                          />
-                          <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
-                          <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
-                        </div>
-                      </label>
-                    )}
-                    <div className='mt-2 border-t border-gray-200 pt-2 dark:border-gray-700'>
-                      <span className='px-1 text-sm text-gray-700 dark:text-gray-300'>
-                        显示方式
-                      </span>
-                      <div className='mt-2 grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-800'>
-                        <button
-                          type='button'
-                          onClick={() => setResultDisplayMode('card')}
-                          className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-sm transition-colors ${
-                            resultDisplayMode === 'card'
-                              ? 'bg-green-500 text-white'
-                              : 'text-gray-600 hover:bg-white dark:text-gray-300 dark:hover:bg-gray-700'
-                          }`}
-                          aria-label='切换为卡片视图'
-                        >
-                          <Grid2x2 className='h-4 w-4' />
-                          <span>卡片</span>
-                        </button>
-                        <button
-                          type='button'
-                          onClick={() => setResultDisplayMode('list')}
-                          className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-sm transition-colors ${
-                            resultDisplayMode === 'list'
-                              ? 'bg-green-500 text-white'
-                              : 'text-gray-600 hover:bg-white dark:text-gray-300 dark:hover:bg-gray-700'
-                          }`}
-                          aria-label='切换为列表视图'
-                        >
-                          <List className='h-4 w-4' />
-                          <span>列表</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+  const isPerson = searchMode === 'person';
+  // 別名對到的片，片名裡看不到打的字，要說明一下
+  const byAlias =
+    !isPerson &&
+    !loose &&
+    searchAliases.length > 0 &&
+    groupItems.some(
+      ([{ title }]) =>
+        !title.toLowerCase().includes(submittedSearchQuery.toLowerCase())
+    );
+  const notFound =
+    activeTab === 'video' &&
+    showResults &&
+    !isLoading &&
+    !searchFailed &&
+    !groups.length;
+  const retry = (
+    <Btn icon={RotateCw} onClick={refresh}>
+      再試一次
+    </Btn>
+  );
 
-        </div>
-
-        {pansouCloudFilterOpen &&
-          createPortal(
-            <div
-              ref={pansouCloudFilterDropdownRef}
-              className='fixed z-[9999] max-h-[50vh] overflow-y-auto rounded-xl border border-gray-200/50 bg-white/95 p-2 backdrop-blur-sm dark:border-gray-700/50 dark:bg-gray-800/95'
-              style={{
-                left: `${pansouCloudFilterPosition.x}px`,
-                top: `${pansouCloudFilterPosition.y}px`,
-                width: `${pansouCloudFilterPosition.width}px`,
-              }}
+  const videoResults = (
+    <>
+      {isPerson && submittedSearchQuery && !notFound && (
+        <Who
+          name={submittedSearchQuery}
+          sub={
+            isLoading && !groups.length
+              ? '正在找演過或導過的片'
+              : `演過或導過的片，這裡找得到 ${groups.length} ${unit}`
+          }
+        />
+      )}
+      {convertFailed && (
+        <p className='ui-dim ui-fa-p' role='status'>
+          繁簡轉換現在用不了，先用你打的字找。
+        </p>
+      )}
+      {(isLoading || groups.length > 0) && (
+        <>
+          <FoundBar title={foundTitle} sub={facts.join('，')}>
+            {!isLoading && (
+              <Btn sm icon={RefreshCw} onClick={refresh}>
+                重新找
+              </Btn>
+            )}
+            <Btn
+              sm
+              icon={SlidersHorizontal}
+              aria-haspopup='dialog'
+              onClick={() => setFilterOpen(true)}
             >
-              <div className='grid grid-cols-3 gap-1.5 sm:grid-cols-4'>
-                <button
-                  type='button'
-                  onClick={() => setSelectedPansouCloudTypes([])}
-                  className={`rounded-lg px-2 py-1.5 text-left text-xs transition-all duration-200 ${
-                    selectedPansouCloudTypes.length === 0
-                      ? 'border border-green-200 bg-green-100 text-green-700 dark:border-green-700 dark:bg-green-900/30 dark:text-green-400'
-                      : 'text-gray-700 hover:bg-gray-100/80 dark:text-gray-300 dark:hover:bg-gray-700/80'
-                  }`}
-                  aria-pressed={selectedPansouCloudTypes.length === 0}
-                >
-                  全部类型
-                </button>
-                {PANSOU_CLOUD_TYPE_OPTIONS.map(({ value, label }) => {
-                  const selected = selectedPansouCloudTypes.includes(value);
-                  return (
-                    <button
-                      key={value}
-                      type='button'
-                      onClick={() => togglePansouCloudType(value)}
-                      className={`rounded-lg px-2 py-1.5 text-left text-xs transition-all duration-200 ${
-                        selected
-                          ? 'border border-green-200 bg-green-100 text-green-700 dark:border-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : 'text-gray-700 hover:bg-gray-100/80 dark:text-gray-300 dark:hover:bg-gray-700/80'
-                      }`}
-                      aria-pressed={selected}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>,
-            document.body
+              篩選
+            </Btn>
+          </FoundBar>
+          {searchFailed && (
+            <Note kind='warn' title='找到一半連不上了' acts={retry}>
+              下面是連不上以前找到的，可能少了幾{unit}。
+            </Note>
           )}
-
-        {/* 搜索结果或搜索历史 */}
-        <div
-          className={`max-w-[95%] mx-auto overflow-visible ${
-            activeTab === 'video' && !showResults
-              ? 'mt-2'
-              : activeTab === 'pansou'
-              ? 'mt-4'
-              : 'mt-12'
-          }`}
+          {groups.length > 1 && (
+            <FilterBar view={view} groups={groupItems} onApply={applyView} />
+          )}
+          <PickedFilters
+            view={view}
+            groups={groupItems}
+            onApply={applyView}
+            onMore={() => setFilterOpen(true)}
+          />
+        </>
+      )}
+      {byAlias && (
+        <p className='ui-dim ui-fa-p'>
+          也找了原文片名和其他譯名，所以有些片名沒有「{submittedSearchQuery}」。
+        </p>
+      )}
+      {searchFailed && !groups.length && (
+        <Empty icon={CloudOff} title='現在找不了' acts={retry}>
+          {failedSources.length > 0
+            ? '來源都沒有回應，等一下再試試看。'
+            : '搜尋的服務連不上。先看看網路有沒有通，再試一次。'}
+        </Empty>
+      )}
+      {notFound ? (
+        <NotFound
+          query={submittedSearchQuery}
+          person={isPerson}
+          sources={totalSources}
+          partial={isPerson ? 0 : partialCount}
+          privateOnly={privateLibraryOnly}
+          onFind={(text) => router.push(buildSearchUrl(text))}
+          onPerson={() => goTab('video', 'title')}
+          onPartial={() => setLoose(true)}
+          onAll={() => applyView({ ...view, privateOnly: false })}
         >
-          {showResults ? (
-            <section className='mb-12'>
-              {activeTab === 'video' ? (
-                <>
-                  {/* 影视搜索结果 */}
-                  {/* 标题 */}
-                  <div className='mb-4 flex items-start justify-between gap-4'>
-                    <div className='min-w-0'>
-                      <h2 className='flex flex-wrap items-start gap-x-3 gap-y-1 text-xl font-bold text-gray-800 dark:text-gray-200'>
-                        <span className='inline-flex items-center gap-2'>
-                          搜索结果
-                          {isFromCache && (
-                            <span className='rounded-md bg-green-50 px-2 py-0.5 text-xs font-medium text-green-600 dark:bg-green-900/30 dark:text-green-400'>
-                              缓存
-                            </span>
-                          )}
-                        </span>
-                        <span className='flex flex-col text-xs font-medium leading-5 text-gray-500 dark:text-gray-400'>
-                          <span>
-                            {resultCountMeta.modeLabel}{' '}
-                            {resultCountMeta.visibleCount.toLocaleString()}{' '}
-                            {resultCountMeta.unit}
-                            {resultCountMeta.isFiltered && (
-                              <span className='ml-1 text-gray-400 dark:text-gray-500'>
-                                / 筛选前{' '}
-                                {resultCountMeta.totalCount.toLocaleString()}{' '}
-                                {resultCountMeta.unit}
-                              </span>
-                            )}
-                          </span>
-                          {!isFromCache && totalSources > 0 && useFluidSearch && (
-                            <span className='inline-flex items-center gap-1'>
-                              源 {completedSources}/{totalSources}
-                              {isLoading && (
-                                <span className='inline-block h-3 w-3 animate-spin rounded-full border-2 border-gray-300 border-t-green-500'></span>
-                              )}
-                            </span>
-                          )}
-                        </span>
-                      </h2>
-                    </div>
-                    <div className='flex shrink-0 items-center gap-2'>
-                      {searchQuery && (
-                        <button
-                          onClick={() => {
-                            setForceRefresh(true);
-                          }}
-                          disabled={isLoading}
-                          className='flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-gray-600 transition-colors hover:bg-green-50 hover:text-green-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-700/50 dark:hover:text-green-400'
-                          aria-label='强制刷新搜索结果'
-                        >
-                          <RefreshCw
-                            className={`h-4 w-4 ${
-                              isLoading ? 'animate-spin' : ''
-                            }`}
-                          />
-                          <span>刷新</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className='mb-4 flex items-center gap-3'>
-                    <div className='min-w-0 flex-1'>
-                      {viewMode === 'agg' ? (
-                        <SearchResultFilter
-                          categories={filterOptions.categoriesAgg}
-                          values={filterAgg}
-                          onChange={(v) => setFilterAgg(v as any)}
-                        />
-                      ) : (
-                        <SearchResultFilter
-                          categories={filterOptions.categoriesAll}
-                          values={filterAll}
-                          onChange={(v) => setFilterAll(v as any)}
-                        />
-                      )}
-                    </div>
-                    <div className='relative flex shrink-0 items-center justify-end self-center'>
-                      <button
-                        ref={(el) => {
-                          if (el) advancedButtonRefs.current[1] = el;
-                        }}
-                        type='button'
-                        onClick={() => setAdvancedOpen((prev) => !prev)}
-                        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors ${
-                          advancedOpen
-                            ? 'bg-green-50 text-green-600 dark:bg-gray-700/70 dark:text-green-400'
-                            : 'text-gray-600 hover:bg-green-50 hover:text-green-600 dark:text-gray-400 dark:hover:bg-gray-700/50 dark:hover:text-green-400'
-                        }`}
-                        aria-expanded={advancedOpen}
-                      >
-                        <span>高级</span>
-                        <ChevronUp
-                          className={`h-4 w-4 transition-transform ${
-                            advancedOpen ? '' : 'rotate-180'
-                          }`}
-                        />
-                      </button>
-                      {advancedOpen && (
-                        <div
-                          ref={(el) => {
-                            if (el) advancedDropdownRefs.current[1] = el;
-                          }}
-                          className='absolute right-0 top-full z-[70] mt-2 w-56 rounded-xl border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-900'
-                        >
-                          <label className='flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-1 py-2'>
-                            <span className='text-sm text-gray-700 dark:text-gray-300'>
-                              聚合
-                            </span>
-                            <div className='relative'>
-                              <input
-                                type='checkbox'
-                                className='peer sr-only'
-                                checked={viewMode === 'agg'}
-                                onChange={() =>
-                                  setViewMode(viewMode === 'agg' ? 'all' : 'agg')
-                                }
-                              />
-                              <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
-                              <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
-                            </div>
-                          </label>
-                          {privateLibrarySearchEnabled && !isSpecialEntry && (
-                            <label className='flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-1 py-2'>
-                              <span className='text-sm text-gray-700 dark:text-gray-300'>
-                                只搜私人影库
-                              </span>
-                              <div className='relative'>
-                                <input
-                                  type='checkbox'
-                                  className='peer sr-only'
-                                  checked={privateLibraryOnly}
-                                  onChange={(e) =>
-                                    setPrivateLibraryOnly(e.target.checked)
-                                  }
-                                />
-                                <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
-                                <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
-                              </div>
-                            </label>
-                          )}
-                          <div className='mt-2 border-t border-gray-200 pt-2 dark:border-gray-700'>
-                            <span className='px-1 text-sm text-gray-700 dark:text-gray-300'>
-                              显示方式
-                            </span>
-                            <div className='mt-2 grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-800'>
-                              <button
-                                type='button'
-                                onClick={() => setResultDisplayMode('card')}
-                                className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-sm transition-colors ${
-                                  resultDisplayMode === 'card'
-                                    ? 'bg-green-500 text-white'
-                                    : 'text-gray-600 hover:bg-white dark:text-gray-300 dark:hover:bg-gray-700'
-                                }`}
-                                aria-label='切换为卡片视图'
-                              >
-                                <Grid2x2 className='h-4 w-4' />
-                                <span>卡片</span>
-                              </button>
-                              <button
-                                type='button'
-                                onClick={() => setResultDisplayMode('list')}
-                                className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-sm transition-colors ${
-                                  resultDisplayMode === 'list'
-                                    ? 'bg-green-500 text-white'
-                                    : 'text-gray-600 hover:bg-white dark:text-gray-300 dark:hover:bg-gray-700'
-                                }`}
-                                aria-label='切换为列表视图'
-                              >
-                                <List className='h-4 w-4' />
-                                <span>列表</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  {searchResults.length === 0 ? (
-                    isLoading ? (
-                      <div className='flex justify-center items-center h-40'>
-                        <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-green-500'></div>
-                      </div>
-                    ) : (
-                      <div className='text-center text-gray-500 py-8 dark:text-gray-400'>
-                        未找到相关结果
-                      </div>
-                    )
-                  ) : (
-                    (() => {
-                      const gridClassName =
-                        'justify-start grid grid-cols-3 gap-x-2 gap-y-14 px-0 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8 sm:gap-y-20 sm:px-2';
+          {isSpecialEntry && sourceSearchEnabled && (
+            <Step
+              icon={ListVideo}
+              title='按來源逛片'
+              sub='選一個來源慢慢看'
+              href='/source-search?special=1'
+            >
+              去逛逛
+            </Step>
+          )}
+          {netdiskSearchEnabled && !isSpecialEntry && (
+            <Step
+              icon={HardDrive}
+              title={isPerson ? '到網盤找這個名字' : '到網盤找'}
+              sub='別人分享的，有些能直接播'
+              href={buildSearchUrl(submittedSearchQuery, 'pansou')}
+            >
+              找網盤
+            </Step>
+          )}
+          {!isSpecialEntry && !isPerson && (
+            <AskStep
+              query={submittedSearchQuery}
+              title='請站長補片'
+              sub='有了會通知你'
+            />
+          )}
+        </NotFound>
+      ) : (
+        results
+      )}
+      {groups.length > 0 && !cards.length && !isLoading && (
+        <Empty
+          icon={SlidersHorizontal}
+          title={`沒有符合這些條件的${unit === '部' ? '片' : '結果'}`}
+          acts={
+            <Btn onClick={() => applyView({ ...view, ...NO_FILTER })}>
+              全部清除
+            </Btn>
+          }
+        />
+      )}
+      {loose && !isSpecialEntry && !isLoading && (
+        <div className='ui-list ui-fa-steps'>
+          <AskStep
+            query={submittedSearchQuery}
+            title='都不是你要的？'
+            sub='請站長補片，有了會通知你'
+          />
+        </div>
+      )}
+      {!isLoading && !searchFailed && failedSources.length > 0 && (
+        <Note
+          title={`${failedSources.length} 個來源沒有回應`}
+          acts={
+            <Btn sm icon={RotateCw} onClick={refresh}>
+              再試一次
+            </Btn>
+          }
+        >
+          {failedSources.join('、')}。這幾個來源的片現在看不到。
+        </Note>
+      )}
+      <ToTop show={showBackToTop} />
+      {filterOpen && (
+        <SearchResultFilter
+          view={view}
+          groups={groupItems}
+          canPrivate={privateLibrarySearchEnabled && !isSpecialEntry}
+          onApply={applyView}
+          onClose={() => setFilterOpen(false)}
+        />
+      )}
+    </>
+  );
 
-                      const listClassName = 'space-y-4';
+  const searchBox = (
+    <div
+      ref={searchBoxRef}
+      onFocus={(event) => {
+        if (event.target instanceof HTMLInputElement && searchQuery.trim()) {
+          setShowSuggestions(true);
+        }
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next && !event.currentTarget.contains(next)) {
+          setShowSuggestions(false);
+        }
+      }}
+      onKeyDown={moveInSuggestions}
+    >
+      <SearchBox
+        value={searchQuery}
+        onChange={handleInputChange}
+        onSubmit={(text) => void runSearchAction(text)}
+        placeholder={isSpecialEntry ? '輸入片名' : '片名、演員或導演'}
+      >
+        <SearchSuggestions
+          query={searchQuery}
+          isVisible={showSuggestions}
+          onSelect={(text) => void runSearchAction(text)}
+          onClose={() => setShowSuggestions(false)}
+        />
+      </SearchBox>
+    </div>
+  );
 
-                      const resultChildren =
-                        viewMode === 'agg'
-                          ? filteredAggResults.map(([mapKey, group]) => {
-                              const title = group[0]?.title || '';
-                              const poster = group[0]?.poster || '';
-                              const year = group[0]?.year || 'unknown';
-                              const desc =
-                                group.find((entry) => entry.desc?.trim())
-                                  ?.desc || '';
-                              const vodRemarks =
-                                group.find((entry) => entry.vod_remarks?.trim())
-                                  ?.vod_remarks || '';
-                              const { episodes, source_names, douban_id } =
-                                computeGroupStats(group);
+  const detail = selectedListDetail && (
+    <DetailPanel
+      isOpen
+      onClose={() => setSelectedListDetail(null)}
+      {...selectedListDetail}
+      onPlay={() => {
+        savePartialCacheForPlayback();
+        router.push(selectedListDetail.url);
+      }}
+      playLabel='播放'
+    />
+  );
 
-                              const lastDashIndex = mapKey.lastIndexOf('-');
-                              const secondLastDashIndex = mapKey.lastIndexOf(
-                                '-',
-                                lastDashIndex - 1
-                              );
-                              const type =
-                                secondLastDashIndex > 0
-                                  ? (mapKey.substring(
-                                      secondLastDashIndex + 1,
-                                      lastDashIndex
-                                    ) as 'movie' | 'tv')
-                                  : episodes === 1
-                                  ? 'movie'
-                                  : 'tv';
-
-                              if (!groupStatsRef.current.has(mapKey)) {
-                                groupStatsRef.current.set(mapKey, {
-                                  episodes,
-                                  source_names,
-                                  douban_id,
-                                });
-                              }
-
-                              if (resultDisplayMode === 'list') {
-                                return renderListItem({
-                                  key: `agg-${mapKey}`,
-                                  title,
-                                  poster,
-                                  year,
-                                  type,
-                                  episodes,
-                                  sourceNames: source_names,
-                                  doubanId: douban_id,
-                                  desc,
-                                  vodRemarks,
-                                  isAggregate: true,
-                                  cmsData: douban_id
-                                    ? undefined
-                                    : {
-                                        desc,
-                                        episodes: Array.from(
-                                          { length: episodes || 0 },
-                                          () => ''
-                                        ),
-                                      },
-                                  query:
-                                    searchQuery.trim() !== title
-                                      ? searchQuery.trim()
-                                      : '',
-                                });
-                              }
-
-                              return (
-                                <div key={`agg-${mapKey}`} className='w-full'>
-                                  <VideoCard
-                                    ref={getGroupRef(mapKey)}
-                                    from='search'
-                                    onBeforeNavigate={
-                                      savePartialCacheForPlayback
-                                    }
-                                    isAggregate={true}
-                                    title={title}
-                                    poster={poster}
-                                    year={year}
-                                    episodes={episodes}
-                                    source_names={source_names}
-                                    douban_id={douban_id}
-                                    cmsData={
-                                      douban_id
-                                        ? undefined
-                                        : {
-                                            desc,
-                                            episodes: Array.from(
-                                              { length: episodes || 0 },
-                                              () => ''
-                                            ),
-                                          }
-                                    }
-                                    query={
-                                      searchQuery.trim() !== title
-                                        ? searchQuery.trim()
-                                        : ''
-                                    }
-                                    type={type}
-                                    isAnime={group.some((g) =>
-                                      isAnimeCategoryText(g.type_name, g.class)
-                                    )}
-                                    typeName={
-                                      group.find((g) => g.type_name || g.class)
-                                        ?.type_name ||
-                                      group.find((g) => g.class)?.class
-                                    }
-                                  />
-                                </div>
-                              );
-                            })
-                          : filteredAllResults.map((item) => {
-                              const type =
-                                getEpisodeCount(item) > 1 ? 'tv' : 'movie';
-                              const itemIsAnime = isAnimeCategoryText(
-                                item.type_name,
-                                item.class
-                              );
-
-                              if (resultDisplayMode === 'list') {
-                                return renderListItem({
-                                  key: `all-${item.source}-${item.id}`,
-                                  id: item.id,
-                                  title: item.title,
-                                  poster: item.poster,
-                                  episodes: getEpisodeCount(item),
-                                  source: item.source,
-                                  sourceName: item.source_name,
-                                  doubanId: item.douban_id,
-                                  query:
-                                    searchQuery.trim() !== item.title
-                                      ? searchQuery.trim()
-                                      : '',
-                                  year: item.year,
-                                  type,
-                                  desc: item.desc,
-                                  vodRemarks: item.vod_remarks,
-                                  cmsData: item.douban_id
-                                    ? undefined
-                                    : {
-                                        desc: item.desc,
-                                        episodes: item.episodes,
-                                        episodes_titles: item.episodes_titles,
-                                      },
-                                });
-                              }
-
-                              return (
-                                <div
-                                  key={`all-${item.source}-${item.id}`}
-                                  className='w-full'
-                                >
-                                  <VideoCard
-                                    id={item.id}
-                                    onBeforeNavigate={
-                                      savePartialCacheForPlayback
-                                    }
-                                    title={item.title}
-                                    poster={item.poster}
-                                    episodes={getEpisodeCount(item)}
-                                    source={item.source}
-                                    source_name={item.source_name}
-                                    douban_id={item.douban_id}
-                                    cmsData={
-                                      item.douban_id
-                                        ? undefined
-                                        : {
-                                            desc: item.desc,
-                                            episodes: item.episodes,
-                                            episodes_titles:
-                                              item.episodes_titles,
-                                          }
-                                    }
-                                    query={
-                                      searchQuery.trim() !== item.title
-                                        ? searchQuery.trim()
-                                        : ''
-                                    }
-                                    year={item.year}
-                                    from='search'
-                                    type={type}
-                                    isAnime={itemIsAnime}
-                                    typeName={item.type_name || item.class}
-                                  />
-                                </div>
-                              );
-                            });
-
-                      if (useVirtualGrid) {
-                        return (
-                          <VirtualScrollableGrid
-                            key={`search-results-virtual-${viewMode}`}
-                            gridClassName={gridClassName}
-                          >
-                            {resultChildren}
-                          </VirtualScrollableGrid>
-                        );
-                      }
-
-                      return (
-                        <div
-                          key={`search-results-${viewMode}-${resultDisplayMode}`}
-                          className={
-                            resultDisplayMode === 'list'
-                              ? listClassName
-                              : gridClassName
-                          }
-                        >
-                          {resultChildren}
-                        </div>
-                      );
-                    })()
-                  )}
-                </>
-              ) : activeTab === 'pansou' ? (
-                <>
-                  {/* 网盘搜索结果 */}
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      网盘搜索结果
-                    </h2>
-                  </div>
-                  <PansouSearch
-                    keyword={searchQuery}
-                    triggerSearch={triggerPansouSearch}
-                    cloudTypes={selectedPansouCloudTypes}
-                  />
-                </>
-              ) : (
-                <>
-                  {/* ACG 磁力搜索结果 */}
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      动漫磁力搜索结果
-                    </h2>
-                  </div>
-                  <AcgSearch
-                    keyword={searchQuery}
-                    triggerSearch={triggerAcgSearch}
-                    showSourceSwitch={false}
-                  />
-                </>
-              )}
-            </section>
-          ) : (
+  if (isSpecialEntry) {
+    return (
+      <PageLayout
+        title='特殊來源'
+        back='/sp'
+        find={null}
+        className='ui-fa-s'
+        zone={<Zone title='特殊來源' />}
+      >
+        <div className={clsx(!showResults && 'ui-yb-in ui-yb-un')}>
+          <div className='ui-stack'>
+            {searchBox}
+            <Tabs
+              seg
+              label='找什麼'
+              items={[
+                { value: 'title', label: '找片名' },
+                { value: 'person', label: '找演員、導演' },
+              ]}
+              value={searchMode}
+              onChange={(mode) => goTab('video', mode)}
+            />
+          </div>
+          {!showResults && (
             <>
-              {/* /under 入口下展示特殊源的继续观看（播放记录按入口隔离） */}
-              {searchBase === SPECIAL_SOURCE_PATH && activeTab === 'video' && (
-                <ContinueWatching />
-              )}
-              {searchHistory.length > 0 && (
-            // 搜索历史
-            <section className='mb-12'>
-              <h2 className='mb-4 text-xl font-bold text-gray-800 text-left dark:text-gray-200'>
-                搜索历史
-                {searchHistory.length > 0 && (
-                  <button
-                    onClick={() => {
-                      clearSearchHistory(); // 事件监听会自动更新界面
-                    }}
-                    className='ml-3 text-sm text-gray-500 hover:text-red-500 transition-colors dark:text-gray-400 dark:hover:text-red-500'
-                  >
-                    清空
-                  </button>
+              <div className='ui-yb-ur'>
+                <List>
+                  {sourceSearchEnabled && (
+                    <Li
+                      icon={ListVideo}
+                      name='按來源逛片'
+                      sub='不知道片名時，選一個來源慢慢看'
+                      href='/source-search?special=1'
+                    />
+                  )}
+                  <Li
+                    icon={Heart}
+                    name='收藏'
+                    sub='這裡收藏的片，別處看不到'
+                    href='/mine?tab=fav&special=1'
+                  />
+                </List>
+                {records && records.length > 0 && (
+                  <Sec title='接著看'>
+                    <Rail>
+                      {records.slice(0, 6).map((record) => {
+                        const { episode, left, progress } =
+                          recordProgress(record);
+                        return (
+                          <Resume
+                            key={record.key}
+                            href={playHref(recordTarget(record.key, record))}
+                            name={record.title}
+                            src={record.cover}
+                            progress={progress}
+                            meta={[episode, left].filter(Boolean).join('　')}
+                          />
+                        );
+                      })}
+                    </Rail>
+                  </Sec>
                 )}
-              </h2>
-              <div className='flex flex-wrap gap-2'>
-                {searchHistory.map((item) => (
-                  <div key={item} className='relative group'>
-                    <button
-                      onClick={() => {
-                        invalidateSearchAction();
-                        setSearchQuery(item);
-                        setShowResults(true);
-                        // 立即设置加载状态，避免显示"未找到相关结果"
-                        setIsLoading(true);
-
-                        // 根据当前选项卡执行不同的搜索
-                        if (activeTab === 'video') {
-                          // 影视搜索
-                          router.push(buildSearchUrl(item.trim(), 'video'));
-                        } else if (activeTab === 'pansou') {
-                          // 网盘搜索
-                          router.push(buildSearchUrl(item.trim(), 'pansou'));
-                          setTriggerPansouSearch((prev) => !prev);
-                        } else if (activeTab === 'acg') {
-                          // ACG 磁力搜索
-                          router.push(buildSearchUrl(item.trim(), 'acg'));
-                          setTriggerAcgSearch((prev) => !prev);
-                        }
-                      }}
-                      className='px-4 py-2 bg-gray-500/10 hover:bg-gray-300 rounded-full text-sm text-gray-700 transition-colors duration-200 dark:bg-gray-700/50 dark:hover:bg-gray-600 dark:text-gray-300'
-                    >
-                      {item}
-                    </button>
-                    {/* 删除按钮 */}
-                    <button
-                      aria-label='删除搜索历史'
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        deleteSearchHistory(item); // 事件监听会自动更新界面
-                      }}
-                      className='absolute -top-1 -right-1 w-4 h-4 opacity-0 group-hover:opacity-100 bg-gray-400 hover:bg-red-500 text-white rounded-full flex items-center justify-center text-[10px] transition-colors'
-                    >
-                      <X className='w-3 h-3' />
-                    </button>
-                  </div>
-                ))}
               </div>
-            </section>
-              )}
+              <div>
+                <SpecialSearches items={searchHistory} href={buildSearchUrl} />
+                <Fold title='進階' sub='合併同一部片、海報或清單'>
+                  <Sw
+                    name='同一部片合成一張'
+                    sub='不同來源的同一部片只出現一次'
+                    checked={merge}
+                    onChange={(next) => applyView({ ...view, merge: next })}
+                  />
+                  <div className='ui-yb-rw'>
+                    <b>結果排成</b>
+                    <Tabs
+                      seg
+                      label='結果排成'
+                      items={[
+                        { value: 'card', label: '海報' },
+                        { value: 'list', label: '清單' },
+                      ]}
+                      value={asList ? 'list' : 'card'}
+                      onChange={(next) =>
+                        applyView({ ...view, list: next === 'list' })
+                      }
+                    />
+                  </div>
+                </Fold>
+              </div>
             </>
           )}
         </div>
+        {showResults && <div className='ui-yb-gap'>{videoResults}</div>}
+        {detail}
+      </PageLayout>
+    );
+  }
+
+  let body = (
+    <>
+      <RecentSearches items={searchHistory} href={buildSearchUrl} />
+      <WeekHot />
+    </>
+  );
+  if (showResults && activeTab === 'video') {
+    body = videoResults;
+  } else if (showResults) {
+    const Files = activeTab === 'pansou' ? PansouSearch : AcgSearch;
+    body = (
+      <div className='ui-fa-88'>
+        <Files
+          key={submittedSearchQuery}
+          keyword={submittedSearchQuery}
+          triggerSearch={refreshId % 2 === 1}
+          onVideo={() => goTab('video', 'title')}
+        />
       </div>
+    );
+  }
 
-      {previewImage && (
-        <ImageViewer
-          isOpen={!!previewImage}
-          onClose={() => setPreviewImage(null)}
-          imageUrl={previewImage.url}
-          alt={previewImage.alt}
-        />
-      )}
-
-      {selectedListDetail && (
-        <DetailPanel
-          isOpen={!!selectedListDetail}
-          onClose={() => setSelectedListDetail(null)}
-          title={selectedListDetail.title}
-          poster={selectedListDetail.poster}
-          doubanId={selectedListDetail.doubanId}
-          type={selectedListDetail.type}
-          cmsData={selectedListDetail.cmsData}
-          sourceId={selectedListDetail.id}
-          source={selectedListDetail.source}
-          onPlay={() => {
-            savePartialCacheForPlayback();
-            router.push(selectedListDetail.url);
-          }}
-          playLabel='播放'
-        />
-      )}
-
-      {toast && <Toast {...toast} />}
-
-      {/* 返回顶部悬浮按钮 */}
-      <button
-        onClick={scrollToTop}
-        className={`fixed bottom-20 md:bottom-6 right-6 z-[500] w-12 h-12 bg-green-500/90 hover:bg-green-500 text-white rounded-full shadow-lg backdrop-blur-sm transition-all duration-300 ease-in-out flex items-center justify-center group ${
-          showBackToTop
-            ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 translate-y-4 pointer-events-none'
-        }`}
-        aria-label='返回顶部'
-      >
-        <ChevronUp className='w-6 h-6 transition-transform group-hover:scale-110' />
-      </button>
+  return (
+    <PageLayout
+      title='搜尋'
+      back='/'
+      find={null}
+      className='ui-fa-s'
+      zone={
+        <>
+          <div className='ui-fa-sb'>
+            {searchBox}
+            {(!showResults || notFound) && <OtherSearch query={searchQuery} />}
+          </div>
+          <Zone
+            title='搜尋'
+            tabs={
+              <Tabs
+                className='ui-ztabs'
+                label='找什麼'
+                items={[
+                  { value: 'video', label: '影片' },
+                  { value: 'person', label: '人物' },
+                  ...(netdiskSearchEnabled
+                    ? [{ value: 'pansou' as const, label: '網盤' }]
+                    : []),
+                  ...(magnetSearchEnabled
+                    ? [{ value: 'acg' as const, label: '動漫下載' }]
+                    : []),
+                ]}
+                value={activeTab === 'video' && isPerson ? 'person' : activeTab}
+                onChange={(tab) =>
+                  tab === 'person'
+                    ? goTab('video', 'person')
+                    : goTab(tab, 'title')
+                }
+              />
+            }
+          />
+        </>
+      }
+    >
+      {body}
+      {detail}
     </PageLayout>
   );
 }

@@ -5971,6 +5971,10 @@ function PlayPageClient() {
           ...detailData,
           initialEpisodeIndex: Math.floor(entryEpisode) - 1,
         };
+      } else if (entryEpisode > detailData.episodes.length) {
+        toast(
+          `這個來源只有 ${detailData.episodes.length} 集，還沒有第 ${entryEpisode} 集`
+        );
       }
 
       // 更新所有相关状态（在应用纠错信息之后）

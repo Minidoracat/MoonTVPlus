@@ -131,6 +131,16 @@ class DownloadDB {
     });
   }
 
+  async clearDownloadDir(): Promise<void> {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      const transaction = this.db!.transaction([DIR_HANDLES_STORE], 'readwrite');
+      transaction.objectStore(DIR_HANDLES_STORE).delete('downloadDir');
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  }
+
   // 保存活动任务
   async saveActiveTask(task: SavedTask): Promise<void> {
     await this.init();

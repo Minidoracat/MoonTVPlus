@@ -72,14 +72,21 @@ export async function POST(request: NextRequest) {
     const { action, notificationId } = body;
 
     const storage = getStorage();
+    // 給一個 id，或一次給很多個。要一個做完再做下一個：
+    // Redis 是整份讀出來改完再存，同時做會互相蓋掉
+    const ids: string[] = [notificationId].flat();
 
     if (action === 'mark_read' && notificationId) {
-      await storage.markNotificationAsRead(authInfo.username, notificationId);
+      for (const id of ids) {
+        await storage.markNotificationAsRead(authInfo.username, id);
+      }
       return NextResponse.json({ message: '已标记为已读' });
     }
 
     if (action === 'delete' && notificationId) {
-      await storage.deleteNotification(authInfo.username, notificationId);
+      for (const id of ids) {
+        await storage.deleteNotification(authInfo.username, id);
+      }
       return NextResponse.json({ message: '已删除' });
     }
 

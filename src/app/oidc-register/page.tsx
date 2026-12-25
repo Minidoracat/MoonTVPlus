@@ -1,178 +1,132 @@
 'use client';
 
+import { RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
-import { CURRENT_VERSION } from '@/lib/version';
+import { Act, Btn, Kv, Note } from '@/components/ui';
 
-import { LanguageToggle } from '@/components/LanguageToggle';
-import { useSite } from '@/components/SiteProvider';
-import { ThemeToggle } from '@/components/ThemeToggle';
+import {
+  type Problem,
+  NAME_HINT,
+  nameError,
+  NO_NET,
+  registerError,
+} from '../login/entry';
+import { EntryField, EntryFrame } from '../login/frame';
 
-function OIDCRegisterPageClient() {
-  const router = useRouter();
-  const [username, setUsername] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [oidcInfo, setOidcInfo] = useState<any>(null);
+/** 登入頁看得懂這個原因，會說「確認身分的時間過了」 */
+const EXPIRED = `/login?error=${encodeURIComponent('OIDC会话已过期')}`;
 
-  const { siteName } = useSite();
-
-  // 检查OIDC session
-  useEffect(() => {
-    const checkSession = async () => {
-      try {
-        const res = await fetch('/api/auth/oidc/session-info');
-        if (res.ok) {
-          const data = await res.json();
-          setOidcInfo(data);
-        } else {
-          // session无效,跳转到登录页
-          router.replace('/login?error=' + encodeURIComponent('OIDC会话已过期'));
-        }
-      } catch (error) {
-        console.error('检查session失败:', error);
-        router.replace('/login');
-      }
-    };
-
-    checkSession();
-  }, [router]);
-
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError(null);
-
-    if (!username) {
-      setError('请输入用户名');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      const res = await fetch('/api/auth/oidc/complete-register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username }),
-      });
-
-      if (res.ok) {
-        // 注册成功，接口已写入认证 cookie，这里用整页跳转确保权限配置和登录态完全重建
-        window.location.replace('/');
-      } else {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || '注册失败');
-      }
-    } catch (error) {
-      setError('网络错误，请稍后重试');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!oidcInfo) {
-    return (
-      <div className='relative min-h-screen flex items-center justify-center px-4'>
-        <div className='text-gray-500 dark:text-gray-400'>加载中...</div>
-      </div>
-    );
-  }
-
-  return (
-    <div className='relative min-h-screen flex items-center justify-center px-4 overflow-hidden'>
-      <div className='absolute top-4 right-4 flex items-center gap-2'>
-        <LanguageToggle />
-        <ThemeToggle />
-      </div>
-      <div className='relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-white/90 via-white/70 to-white/40 dark:from-zinc-900/90 dark:via-zinc-900/70 dark:to-zinc-900/40 backdrop-blur-xl shadow-2xl p-10 dark:border dark:border-zinc-800'>
-        <h1 className='text-green-600 tracking-tight text-center text-3xl font-extrabold mb-2 bg-clip-text drop-shadow-sm'>
-          {siteName}
-        </h1>
-        <p className='text-center text-sm text-gray-600 dark:text-gray-400 mb-8'>
-          完成OIDC注册
-        </p>
-
-        {/* OIDC信息显示 */}
-        {oidcInfo && (
-          <div className='mb-6 p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg'>
-            <p className='text-sm text-blue-700 dark:text-blue-400'>
-              {oidcInfo.email && (
-                <>
-                  邮箱: <strong>{oidcInfo.email}</strong>
-                  <br />
-                </>
-              )}
-              {oidcInfo.name && (
-                <>
-                  名称: <strong>{oidcInfo.name}</strong>
-                  <br />
-                </>
-              )}
-              {oidcInfo.trust_level !== undefined && (
-                <>
-                  信任等级: <strong>{oidcInfo.trust_level}</strong>
-                </>
-              )}
-            </p>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className='space-y-6'>
-          <div>
-            <label htmlFor='username' className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              选择用户名
-            </label>
-            <input
-              id='username'
-              type='text'
-              autoComplete='username'
-              className='block w-full rounded-lg border-0 py-3 px-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-white/60 dark:ring-white/20 placeholder:text-gray-500 dark:placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white/60 dark:bg-zinc-800/60 backdrop-blur'
-              placeholder='输入用户名（3-20位字母、数字、下划线）'
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              用户名只能包含字母、数字、下划线，长度3-20位
-            </p>
-          </div>
-
-          {error && (
-            <p className='text-sm text-red-600 dark:text-red-400'>{error}</p>
-          )}
-
-          <button
-            type='submit'
-            disabled={!username || loading}
-            className='inline-flex w-full justify-center rounded-lg bg-green-600 py-3 text-base font-semibold text-white shadow-lg transition-all duration-200 hover:from-green-600 hover:to-blue-600 disabled:cursor-not-allowed disabled:opacity-50'
-          >
-            {loading ? '注册中...' : '完成注册'}
-          </button>
-
-          {/* 返回登录链接 */}
-          <div className='text-center'>
-            <button
-              type='button'
-              onClick={() => router.push('/login')}
-              className='text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors'
-            >
-              返回登录
-            </button>
-          </div>
-        </form>
-      </div>
-
-      {/* 版本信息 */}
-      <div className='absolute bottom-4 left-1/2 transform -translate-x-1/2 text-xs text-gray-500 dark:text-gray-400'>
-        <span className='font-mono'>v{CURRENT_VERSION}</span>
-      </div>
-    </div>
-  );
+interface Identity {
+  email?: string;
+  name?: string;
+  trust_level?: number;
 }
 
-export default function OIDCRegisterPage() {
+export default function OidcRegisterPage() {
+  const router = useRouter();
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [errors, setErrors] = useState<{ username?: string; note?: Problem }>(
+    {}
+  );
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/auth/oidc/session-info').then(
+      async (response) => {
+        const data = response.ok
+          ? await response.json().catch(() => null)
+          : null;
+        if (data) setIdentity(data);
+        else router.replace(EXPIRED);
+      },
+      () => setOffline(true)
+    );
+  }, [router]);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const username = String(new FormData(event.currentTarget).get('username'));
+    const wrong = nameError(username);
+    setErrors({ username: wrong });
+    if (wrong) return;
+    setBusy(true);
+    const response = await fetch('/api/auth/oidc/complete-register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+    }).catch(() => null);
+    if (response?.ok) {
+      // 登入狀態在 cookie 裡，整頁重開才會全部重讀
+      window.location.replace('/');
+      return;
+    }
+    const { error = '' } = (await response?.json().catch(() => null)) ?? {};
+    if (error.includes('OIDC会话')) {
+      router.replace(EXPIRED);
+      return;
+    }
+    setBusy(false);
+    setErrors(response ? registerError(response.status, error) : { note: NO_NET });
+  };
+
   return (
-    <Suspense fallback={<div>Loading...</div>}>
-      <OIDCRegisterPageClient />
-    </Suspense>
+    <EntryFrame
+      title='幫自己取個帳號名稱'
+      sub='你的身分已經確認好了，只差這一步。'
+      version
+    >
+      {offline && (
+        <Note
+          kind='bad'
+          title={NO_NET.title}
+          acts={
+            <Btn sm icon={RefreshCw} onClick={() => window.location.reload()}>
+              再試一次
+            </Btn>
+          }
+        >
+          檢查一下網路，再試一次。
+        </Note>
+      )}
+      {!identity && !offline && (
+        <p className='ui-dim' role='status'>
+          正在讀取你的身分…
+        </p>
+      )}
+      {identity && (
+        <>
+          <Kv
+            rows={[
+              ['Email', identity.email],
+              ['名稱', identity.name],
+              ['信任等級', identity.trust_level],
+            ]}
+          />
+          <form className='ui-yb-b' onSubmit={submit} noValidate>
+            <EntryField
+              label='帳號'
+              name='username'
+              autoComplete='username'
+              hint={NAME_HINT}
+              error={errors.username}
+            />
+            {errors.note && (
+              <Note kind='bad' title={errors.note.title}>
+                {errors.note.text}
+              </Note>
+            )}
+            <Btn kind='p' type='submit' wide busy={busy}>
+              完成註冊
+            </Btn>
+          </form>
+          <p className='ui-yb-l'>
+            不註冊了，<Act href='/login'>回登入</Act>
+          </p>
+        </>
+      )}
+    </EntryFrame>
   );
 }

@@ -36,14 +36,15 @@
   max-width: 44em;
 }
 .ui-aa-tip .ui-ok {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   font-weight: 600;
 }
 .ui-aa-tip .ui-ic {
   width: 16px;
   height: 16px;
+}
+.ui-aa-tip .ui-ok .ui-ic {
+  margin-right: 5px;
+  vertical-align: -3px;
 }
 .ui-aa-see {
   padding: 0;
@@ -132,6 +133,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.ui-savebar.ui-aa-pick.ui-on,
 .ui-app:has(td.ui-ck input:checked) .ui-savebar.ui-aa-pick {
   display: flex;
 }
@@ -227,7 +229,13 @@
 .ui-aa-all .ui-li {
   min-height: 52px;
 }
+/* 確認面板的第二段（外面已經是 p，不能再放 p） */
+.ui-aa-para {
+  display: block;
+  margin-top: 8px;
+}
 .ui-aa-all .ui-val {
+  text-wrap: balance;
   font-size: 0.875rem;
   white-space: normal;
   text-align: end;
@@ -241,7 +249,7 @@
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   gap: 10px;
 }
-.ui-aa-tiles :is(a, button) {
+.ui-aa-tiles :is(a, button, label) {
   position: relative;
   display: grid;
   justify-items: center;
@@ -255,15 +263,19 @@
 .ui-aa-tiles b {
   font-weight: 500;
 }
-.ui-aa-tiles :is(a, button).ui-on {
+.ui-aa-tiles label:has(input:focus-visible) {
+  outline: 3px solid var(--accentText);
+  outline-offset: 2px;
+}
+.ui-aa-tiles :is(a, button, label).ui-on {
   border-color: var(--accentText);
   background: var(--accentSoft);
   color: var(--onSoft);
 }
-.ui-aa-tiles :is(a, button).ui-on b {
+.ui-aa-tiles :is(a, button, label).ui-on b {
   font-weight: 700;
 }
-.ui-aa-tiles :is(a, button) > .ui-rd-o {
+.ui-aa-tiles :is(a, button, label) > .ui-rd-o {
   position: absolute;
   right: 6px;
   top: 6px;
@@ -314,6 +326,9 @@
 }
 .ui-aa-nb {
   display: inline-block;
+}
+.ui-aa-busy {
+  opacity: 0.55;
 }
 .ui-aa-who {
   display: inline-flex;
@@ -470,6 +485,12 @@
   }
   .ui-tbl td[data-l=''] .ui-aa-grip {
     margin-right: auto;
+  }
+  /* 勾選框看起來 20px，按得到的範圍是 44px */
+  .ui-aa-users td.ui-ck input::before {
+    content: '';
+    position: absolute;
+    inset: -12px;
   }
 }
 

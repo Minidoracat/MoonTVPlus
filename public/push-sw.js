@@ -250,3 +250,81 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+/* 離線頁：連不上網站時，改顯示事先存好的 /offline。
+ * 只存 /offline 這一頁和它自己的程式、樣式，每次換版存新的、刪掉舊的。
+ * 一般頁面照樣直接連網站，影片、圖片、/api/ 完全不經過這裡。
+ */
+const OFFLINE_PATH = '/offline';
+const OFFLINE_CACHE_PREFIX = 'offline-';
+
+async function saveOfflinePage(build) {
+  const name = OFFLINE_CACHE_PREFIX + build;
+  const cache = await caches.open(name);
+  // 頁面最後才放進去，有它就代表整份都存好了
+  if (!(await cache.match(OFFLINE_PATH))) {
+    // 不帶登入資料：存的是誰都看得到的那一份
+    const response = await fetch(OFFLINE_PATH, { credentials: 'omit', cache: 'no-store' });
+    if (!response.ok || response.redirected) return;
+    const html = await response.clone().text();
+    const files = html.match(/static\/(?:chunks|css|media)\/[^"'\\\s<>]+/g) || [];
+    await cache.addAll([...new Set(files)].map((file) => `/_next/${file}`));
+    await cache.put(OFFLINE_PATH, response);
+  }
+  const old = (await caches.keys()).filter(
+    (key) => key.startsWith(OFFLINE_CACHE_PREFIX) && key !== name
+  );
+  await Promise.all(old.map((key) => caches.delete(key)));
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'SAVE_OFFLINE_PAGE') return;
+  event.waitUntil(
+    saveOfflinePage(event.data.build).catch((error) => {
+      console.warn('[OfflineSW] save failed:', error);
+    })
+  );
+});
+
+async function openPage(request, url) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    const page = await caches.match(OFFLINE_PATH);
+    if (!page) throw error;
+    if (url.pathname === OFFLINE_PATH) return page;
+    // 用轉址而不是直接給內容：網址變成 /offline，下面才認得出哪些檔案是它要的
+    return Response.redirect(
+      `${OFFLINE_PATH}?from=${encodeURIComponent(url.pathname + url.search)}`
+    );
+  }
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate') {
+    if (
+      request.destination !== 'document' ||
+      url.pathname.startsWith('/api/') ||
+      url.pathname.startsWith(`${IDB_VIDEO_ROUTE_PREFIX}/`)
+    ) {
+      return;
+    }
+    event.respondWith(openPage(request, url));
+    return;
+  }
+
+  // 離線頁自己的程式和樣式；別的頁面要的同一個檔案不管
+  if (
+    url.pathname.startsWith('/_next/static/') &&
+    request.referrer &&
+    new URL(request.referrer).pathname === OFFLINE_PATH
+  ) {
+    event.respondWith(
+      caches.match(request, { ignoreVary: true }).then((saved) => saved || fetch(request))
+    );
+  }
+});

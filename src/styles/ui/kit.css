@@ -1493,6 +1493,11 @@ html.dark .ui-when-l {
   border-radius: 50%;
   border: 2px solid var(--edge);
 }
+/* 圓鈕本身只給讀屏軟體，鍵盤停在哪要畫在整列上 */
+.ui-opt:has(input:focus-visible) {
+  outline: 3px solid var(--accentText);
+  outline-offset: -3px;
+}
 .ui-opt .ui-rd-o .ui-ic {
   width: 16px;
   height: 16px;

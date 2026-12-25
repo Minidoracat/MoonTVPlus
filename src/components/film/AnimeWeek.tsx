@@ -18,6 +18,7 @@ import {
   type BangumiScheduleData,
   type BangumiScheduleDay,
   type BangumiScheduleItem,
+  bangumiNow,
   GetBangumiCalendarData,
   GetBangumiScheduleData,
 } from '@/lib/bangumi.client';
@@ -120,15 +121,19 @@ const shortDate = (date = '') => {
 };
 
 /** 播了沒。只知道哪天、不知道幾點的，當天不寫 */
-const airedText = (item: BangumiScheduleItem, day: number, today: number) => {
+const airedText = (
+  item: BangumiScheduleItem,
+  day: number,
+  today: number,
+  time?: string
+) => {
   let aired: boolean | undefined = day < today;
   if (item.airingAt !== undefined) aired = item.airingAt * 1000 <= Date.now();
   else if (day === today) {
-    const [hour, minute] = (item.time ?? '').split(':').map(Number);
     aired = undefined;
-    if (item.time) {
-      // 時刻表寫的是台北、北京時間（UTC+8）
-      const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    if (time) {
+      const [hour, minute] = time.split(':').map(Number);
+      const now = bangumiNow();
       aired =
         hour * 60 + minute <= now.getUTCHours() * 60 + now.getUTCMinutes();
     }
@@ -181,11 +186,11 @@ export function AnimeWeek({
     images?.grid ||
     images?.large;
 
-  const row = (item: BangumiScheduleItem, index?: number) => {
+  const row = (item: BangumiScheduleItem, index?: number, time?: string) => {
     const { aired, text } =
       index === undefined
         ? { aired: false, text: undefined }
-        : airedText(item, index, today);
+        : airedText(item, index, today, time);
     return (
       <Li
         key={item.id}
@@ -214,9 +219,9 @@ export function AnimeWeek({
     // 舊版回應沒有照天分好
     const unknown =
       entry.unknown ?? data.unknown.filter(({ weekday }) => weekday === index);
-    const slots = [
+    const slots: { time?: string; items: BangumiScheduleItem[] }[] = [
       ...entry.slots,
-      ...(unknown.length ? [{ time: '時間不定', items: unknown }] : []),
+      ...(unknown.length ? [{ items: unknown }] : []),
     ];
     const total = slots.reduce((sum, { items }) => sum + items.length, 0);
     return (
@@ -231,15 +236,19 @@ export function AnimeWeek({
         </h2>
         {total === 0 && <p className='ui-dim'>這天沒有</p>}
         {slots.map(({ time, items }) => (
-          <div key={time} className='ui-fa-slot'>
-            <b className='ui-num'>{time}</b>
-            <div>{items.map((item) => row(item, index))}</div>
+          <div key={time ?? ''} className='ui-fa-slot'>
+            <b className='ui-num'>{time ?? '時間不定'}</b>
+            <div>{items.map((item) => row(item, index, time))}</div>
           </div>
         ))}
       </section>
     );
   };
 
+  const film = opened && {
+    title: known(opened).title,
+    year: opened.air_date?.split('-')[0],
+  };
   return (
     <>
       <div className='ui-fa-week'>{data.days.map(column)}</div>
@@ -250,21 +259,19 @@ export function AnimeWeek({
           </div>
         </Sec>
       )}
-      {opened && (
+      {opened && film && (
         <LazyPanelBoundary>
           <DetailPanel
             isOpen
             onClose={() => setOpened(null)}
-            title={known(opened).title}
+            {...film}
             poster={cover(opened)}
             doubanId={known(opened).id}
             bangumiId={known(opened).id}
             isBangumi={Boolean(known(opened).id)}
+            isAnime
             type='tv'
-            year={opened.air_date?.split('-')[0]}
-            onPlay={() =>
-              goPlay(router, playHref({ title: known(opened).title }))
-            }
+            onPlay={() => goPlay(router, playHref(film))}
           />
         </LazyPanelBoundary>
       )}

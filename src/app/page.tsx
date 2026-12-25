@@ -14,6 +14,8 @@ import {
 
 import {
   type BangumiCalendarData,
+  BANGUMI_DAYS,
+  bangumiToday,
   GetBangumiCalendarData,
 } from '@/lib/bangumi.client';
 import { getDoubanCategories } from '@/lib/douban.client';
@@ -148,8 +150,6 @@ const loadUpcoming = async () =>
     (a.release_date || '9999').localeCompare(b.release_date || '9999')
   );
 
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 /** 首頁可以開關、換順序的每一排；代號存在使用者的設定裡，不能改 */
 const ROWS: Record<string, ReactNode> = {
   hotMovies: (
@@ -202,8 +202,9 @@ const ROWS: Record<string, ReactNode> = {
       load={GetBangumiCalendarData}
       cards={(week: BangumiCalendarData[]) =>
         (
-          week.find(({ weekday }) => weekday.en === DAYS[new Date().getDay()])
-            ?.items ?? []
+          week.find(
+            ({ weekday }) => weekday.en === BANGUMI_DAYS[bangumiToday()]
+          )?.items ?? []
         )
           .filter((item) => item.images)
           .map((item) => (

@@ -114,6 +114,15 @@ export interface BangumiScheduleData {
   online?: BangumiScheduleItem[];
 }
 
+/** 更新表的星期，週一在前 */
+export const BANGUMI_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** 更新表照台北時間（UTC+8）排，不看這台裝置在哪個時區；讀的時候用 getUTC 開頭的 */
+export const bangumiNow = () => new Date(Date.now() + 8 * 60 * 60 * 1000);
+
+/** 今天在 BANGUMI_DAYS 排第幾個 */
+export const bangumiToday = () => (bangumiNow().getUTCDay() + 6) % 7;
+
 const BANGUMI_OFFICIAL_BASE_URL = 'https://api.bgm.tv';
 const SERVER_PROXY_BASE_URL = '/api/bangumi';
 

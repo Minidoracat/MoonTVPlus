@@ -12,7 +12,11 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
-import { GetBangumiCalendarData } from '@/lib/bangumi.client';
+import {
+  BANGUMI_DAYS as DAYS,
+  bangumiToday,
+  GetBangumiCalendarData,
+} from '@/lib/bangumi.client';
 import {
   getDoubanCategories,
   getDoubanList,
@@ -106,7 +110,6 @@ const MOVIE_LISTS: Record<string, string> = {
   rare: '冷门佳片',
 };
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SIZE = 25;
 
 type FilmPage = DoubanResult & Partial<NetflixTop10Result>;
@@ -126,7 +129,8 @@ interface Films {
 /** 片單。key 換了就重來，more() 接著載下一頁；paged 是 false 就只有一頁 */
 const useFilms = (
   key: string,
-  load: ((page: number) => Promise<FilmPage>) | null,
+  /** stale()：等的時候換了條件或離開，這份回應不要了 */
+  load: ((page: number, stale: () => boolean) => Promise<FilmPage>) | null,
   paged: boolean
 ) => {
   const fresh: Films = {
@@ -140,21 +144,25 @@ const useFilms = (
   const [films, setFilms] = useState(fresh);
   const latest = useRef({ key, load, fresh, paged });
   latest.current = { key, load, fresh, paged };
+  /** 第幾次重來。換到別的條件又換回來，key 一樣，也要認得出是上一次的 */
+  const turn = useRef(0);
 
   const run = useCallback(async (page: number) => {
     const now = latest.current;
     if (!now.load) return;
+    if (!page) turn.current += 1;
+    const mine = turn.current;
+    const stale = () => turn.current !== mine;
     setFilms((old) => (page ? { ...old, busy: true, failed: false } : now.fresh));
     let next: Partial<Films> = { failed: true };
     try {
-      const last = await now.load(page);
+      const last = await now.load(page, stale);
       if (last.code !== 200) throw new Error(last.message);
       next = { page, last, more: now.paged && last.list.length > 0 };
     } catch (error) {
       console.error('讀不到片單:', error);
     }
-    // 等的時候換了條件，這份就不要了
-    if (latest.current.key !== now.key) return;
+    if (stale()) return;
     setFilms(({ items }) => ({
       ...now.fresh,
       page,
@@ -167,6 +175,9 @@ const useFilms = (
   const ready = Boolean(load);
   useEffect(() => {
     if (ready) void run(0);
+    return () => {
+      turn.current += 1;
+    };
   }, [key, ready, run]);
 
   const now = films.key === key ? films : fresh;
@@ -260,10 +271,15 @@ function Category() {
   // 今天星期幾、站長排的片單，要到瀏覽器裡才知道
   const [client, setClient] = useState<{ today: number; custom: Category[] }>();
   useEffect(() => {
-    setClient({
-      today: (new Date().getDay() + 6) % 7,
-      custom: window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES ?? [],
-    });
+    const look = () =>
+      setClient({
+        today: bangumiToday(),
+        custom: window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES ?? [],
+      });
+    look();
+    // 放到隔天再看，「今天」要跟著換
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
   }, []);
   const [filtering, setFiltering] = useState(false);
   const [chart, setChart] = useState<Partial<NetflixTop10Result>>({});
@@ -330,9 +346,17 @@ function Category() {
   const askedDay = DAYS.indexOf(params.get('day') ?? '');
   const day = askedDay < 0 ? today : askedDay;
 
-  const load = async (page: number): Promise<FilmPage> => {
+  const listed = kind === 'custom' ? custom[Number(view)] : undefined;
+  const shape =
+    kind === 'movie' || view === 'film' || listed?.type === 'movie'
+      ? 'movie'
+      : 'tv';
+
+  const load = async (
+    page: number,
+    stale: () => boolean
+  ): Promise<FilmPage> => {
     const paging = { pageLimit: SIZE, pageStart: page * SIZE };
-    const shape = kind === 'movie' || view === 'film' ? 'movie' : 'tv';
     if (view === 'day') return loadDay(DAYS[day]);
     if (view === 'tmdb') {
       return fetchTMDBHot({ kind: shape, window: span, ...paging });
@@ -343,6 +367,7 @@ function Category() {
         kind: shape === 'tv' ? 'tv' : 'films',
         week,
       });
+      if (stale()) return result;
       setChart((old) => ({
         weeks: result.weeks.length ? result.weeks : old.weeks,
         regions: result.regions?.length ? result.regions : old.regions,
@@ -362,9 +387,8 @@ function Category() {
         ...paging,
       });
     }
-    if (kind === 'custom') {
-      const { query, type: listType } = custom[Number(view)];
-      return getDoubanList({ tag: query, type: listType, ...paging });
+    if (listed) {
+      return getDoubanList({ tag: listed.query, type: shape, ...paging });
     }
     if (view === whole) {
       const anime = kind === 'anime';
@@ -372,9 +396,10 @@ function Category() {
         kind: shape,
         category: anime ? '动画' : picks.genre ?? 'all',
         label: (anime && picks.genre) || 'all',
-        format: { tv: '电视剧', show: '综艺', series: '电视剧' }[
-          anime ? view : kind
-        ],
+        format:
+          { tv: '电视剧', show: '综艺', series: '电视剧' }[
+            anime ? view : kind
+          ] ?? '',
         region: picks.region ?? 'all',
         year: picks.year ?? 'all',
         platform: picks.platform ?? 'all',
@@ -508,7 +533,7 @@ function Category() {
               rate={item.rate}
               year={item.year}
               // 電影一定要對到電影；劇集在來源那邊標得亂，不限
-              type={kind === 'movie' ? 'movie' : tmdbCard ? 'tv' : ''}
+              type={shape === 'movie' ? 'movie' : tmdbCard ? 'tv' : ''}
               isBangumi={view === 'day'}
               isAnime={kind === 'anime'}
             />

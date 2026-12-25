@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import {
   type BangumiCalendarData,
+  bangumiToday,
   GetBangumiCalendarData,
 } from '@/lib/bangumi.client';
 
@@ -55,7 +56,7 @@ export default function TVAnimePage() {
     GetBangumiCalendarData().then(setCalendar, () => setCalendar(false));
   }, []);
   useEffect(() => {
-    setToday(DAYS[(new Date().getDay() + 6) % 7][0]);
+    setToday(DAYS[bangumiToday()][0]);
     load();
   }, [load]);
 

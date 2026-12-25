@@ -104,4 +104,23 @@ describe('AI 回答', () => {
     expect(chatProblem('无权限使用 AI 问片功能').retry).toBe(false);
     expect(chatProblem('timeout').title).toBe('等太久沒有回應');
   });
+
+  it('服務回一整包 JSON 時，只說看得懂的部分；模型下架就說該找誰', () => {
+    const from = (error: string) =>
+      chatProblem(`AI agent 请求失败: OpenAI API error: ${error}`);
+    for (const gone of [
+      '400 Bad Request {"error":{"message":"unknown provider for model gpt-5.4-mini","type":"invalid_request_error","code":"model_not_',
+      '404 Not Found {"error":{"message":"The model `gpt-9` does not exist or you do not have access to it."',
+      '404 Not Found {"type":"error","error":{"type":"not_found_error","message":"model: claude-9"}}',
+    ]) {
+      expect(from(gone).title).toBe('AI 的模型不能用了');
+      expect(from(gone).text).toContain('請站長');
+    }
+    const busy = from('429 {"error":{"message":"Rate limit reached","type":"x"}}');
+    expect(busy.text).toMatch(/服務回的訊息：Rate limit reached$/);
+    // 伺服器只留前 200 字，JSON 可能斷在句子中間
+    expect(from('500 {"error":{"message":"Something bro').text).toMatch(
+      /服務回的訊息：Something bro$/
+    );
+  });
 });

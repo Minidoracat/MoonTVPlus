@@ -84,6 +84,19 @@ export interface ChatProblem {
   retry: boolean;
 }
 
+/** 服務說沒有這個模型：打錯字或下架，各家說法不同 */
+export const modelGone = (reason: string) =>
+  /not_found|unknown provider for model|model.{0,80}not (exist|found)/i.test(
+    reason
+  );
+
+/** 服務多半回一整包 JSON，看得懂的只有 message 那一句 */
+const said = (reason: string) =>
+  (/"message"\s*:\s*"((?:\\.|[^"\\])+)/.exec(reason)?.[1] ?? reason).slice(
+    0,
+    160
+  );
+
 /** 沒答完的原因，寫成發生什麼、可以怎麼做 */
 export const chatProblem = (reason = ''): ChatProblem => {
   if (reason === 'stopped') {
@@ -135,10 +148,17 @@ export const chatProblem = (reason = ''): ChatProblem => {
       retry: true,
     };
   }
+  if (modelGone(reason)) {
+    return {
+      title: 'AI 的模型不能用了',
+      text: '後台填的模型找不到，多半是服務把它下架了。請站長到後台的「AI 問片」換一個，你的問題還在。',
+      retry: true,
+    };
+  }
   return {
     title: '這次沒有答完',
     text: reason
-      ? `AI 的服務出了問題，你的問題還在。服務回的訊息：${reason.slice(0, 160)}`
+      ? `AI 的服務出了問題，你的問題還在。服務回的訊息：${said(reason)}`
       : 'AI 沒有回任何內容，你的問題還在。',
     retry: true,
   };

@@ -63,6 +63,12 @@ test('錯誤訊息裡的金鑰不會傳回畫面', async () => {
   expect(JSON.stringify(body)).not.toContain(KEY);
 });
 
+test('模型下架時說是模型名稱，不管服務回哪個代碼', async () => {
+  reply(400, { error: { message: 'unknown provider for model m' } });
+  const { body } = await run({ BaseURL: 'https://a.example/v1' });
+  expect(body.error).toContain('模型名稱');
+});
+
 test('有回應但不是 AI 服務，不能算連上', async () => {
   reply(200, { hello: 'world' });
   const { status } = await run({ BaseURL: 'https://a.example' });

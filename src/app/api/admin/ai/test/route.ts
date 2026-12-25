@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { modelGone } from '@/lib/ai-chat';
 import type { NewProtocol } from '@/lib/ai-tool-agent';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -83,7 +84,7 @@ export async function POST(request: NextRequest) {
     }
     if (response.status === 401 || response.status === 403) {
       error = '服務不接受這組金鑰';
-    } else if (response.status === 404) {
+    } else if (response.status === 404 || modelGone(JSON.stringify(data))) {
       error = '找不到這個網址或模型，檢查網址結尾和模型名稱';
     } else if (response.status === 429) {
       error = '服務說用太多次，或額度用完了';

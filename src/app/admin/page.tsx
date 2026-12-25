@@ -5607,15 +5607,15 @@ const AIConfigComponent = ({
     <>
       <AIModelFields
         hint='官方的填 https://api.openai.com/v1'
-        url='https://api.example.com/v1'
-        model='gpt-4o-mini'
+        url={draft.custom.url || 'https://api.example.com/v1'}
+        model={draft.custom.model || 'gpt-4o-mini'}
         value={draft.openai}
         onChange={(openai) => set({ openai })}
       />
       {draft.custom.key &&
         !(draft.openai.key && draft.openai.url && draft.openai.model) && (
           <p className='ui-dim'>
-            沒填的格子，會用「先查好再回答」填的那一組。
+            沒填的格子，會用「先查好再回答」填的那一組，也就是現在灰色字寫的。
           </p>
         )}
     </>

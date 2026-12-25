@@ -1,0 +1,60 @@
+import { useMemo, useSyncExternalStore } from 'react';
+
+import { type Film, filmRef } from '@/lib/film';
+
+/** 使用者自己換成正確的那部片，只存在這台裝置 */
+export interface TitleFix {
+  tmdbId?: number;
+  doubanId?: number | string;
+  title?: string;
+  posterPath?: string | null;
+  releaseDate?: string;
+  overview?: string;
+  voteAverage?: number;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  seasonName?: string;
+}
+
+const CHANGED = 'titleFixUpdated';
+/** 最早只有小雅能改，播放頁也讀這個鍵，所以名字不換 */
+const PREFIX = 'xiaoya_correction_';
+
+const subscribe = (onChange: () => void) => {
+  window.addEventListener(CHANGED, onChange);
+  return () => window.removeEventListener(CHANGED, onChange);
+};
+
+/** 這部片的代號：來源_編號，什麼編號都沒有就用片名 */
+export const fixKey = (film: Film) => {
+  const ref = filmRef(film);
+  return ref ? `${ref.source}_${ref.id}` : `title_${film.title}`;
+};
+
+export const saveTitleFix = (videoKey: string, fix: TitleFix | null) => {
+  if (fix) {
+    localStorage.setItem(
+      PREFIX + videoKey,
+      JSON.stringify({ ...fix, correctedAt: Date.now() })
+    );
+  } else {
+    localStorage.removeItem(PREFIX + videoKey);
+  }
+  window.dispatchEvent(new Event(CHANGED));
+};
+
+export const useTitleFix = (videoKey: string) => {
+  const saved = useSyncExternalStore(
+    subscribe,
+    () => localStorage.getItem(PREFIX + videoKey),
+    () => null
+  );
+  return useMemo(() => {
+    try {
+      return saved ? (JSON.parse(saved) as TitleFix) : null;
+    } catch {
+      // 存壞的當成沒改過
+      return null;
+    }
+  }, [saved]);
+};

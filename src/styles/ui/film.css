@@ -63,10 +63,22 @@
     transform: rotate(360deg);
   }
 }
+/* 清單可能很長，捲到一半就要看得到「回到最上面」 */
 .ui-fa-up {
+  position: sticky;
+  bottom: calc(66px + var(--dock-h, 0px) + env(safe-area-inset-bottom));
+  z-index: 15;
   display: flex;
   justify-content: center;
-  padding-top: 10px;
+  margin-top: 16px;
+  pointer-events: none;
+}
+.ui-fa-up .ui-btn {
+  pointer-events: auto;
+  box-shadow: var(--shadow);
+}
+.ui-fa-bar {
+  display: none;
 }
 .ui-fa-p {
   margin-bottom: 14px;
@@ -78,6 +90,11 @@
 .ui-fa-day .ui-tabs {
   gap: 0;
   padding: 4px 0;
+}
+@media (min-width: 360px) {
+  .ui-fa-day .ui-tabs {
+    gap: 4px;
+  }
 }
 .ui-fa-day .ui-tabs :is(a, button) {
   flex: 1;
@@ -121,6 +138,11 @@
 .ui-fa-w .ui-im {
   width: 48px;
   flex: none;
+}
+.ui-fa-w small > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
 }
 .ui-fa-g {
   margin-bottom: 18px;
@@ -200,6 +222,7 @@
   height: 20px;
 }
 .ui-fa-rc button {
+  flex: none;
   width: 48px;
   height: 48px;
   display: grid;
@@ -219,12 +242,15 @@
 .ui-fa-3 .ui-btn {
   padding: 0 6px;
 }
+.ui-fa-s [role='search'] {
+  position: relative;
+}
 .ui-fa-sug {
-  position: fixed;
+  position: absolute;
   z-index: 45;
-  left: 16px;
-  right: 16px;
-  top: 118px;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
@@ -233,6 +259,7 @@
 }
 .ui-fa-sug :is(a, button) {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 12px;
   min-height: 50px;
@@ -305,7 +332,7 @@
   width: 34px;
   height: 34px;
   color: var(--ink2);
-  margin-bottom: 8px;
+  margin: 0 auto 8px;
 }
 .ui-fa-no h2 {
   font-size: 1.25rem;
@@ -321,6 +348,12 @@
 }
 .ui-fa-step:first-child {
   border-top: 0;
+}
+.ui-fa-steps:empty {
+  display: none;
+}
+.ui-fa-s .ui-note {
+  margin-block: 16px;
 }
 .ui-fa-step > .ui-ic {
   color: var(--ink2);
@@ -376,6 +409,20 @@
   flex: none;
   color: var(--accentText);
 }
+.ui-fa-fs {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 18px 14px;
+}
+.ui-fa-fs .ui-sk {
+  width: 72%;
+  height: 16px;
+  border-radius: 6px;
+}
+.ui-fa-fs .ui-sk + .ui-sk {
+  width: 40%;
+}
 .ui-fa-file .ui-im {
   flex: none;
   width: 72px;
@@ -401,19 +448,25 @@
   display: block;
   overflow-wrap: anywhere;
 }
+.ui-fa-ft .ui-badge {
+  white-space: normal;
+}
 .ui-fa-ft small {
   display: block;
   color: var(--ink2);
   font-size: 0.875rem;
   margin: 2px 0 6px;
 }
-.ui-fa-s .ui-sec-h {
+.ui-fa-s .ui-sec-h,
+.ui-sec-h:has(> .ui-fa-ck) {
   flex-wrap: wrap;
 }
-.ui-fa-s .ui-sec-h h2 {
-  white-space: nowrap;
+/* 網盤名稱不縮：放不下時，檢查進度換到下一行 */
+.ui-sec-h:has(> .ui-fa-ck) h2 {
+  flex: 1 0 auto;
 }
 .ui-fa-ck {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -423,13 +476,188 @@
   font-size: 0.875rem;
   text-align: right;
 }
+/* 影片卡：整張可以按，右上的「更多」滑過去或用鍵盤才出現 */
+.ui-fa-vc {
+  position: relative;
+  touch-action: manipulation;
+}
+.ui-fa-vk {
+  display: block;
+  width: 100%;
+  text-align: start;
+}
+.ui-fa-vk small span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ui-btn.ui-fa-vm {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+}
+.ui-fa-vk:focus-visible + .ui-fa-vm,
+.ui-btn.ui-fa-vm:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  .ui-fa-vc:hover .ui-fa-vm {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ui-fa-vc:hover :is(.mtv-rate, .ui-fa-rb) {
+    visibility: hidden;
+  }
+}
+/* 長按要開選單，不能變成選字或系統的圖片選單 */
+@media (hover: none) {
+  .ui-fa-vc {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+.ui-fa-rb {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 17px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ui-fa-bk {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface2);
+  color: var(--ink2);
+}
+.ui-fa-bk .ui-ic {
+  width: 34%;
+  height: auto;
+}
+.ui-fa-lv .ui-im img {
+  object-fit: contain;
+}
+.ui-fa-hf .ui-li-i .ui-ic {
+  fill: currentColor;
+}
 .ui-fa-wide {
   width: 100%;
   margin-top: 14px;
 }
+/* 名字有的一行有的兩行，都從頭像下面開始排 */
+.ui-ps {
+  align-content: start;
+}
+/* 人像照是直的，裁成跟沒照片時一樣的圓 */
+.ui-ps .ui-av img {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top;
+}
+.ui-fa-cs .ui-sk {
+  width: 76px;
+}
+.ui-fa-cs .ui-sk .ui-im {
+  width: 60px;
+  margin-inline: auto;
+  border-radius: 50%;
+}
+/* 詳情疊在原頁上：手機整頁，電腦是中間的大面板，播放頁是右邊的窄欄 */
+.ui-sheet.ui-fa-sheet,
+.ui-sheet.ui-fa-lb {
+  inset: 0;
+  max-height: none;
+  border-radius: 0;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+}
+.ui-fa-sheet .ui-sh-b {
+  flex: 1;
+}
+.ui-fa-lb .ui-sh-b {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 env(safe-area-inset-bottom);
+  overflow: hidden;
+}
+.ui-fa-lb-r {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.ui-fa-lb-r::-webkit-scrollbar {
+  display: none;
+}
+.ui-fa-lb-s {
+  position: relative;
+  flex: 0 0 100%;
+  display: grid;
+  place-items: center;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+.ui-fa-lb-s img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ui-fa-lb-s p,
+.ui-fa-lb-s[data-bad] img {
+  display: none;
+}
+.ui-fa-lb-s[data-bad] p {
+  display: block;
+}
+.ui-fa-lb-n {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 14px 16px;
+}
+.ui-fa-lb-n .ui-btn:last-child {
+  flex-direction: row-reverse;
+}
+.ui-fa-fd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+/* 這一頁的主按鈕是下面的「換成這一部」 */
+.ui-fa-fd .ui-sb .ui-btn {
+  border-color: var(--edge);
+  background: var(--surface);
+  color: var(--ink);
+}
 .ui-fa-dt {
   display: grid;
-  grid-template-columns: 124px 1fr;
+  grid-template-columns: 124px minmax(0, 1fr);
   gap: 14px 16px;
   grid-template-areas: 'po hd' 'ac ac' 'in in' 'mn mn' 'rs rs' 'fx fx';
 }
@@ -443,9 +671,10 @@
   display: grid;
   gap: 4px;
 }
-.ui-fa-hd h1 {
+.ui-fa-hd h2 {
   font-size: 1.5rem;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .ui-fa-hd p {
   font-size: 0.9375rem;
@@ -473,6 +702,9 @@
   display: grid;
   gap: 12px;
 }
+.ui-fa-go:empty {
+  display: none;
+}
 .ui-fa-go .ui-btn {
   width: 100%;
   min-height: 50px;
@@ -491,6 +723,9 @@
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+.ui-fa-tw > :only-child {
+  grid-column: 1/-1;
+}
 .ui-fa-soon {
   display: flex;
   align-items: center;
@@ -506,6 +741,7 @@
 }
 .ui-fa-in > p:first-child:not(.ui-fa-end) {
   line-height: 1.75;
+  white-space: pre-line;
 }
 .ui-fa-in .ui-fa-end {
   justify-content: flex-start;
@@ -552,6 +788,7 @@
   margin-bottom: 12px;
 }
 .ui-fa-ln .ui-sk,
+.ui-fa-fs .ui-sk,
 .ui-fa-hs .ui-sk {
   display: block;
   background: var(--surface2);
@@ -587,6 +824,29 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-size: 0.875rem;
+}
+.ui-fa-ek {
+  display: block;
+}
+/* 介紹先收成三行，按文字展開 */
+.ui-fa-et {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding-top: 4px;
+  text-align: start;
+}
+.ui-fa-et[aria-expanded='true'] .ui-fa-ds {
+  display: block;
+}
+.ui-fa-sn {
+  margin-bottom: 14px;
+  color: var(--ink2);
+  font-size: 0.9375rem;
+}
+.ui-fa-gt {
+  margin-bottom: 8px;
+  font-size: 1rem;
 }
 .ui-fa-old {
   flex: none;
@@ -639,15 +899,6 @@
   display: grid;
   gap: 14px;
 }
-.ui-fa-ta textarea {
-  width: 100%;
-  font: inherit;
-  color: var(--ink);
-  background: var(--bg);
-  border: 1px solid var(--edge);
-  border-radius: var(--r-ctl);
-  padding: 10px 12px;
-}
 @media (min-width: 900px) {
   .ui-fa-z .ui-zone {
     padding-right: 36px;
@@ -661,12 +912,6 @@
     gap: 10px;
     margin-bottom: 22px;
   }
-  .ui-fa-f:has(+ .ui-fa-on) {
-    margin-bottom: 10px;
-  }
-  .ui-fa-on .ui-btn.ui-only-d {
-    display: inline-flex;
-  }
   .ui-fa-f .ui-chip,
   .ui-fa-on .ui-chip {
     min-height: 40px;
@@ -677,6 +922,15 @@
   .ui-fa-sb {
     padding: 20px 36px 4px;
     max-width: 812px;
+  }
+  .ui-fa-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .ui-fa-up {
+    bottom: 24px;
   }
   .ui-fa-88 {
     max-width: 880px;
@@ -738,12 +992,6 @@
   }
   .ui-fa-3 .ui-btn {
     padding: 0 14px;
-  }
-  .ui-fa-sug {
-    left: 268px;
-    right: auto;
-    top: 142px;
-    width: 666px;
   }
   .ui-fa-rcs {
     max-width: 880px;
@@ -813,7 +1061,27 @@
     grid-template-areas: 'po hd' 'po ac' 'po in' 'fx mn' 'rs rs';
     grid-template-rows: auto auto 1fr auto auto;
   }
-  .ui-fa-hd h1 {
+  .ui-sheet.ui-fa-sheet {
+    inset: 50% auto auto 50%;
+    width: min(1120px, 94vw);
+    height: 90dvh;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sheet);
+  }
+  .ui-fa-mn .ui-rail[role='status'] > .ui-rc {
+    width: calc(25% - 14px);
+  }
+  .ui-fa-sheet .ui-sh-b {
+    padding: 6px 28px 32px;
+  }
+  .ui-fa-sheet .ui-sh-h {
+    padding: 14px 16px 8px 28px;
+  }
+  .ui-sheet.ui-fa-lb {
+    translate: none;
+    width: auto;
+  }
+  .ui-fa-hd h2 {
     font-size: 2.125rem;
   }
   .ui-fa-hd {
@@ -874,6 +1142,39 @@
   .ui-fa-form .ui-fa-ta,
   .ui-fa-form details {
     grid-column: 1/-1;
+  }
+  .ui-scrim:has(+ .ui-fa-drawer) {
+    background: none;
+  }
+  .ui-sheet.ui-fa-drawer {
+    inset: 0 0 0 auto;
+    translate: none;
+    width: 400px;
+    height: auto;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+  }
+  .ui-fa-drawer .ui-sh-b {
+    padding-inline: 18px;
+  }
+  .ui-fa-drawer .ui-fa-dt {
+    grid-template-columns: 112px minmax(0, 1fr);
+    grid-template-areas: 'po hd' 'ac ac' 'in in' 'mn mn' 'rs rs' 'fx fx';
+    grid-template-rows: none;
+    gap: 14px 16px;
+  }
+  .ui-fa-drawer .ui-fa-hd {
+    align-self: center;
+  }
+  .ui-fa-drawer .ui-fa-hd h2 {
+    font-size: 1.375rem;
+  }
+  .ui-fa-drawer .ui-fa-eps {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ui-fa-drawer .ui-rail > .ui-rc,
+  .ui-fa-drawer .ui-fa-mn .ui-rail > .ui-rc {
+    width: 196px;
   }
 }
 
@@ -978,6 +1279,16 @@
 .ui-fb .ui-fb-c {
   margin-bottom: 14px;
 }
+/* 右邊是「來源」按鈕的標題：最窄的手機放不下時按鈕換到下一行，字不斷開 */
+.ui-fb .ui-sec-h:has(> .ui-sel) {
+  flex-wrap: wrap;
+}
+.ui-fb .ui-sec-h:has(> .ui-sel) h2 {
+  min-width: max-content;
+}
+.ui-fb .ui-sec-h:has(> .ui-sel) + .ui-grid {
+  margin-top: 10px;
+}
 .ui-fb .ui-note .ui-btn .ui-ic {
   color: inherit;
   margin: 0;
@@ -1020,6 +1331,14 @@
 .ui-fb-ic > .ui-ic {
   width: 28px;
   height: 28px;
+}
+/* 台標多半是透明底的橫圖：整張放得下，底下的圖示不要透出來 */
+.ui-fb-lg .ui-im img {
+  object-fit: contain;
+  padding: 12%;
+}
+.ui-fb-lg .ui-im:has(img:not([data-bad])) .ui-im-i {
+  display: none;
 }
 .ui-fb-gp {
   padding-block: 4px 12px;
@@ -1065,6 +1384,10 @@
 }
 .ui-fb-f .ui-sel {
   flex: 1 0 auto;
+}
+.ui-fb-f .ui-sel .ui-ic:last-of-type,
+.ui-fb-f2 .ui-sel .ui-ic:last-of-type {
+  margin-left: auto;
 }
 .ui-fb-sl {
   display: none;
@@ -1175,6 +1498,7 @@
 }
 .ui-fb-w0 {
   margin: 4px 0 18px;
+  scroll-margin-top: 12px;
 }
 .ui-fb-sum {
   font-size: 0.875rem;
@@ -1205,6 +1529,26 @@
 }
 .ui-fb-f2 .ui-sel {
   width: 100%;
+}
+/* 影片檔名常常是一長串沒有空格的字 */
+.ui-fb .ui-li-t,
+.ui-fb-file {
+  overflow-wrap: anywhere;
+}
+/* 一列有兩顆按鈕：手機上下排，片名才放得下 */
+.ui-fb-as {
+  display: grid;
+  gap: 4px;
+  flex: none;
+}
+.ui-fb-by {
+  justify-content: center;
+}
+/* 沒找到時主要按鈕是「求這個片名」，搜尋框的退成一般按鈕 */
+.ui-fb-sq .ui-sb .ui-btn {
+  background: var(--surface);
+  border-color: var(--edge);
+  color: var(--ink);
 }
 @media (max-width: 359px) {
   .ui-fb .ui-zr .ui-btn .ui-ic,
@@ -1303,7 +1647,16 @@
     gap: 14px;
   }
   .ui-fb-cats .ui-seg {
-    width: 360px;
+    justify-self: start;
+    min-width: min(360px, 100%);
+  }
+  /* 來源很多時清單自己捲，「測試速度」一直看得到 */
+  .ui-fb-sl {
+    max-height: max(320px, calc(100dvh - 190px));
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .ui-fb-sl > .ui-list {
+    overflow-y: auto;
   }
   .ui-fb-f .ui-sel {
     flex: none;
@@ -1337,6 +1690,10 @@
   }
   .ui-fb-set {
     max-width: 760px;
+  }
+  .ui-fb-as {
+    display: flex;
+    flex-direction: row-reverse;
   }
   .ui-fb-dl > .ui-stack {
     grid-template-columns: repeat(2, minmax(0, 1fr));

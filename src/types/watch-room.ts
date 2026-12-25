@@ -10,7 +10,7 @@ export interface Room {
   roomType: RoomType;
   ownerId: string;
   ownerName: string;
-  ownerToken?: string; // 房主令牌，用于重连时验证身份；只在開房回應裡有，之後同上
+  ownerToken?: string; // 房主令牌，用于重连时验证身份；只在開房、換裝置的回應裡有，之後同上
   memberCount: number;
   currentState: PlayState | LiveState | ScreenState | MusicSyncState | null;
   createdAt: number;
@@ -149,6 +149,7 @@ export interface ClientToServerEvents {
     password?: string;
     userName: string;
     ownerToken?: string; // 房主令牌，用于重连时恢复房主身份
+    takeover?: boolean; // 換到這台裝置繼續：憑證會換一把，原本那台變成一般成員
   }, callback: (response: { success: boolean; room?: Room; members?: Member[]; error?: string }) => void) => void;
 
   'room:leave': () => void;

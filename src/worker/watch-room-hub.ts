@@ -43,6 +43,8 @@ const EMPTY_ROOM_GRACE_MS = 30_000; // 空房间保留多久
 
 interface HubRoom extends Room {
   ownerToken: string;
+  /** 換到另一台裝置以後作廢的憑證 */
+  pastOwnerTokens: string[];
   lastOwnerHeartbeat: number;
 }
 
@@ -50,16 +52,17 @@ interface HubRoom extends Room {
 function publicRoom({
   password: _password,
   ownerToken: _token,
+  pastOwnerTokens: _past,
   lastOwnerHeartbeat: _beat,
   ...room
 }: HubRoom): Room {
   return room;
 }
 
-/** 轉給房員的播放狀態：影片和頻道網址可能帶訂閱帳密，房員用來源與編號自己開；「平台:房間號」不是網址，要留。和 server.js 同一份規則 */
+/** 轉給房員的播放狀態：影片和頻道網址可能帶訂閱帳密，房員用來源與編號自己開；頻道只留「平台:房間號」。和 server.js 同一份規則 */
 function sharedState(state: unknown): Room['currentState'] {
   const shared = { ...(state as LiveState), url: undefined };
-  if (typeof shared.channelUrl === 'string' && shared.channelUrl.includes('://')) shared.channelUrl = '';
+  if (typeof shared.channelUrl === 'string' && !/^\w+:[\w.-]+$/.test(shared.channelUrl)) shared.channelUrl = '';
   return shared;
 }
 
@@ -80,6 +83,7 @@ interface ClientJoinData {
   password?: string;
   userName: string;
   ownerToken?: string;
+  takeover?: boolean;
 }
 
 interface ClientCreateData {
@@ -186,7 +190,7 @@ export class WatchRoomHub {
       return;
     }
     if (packet.type === SIO_DISCONNECT) {
-      this.handleLeaveRoom(socketId, true);
+      this.handleLeaveRoom(socketId, false);
       return;
     }
     if (packet.type === SIO_EVENT) {
@@ -233,6 +237,7 @@ export class WatchRoomHub {
       case 'room:create': {
         const data = (args[0] || {}) as ClientCreateData;
         const roomId = generateRoomId();
+        this.handleLeaveRoom(socketId, true); // 一次只能在一間房
         const room: HubRoom = {
           id: roomId,
           name: data.name,
@@ -244,6 +249,7 @@ export class WatchRoomHub {
           ownerId: socketId,
           ownerName: data.userName,
           ownerToken: crypto.randomUUID(), // 不能和公開的房號用同一個亂數，會被推算出來
+          pastOwnerTokens: [],
           memberCount: 1,
           currentState: null,
           createdAt: Date.now(),
@@ -281,16 +287,24 @@ export class WatchRoomHub {
         }
 
         // 房主凭 ownerToken 重连：接管房主身份
-        let isOwner = false;
-        if (data.ownerToken && data.ownerToken === room.ownerToken) {
-          isOwner = true;
-          room.ownerId = socketId;
-          room.lastOwnerHeartbeat = Date.now();
-        }
-        // 房主本人走邀请链接（没带令牌）：拒绝，避免以房员身份进来
-        if (!isOwner && data.userName && data.userName === room.ownerName) {
+        const isOwner = Boolean(data.ownerToken) && data.ownerToken === room.ownerToken;
+        // 房主本人走邀请链接（没带令牌）：拒绝，避免以房员身份进来。房主換到另一台裝置後，原本那台是一般成員
+        if (
+          !isOwner &&
+          !room.pastOwnerTokens.includes(data.ownerToken || '') &&
+          data.userName &&
+          data.userName === room.ownerName
+        ) {
           ack({ success: false, error: '你是该房间房主，无法通过邀请链接加入' });
           return;
+        }
+
+        // 一次只能在一間房。前面都過了才離開原本的，加入不成的人還留在原本那間
+        if (info && info.roomId !== data.roomId) this.handleLeaveRoom(socketId, true);
+
+        if (isOwner) {
+          room.ownerId = socketId;
+          room.lastOwnerHeartbeat = Date.now();
         }
 
         // 有人回来，取消空房间的延迟删除
@@ -303,6 +317,26 @@ export class WatchRoomHub {
           lastHeartbeat: Date.now(),
         };
         const roomMembers = this.members.get(data.roomId);
+        // 換到這台裝置繼續：換一把憑證，原本那台變成一般成員，它離開不會關房，斷線重連也不會把房主搶回去
+        let ownerToken: string | undefined;
+        if (isOwner && data.takeover) {
+          ownerToken = crypto.randomUUID();
+          room.pastOwnerTokens.push(room.ownerToken);
+          room.ownerToken = ownerToken;
+          this.socketToRoom.forEach((other, id) => {
+            if (other.roomId !== data.roomId || !other.isOwner || id === socketId) return;
+            other.isOwner = false;
+            const past: Member = {
+              id,
+              name: other.userName,
+              isOwner: false,
+              lastHeartbeat: Date.now(),
+            };
+            roomMembers?.set(id, past);
+            this.toRoom(data.roomId, 'room:member-joined', [past]);
+          });
+        }
+
         if (roomMembers) {
           if (isOwner) {
             // 快照后再删，避免边遍历边改 Map
@@ -326,7 +360,7 @@ export class WatchRoomHub {
         this.toRoom(data.roomId, 'room:member-joined', [member], socketId);
         ack({
           success: true,
-          room: publicRoom(room),
+          room: { ...publicRoom(room), ownerToken },
           members: Array.from(roomMembers?.values() || []),
         });
         break;
@@ -478,13 +512,14 @@ export class WatchRoomHub {
       }
 
       case 'chat:message': {
-        if (!info) return;
-        const data = (args[0] || {}) as { content: string; type: 'text' | 'emoji' };
+        const data = (args[0] || {}) as { content: unknown; type: 'text' | 'emoji' };
+        // 不是文字的內容會讓大家的畫面壞掉
+        if (!info || typeof data.content !== 'string') return;
         const message: ChatMessage = {
           id: generateMessageId(),
           userId: info.userId,
           userName: info.userName,
-          content: data.content,
+          content: data.content.slice(0, 200), // 和輸入框的上限一樣
           type: data.type,
           timestamp: Date.now(),
         };
@@ -663,12 +698,12 @@ export class WatchRoomHub {
 
   /** 发给房间里所有连接（对应 io.to(room)）；传 exceptSocketId 则排除发送者（对应 socket.to(room)） */
   private toRoom(roomId: string, event: string, args: unknown[], exceptSocketId?: string): void {
-    for (const [id, meta] of Array.from(this.sockets)) {
-      if (id === exceptSocketId) continue;
-      if (this.socketToRoom.get(id)?.roomId === roomId) {
-        this.send(meta.ws, encodeEvent(event, args));
-      }
-    }
+    // 房裡每個人收到的一樣，只序列化一次；語音一塊有兩萬多字，每秒好幾塊
+    const frame = encodeEvent(event, args);
+    this.socketToRoom.forEach((info, id) => {
+      const meta = info.roomId === roomId && id !== exceptSocketId && this.sockets.get(id);
+      if (meta) this.send(meta.ws, frame);
+    });
   }
 
   private applyState(roomId: string, state: Room['currentState']): void {

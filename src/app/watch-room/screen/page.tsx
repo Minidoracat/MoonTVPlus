@@ -311,9 +311,9 @@ export default function WatchRoomScreenPage() {
                     <Btn
                       icon={Copy}
                       onClick={() =>
-                        // 帶房主憑證，同一個帳號在電腦打開才接得到房主
+                        // 帶房主憑證，同一個帳號在電腦打開才接得到房主。放在 # 後面才不會送到伺服器、留在日誌裡
                         copy(
-                          `${inviteUrl(room.id)}&owner=${room.ownerToken}`,
+                          `${inviteUrl(room.id)}#owner=${room.ownerToken}`,
                           '連結複製好了，只給自己用，不要傳給別人'
                         )
                       }

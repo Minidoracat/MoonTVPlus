@@ -112,6 +112,10 @@ export default function TVRemoteReceiver() {
         reconnectionDelayMax: 5000,
       });
       const refused = receiverState.socket;
+      let wait = 1000;
+      refused.on('connect', () => {
+        wait = 1000;
+      });
       // 登入 4 小時要換新，過期的伺服器不讓連也不會自己重連：打一次要登入的 API 就會換好，再連
       refused.on('connect_error', async () => {
         if (refused.active) return;
@@ -119,7 +123,9 @@ export default function TVRemoteReceiver() {
         if (response?.status === 401) return;
         window.setTimeout(() => {
           if (receiverState.socket === refused) refused.connect();
-        }, 1000);
+        }, wait);
+        // 電視上沒有「重新連線」可以按，所以不放棄，只是愈問愈慢
+        wait = Math.min(wait * 2, 5 * 60_000);
       });
     }
 

@@ -19,6 +19,8 @@ interface Client {
   got: string[];
   send: (event: string, ...args: unknown[]) => void;
   ask: <T = Answer>(event: string, ...args: unknown[]) => T;
+  /** 斷線（關分頁、網路斷），不是按離開 */
+  drop: () => void;
 }
 
 // server.js 一載入就開站，所以把 Next、HTTP、Socket.IO 換成假的，只留觀影室的邏輯
@@ -27,6 +29,7 @@ let mockRequireLogin: (
   socket: unknown,
   next: (error?: Error) => void
 ) => Promise<void>;
+let mockSeq = 0;
 const mockSockets = new Map<string, { rooms: Set<string>; emit: Listener }>();
 const mockTo = (target: string, except?: string) => ({
   emit: (...args: unknown[]) =>
@@ -57,7 +60,7 @@ jest.mock('socket.io', () => ({
 }));
 
 const nodeClient = (): Client => {
-  const id = `node-${mockSockets.size}`;
+  const id = `node-${(mockSeq += 1)}`;
   const got: string[] = [];
   const rooms = new Set<string>();
   const listeners = new Map<string, Listener>();
@@ -80,6 +83,10 @@ const nodeClient = (): Client => {
     ask: (event, ...args) => {
       send(event, ...args, emit);
       return JSON.parse(got[got.length - 1])[0];
+    },
+    drop: () => {
+      send('disconnect');
+      mockSockets.delete(id);
     },
   };
 };
@@ -143,6 +150,7 @@ const workerClient = (): Client => {
       receive({ data: `421${JSON.stringify([event, ...args])}` });
       return JSON.parse(got[got.length - 1].slice(3))[0];
     },
+    drop: () => receive({ data: '41' }),
   };
 };
 
@@ -193,6 +201,16 @@ describe.each([
       password: 'abc-secret',
       ...extra,
     });
+  /** 某一種事件，伺服器送過給這個連線的內容 */
+  const told = (client: Client, event: string) =>
+    client.got
+      .map((frame) => frame.replace(/^42(?=\[)/, ''))
+      .filter((frame) => frame.startsWith(`["${event}"`))
+      .map((frame) => JSON.parse(frame)[1]);
+  const listed = (id: string) =>
+    connect()
+      .ask<Room[]>('room:list')
+      .find((room) => room.id === id);
 
   it('密碼、房主憑證、房主的播放網址都不會送給別人', () => {
     const owner = connect();
@@ -211,20 +229,22 @@ describe.each([
       source: 'emby',
       videoName: '夜航燈塔',
     };
-    const listed = () =>
-      stranger.ask<Room[]>('room:list').find((room) => room.id === id);
     const channel = { type: 'live', channelId: 'c1', source: 'home' };
-    owner.send('live:change', {
-      ...channel,
-      channelUrl: 'http://tv.example/owner-sub-token/1.ts',
-    });
-    expect(listed()?.currentState).toEqual({ ...channel, channelUrl: '' });
+    for (const channelUrl of [
+      'http://tv.example/owner-sub-token/1.ts',
+      '//tv.example/owner-sub-token/1.ts',
+      '/api/tvbox-bridge/live?url=http%3A%2F%2Ftv.example%2Fowner-sub-token',
+    ]) {
+      owner.send('live:change', { ...channel, channelUrl });
+      expect(listed(id)?.currentState).toEqual({ ...channel, channelUrl: '' });
+    }
     owner.send('live:change', { ...channel, channelUrl: 'huya:1002' });
-    expect(listed()?.currentState).toMatchObject({ channelUrl: 'huya:1002' });
+    expect(listed(id)?.currentState).toMatchObject({ channelUrl: 'huya:1002' });
     owner.send('play:change', film);
     owner.send('play:update', film);
     join(connect(), id, { userName: '晚到的人' });
-    expect(listed()).toMatchObject({
+    stranger.send('room:list', () => undefined);
+    expect(listed(id)).toMatchObject({
       hasPassword: true,
       ownerName: '房主',
       currentState: { type: 'play', videoId: '1', videoName: '夜航燈塔' },
@@ -253,6 +273,94 @@ describe.each([
 
     const fake = join(connect(), id, { userName: '房主', ownerToken: 'x' });
     expect(fake.error).toMatch('你是该房间房主');
+  });
+
+  it('房主斷線不算離開；同一個瀏覽器開兩個分頁，兩個都還是房主', () => {
+    const first = connect();
+    const friend = connect();
+    const { id, ownerToken } = open(first);
+    join(friend, id, {});
+    const second = connect();
+    join(second, id, { userName: '房主', ownerToken });
+    first.send('play:play');
+    second.send('play:play');
+    expect(told(friend, 'play:play')).toHaveLength(2);
+
+    first.drop();
+    second.drop();
+    expect(told(friend, 'room:deleted')).toHaveLength(0);
+    expect(listed(id)).toBeTruthy();
+  });
+
+  it('換到電腦繼續：手機變成一般成員，離開、重連都動不到房間', () => {
+    const phone = connect();
+    const friend = connect();
+    const { id, ownerToken } = open(phone);
+    join(friend, id, {});
+    const computer = connect();
+    const owner = { userName: '房主', ownerToken };
+    const { room } = join(computer, id, { ...owner, takeover: true });
+    expect(room.ownerId).toBe(computer.id);
+    expect(room.ownerToken).toBeTruthy();
+    expect(room.ownerToken).not.toBe(ownerToken);
+    expect(listed(id)?.memberCount).toBe(3);
+    for (const client of [phone, friend]) {
+      expect(told(client, 'room:member-joined')).toContainEqual(
+        expect.objectContaining({ id: phone.id, isOwner: false })
+      );
+    }
+    phone.send('play:play');
+    expect(told(friend, 'play:play')).toHaveLength(0);
+    phone.send('room:leave');
+    expect(told(friend, 'room:deleted')).toHaveLength(0);
+
+    // 手機斷線後帶著舊憑證回來，或又打開一次同一個連結
+    for (const extra of [owner, { ...owner, takeover: true }]) {
+      const back = join(connect(), id, extra);
+      expect(back.room.ownerId).toBe(computer.id);
+      expect(back.room.ownerToken).toBeUndefined();
+    }
+    const again = connect();
+    join(again, id, { ...owner, ownerToken: room.ownerToken });
+    expect(listed(id)?.ownerId).toBe(again.id);
+
+    const seen = friend.got.join('\n');
+    expect(seen).not.toContain(ownerToken);
+    expect(seen).not.toContain(room.ownerToken);
+  });
+
+  it('換房間：加入不成還留在原本那間，成功才離開；自己開的那間會關掉', () => {
+    const mover = connect();
+    const guest = connect();
+    const mine = open(mover);
+    join(guest, mine.id, {});
+    const other = open(connect());
+
+    expect(join(mover, 'NOPE', {}).error).toBe('房间不存在');
+    expect(join(mover, other.id, { password: 'x' }).error).toBe('密码错误');
+    mover.send('play:play');
+    expect(told(guest, 'play:play')).toHaveLength(1);
+    expect(told(guest, 'room:deleted')).toHaveLength(0);
+
+    expect(join(mover, other.id, {}).success).toBe(true);
+    expect(told(guest, 'room:deleted')).toEqual([{ reason: 'owner_left' }]);
+    expect(listed(mine.id)).toBeUndefined();
+    expect(listed(other.id)?.memberCount).toBe(2);
+
+    open(mover);
+    expect(listed(other.id)?.memberCount).toBe(1);
+  });
+
+  it('訊息最多 200 字；不是文字的不轉送，不然大家的畫面會壞掉', () => {
+    const owner = connect();
+    const friend = connect();
+    join(friend, open(owner).id, {});
+    owner.send('chat:message', { content: { a: 1 }, type: 'text' });
+    owner.send('chat:message', undefined);
+    owner.send('chat:message', { content: '晚'.repeat(300), type: 'text' });
+    expect(told(friend, 'chat:message').map(({ content }) => content)).toEqual([
+      '晚'.repeat(200),
+    ]);
   });
 });
 

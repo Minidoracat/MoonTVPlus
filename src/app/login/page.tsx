@@ -64,7 +64,9 @@ function Login() {
   const [round, setRound] = useState(0);
 
   const enter = useCallback(
-    () => window.location.replace(safePath(redirect)),
+    // 觀影室「換到電腦繼續」的憑證在 # 後面，轉來登入時還在網址上，要一起帶回去
+    () =>
+      window.location.replace(safePath(redirect) + window.location.hash),
     [redirect]
   );
 

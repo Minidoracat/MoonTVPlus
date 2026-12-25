@@ -7,6 +7,7 @@ import { type WatchRoomSocket,watchRoomSocketManager } from '@/lib/watch-room-so
 
 import type {
   ChatMessage,
+  ClientToServerEvents,
   LiveState,
   Member,
   MusicSyncState,
@@ -19,6 +20,12 @@ import type {
 } from '@/types/watch-room';
 
 const STORAGE_KEY = 'watch_room_info';
+/** 問到一半斷線時伺服器不會再回，要有時限才不會一直等 */
+const ANSWER_MS = 10_000;
+/** 畫面上留幾則訊息；一直留著，每來一則就要重畫全部 */
+const KEEP_MESSAGES = 300;
+
+type JoinData = Parameters<ClientToServerEvents['room:join']>[0];
 
 /**
  * 伺服器不送密碼與房主憑證，房主自己的那份由本機補上（own）。
@@ -33,7 +40,9 @@ const localRoom = (room: Room, own?: Pick<Room, 'password' | 'ownerToken'>): Roo
 
 export function useWatchRoom(
   onRoomDeleted?: (data?: { reason?: string }) => void,
-  onStateCleared?: () => void
+  onStateCleared?: () => void,
+  /** 斷線後重新加入原本的房間，ok 是伺服器有沒有讓人進去 */
+  onRejoin?: (ok: boolean) => void
 ) {
   const [socket, setSocket] = useState<WatchRoomSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -42,61 +51,70 @@ export function useWatchRoom(
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isOwner, setIsOwner] = useState(false);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const rejoinInFlightRef = useRef(false);
+  /** 進房用的是哪一條連線；同一條不用再加入一次 */
+  const joinedOn = useRef<string>();
 
-  // 重新加入房间（自动重连）
-  const rejoinRoom = useCallback(async (info: StoredRoomInfo) => {
-    if (rejoinInFlightRef.current) {
-      return;
-    }
-
-    rejoinInFlightRef.current = true;
-    console.log('[WatchRoom] Auto-rejoining room:', info);
-    try {
-      const sock = watchRoomSocketManager.getSocket();
-      if (!sock || !watchRoomSocketManager.isConnected()) {
-        console.error('[WatchRoom] Not connected, cannot rejoin');
-        return;
-      }
-
-      const result = await new Promise<{ room: Room; members: Member[] }>((resolve, reject) => {
-        sock.emit('room:join', {
-          roomId: info.roomId,
-          password: info.password,
-          userName: info.userName,
-          ownerToken: info.ownerToken, // 发送房主令牌
-        }, (response) => {
-          if (response.success && response.room && response.members) {
-            resolve({ room: response.room, members: response.members });
-          } else {
-            reject(new Error(response.error || '重新加入房间失败'));
-          }
-        });
-      });
-
-      // 根据服务器返回的 room.ownerId 判断是否是房主
-      const isRoomOwner = result.room.ownerId === sock.id;
-      setCurrentRoom(localRoom(result.room, isRoomOwner ? info : undefined));
-      setMembers(result.members);
-      setIsOwner(isRoomOwner);
-      console.log('[WatchRoom] Successfully rejoined room:', result.room.name);
-    } catch (error) {
-      console.error('[WatchRoom] Failed to rejoin room:', error);
-      clearStoredRoomInfo();
-    } finally {
-      rejoinInFlightRef.current = false;
-    }
+  // 自己加入的和斷線後接回來的都走這裡
+  const enterRoom = useCallback((sock: WatchRoomSocket, data: JoinData, joined: Room, people: Member[]) => {
+    // 根据服务器返回的 room.ownerId 判断是否是房主
+    const isRoomOwner = joined.ownerId === sock.id;
+    // 換到這台裝置繼續時伺服器會換一把憑證。換走的那台留著舊的，斷線後才能用成員身分回來
+    const ownerToken = (isRoomOwner && joined.ownerToken) || data.ownerToken;
+    const room = localRoom(joined, isRoomOwner ? { password: data.password, ownerToken } : undefined);
+    joinedOn.current = sock.id;
+    setCurrentRoom(room);
+    setMembers(people);
+    setIsOwner(isRoomOwner);
+    storeRoomInfo({
+      roomId: room.id,
+      roomName: room.name,
+      isOwner: isRoomOwner,
+      userName: data.userName,
+      password: data.password,
+      ownerToken,
+      timestamp: Date.now(),
+    });
+    return { room, members: people };
   }, []);
 
-  const scheduleRejoin = useCallback((info: StoredRoomInfo, delay = 300) => {
+  const forgetRoom = useCallback(() => {
+    joinedOn.current = undefined;
+    setCurrentRoom(null);
+    setMembers([]);
+    setChatMessages([]);
+    setIsOwner(false);
+  }, []);
+
+  // 重新加入房间（自动重连）
+  const scheduleRejoin = useCallback((delay = 300) => {
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
     }
 
-    reconnectTimeoutRef.current = setTimeout(() => {
-      rejoinRoom(info);
+    reconnectTimeoutRef.current = setTimeout(async () => {
+      const sock = watchRoomSocketManager.getSocket();
+      const info = getStoredRoomInfo();
+      if (!info || !sock?.connected || joinedOn.current === sock.id) return;
+
+      const { roomId, password, userName, ownerToken } = info;
+      const data = { roomId, password, userName, ownerToken };
+      const response = await sock
+        .timeout(ANSWER_MS)
+        .emitWithAck('room:join', data)
+        .catch(() => null);
+      // 問到一半又斷線：連上時會再問一次
+      if (!response) return;
+      if (response.success && response.room && response.members) {
+        enterRoom(sock, data, response.room, response.members);
+        onRejoin?.(true);
+      } else {
+        console.error('[WatchRoom] Failed to rejoin room:', response.error);
+        forgetRoom();
+        clearStoredRoomInfo();
+        onRejoin?.(false);
+      }
     }, delay);
-  }, [rejoinRoom]);
+  }, [enterRoom, forgetRoom, onRejoin]);
 
   // 连接到服务器
   const connect = useCallback(async (config: WatchRoomConfig) => {
@@ -106,11 +124,7 @@ export function useWatchRoom(
       setIsConnected(true);
 
       // 尝试自动重连房间
-      const storedInfo = getStoredRoomInfo();
-      if (storedInfo) {
-        console.log('[WatchRoom] Attempting to reconnect to room:', storedInfo.roomId);
-        scheduleRejoin(storedInfo);
-      }
+      scheduleRejoin();
     } catch (error) {
       console.error('[WatchRoom] Failed to connect:', error);
       // 之後自己連上時，下面的 connect 監聽才接得到
@@ -127,11 +141,8 @@ export function useWatchRoom(
     watchRoomSocketManager.disconnect();
     setSocket(null);
     setIsConnected(false);
-    setCurrentRoom(null);
-    setMembers([]);
-    setChatMessages([]);
-    setIsOwner(false);
-  }, []);
+    forgetRoom();
+  }, [forgetRoom]);
 
   // 创建房间
   const createRoom = useCallback(
@@ -141,75 +152,34 @@ export function useWatchRoom(
         throw new Error('Not connected');
       }
 
-      return new Promise<Room>((resolve, reject) => {
-        sock.emit('room:create', data, (response) => {
-          if (response.success && response.room) {
-            const room = localRoom(response.room, {
-              password: data.password,
-              ownerToken: response.room.ownerToken,
-            });
-            setCurrentRoom(room);
-            setIsOwner(true);
-            // 创建房间时，手动设置房主的成员信息
-            setMembers([{
-              id: sock.id!,
-              name: data.userName,
-              isOwner: true,
-              lastHeartbeat: Date.now(),
-            }]);
-            storeRoomInfo({
-              roomId: room.id,
-              roomName: room.name,
-              isOwner: true,
-              userName: data.userName,
-              password: data.password,
-              ownerToken: room.ownerToken, // 保存房主令牌
-              timestamp: Date.now(),
-            });
-            resolve(room);
-          } else {
-            reject(new Error(response.error || '创建房间失败'));
-          }
-        });
-      });
+      const response = await sock.timeout(ANSWER_MS).emitWithAck('room:create', data);
+      if (!response.success || !response.room) {
+        throw new Error(response.error || '创建房间失败');
+      }
+      setChatMessages([]);
+      // 创建房间时，手动设置房主的成员信息
+      const me = { id: sock.id!, name: data.userName, isOwner: true, lastHeartbeat: Date.now() };
+      return enterRoom(sock, { ...data, roomId: response.room.id }, response.room, [me]).room;
     },
-    []
+    [enterRoom]
   );
 
   // 加入房间
   const joinRoom = useCallback(
-    async (data: { roomId: string; password?: string; userName: string; ownerToken?: string }) => {
+    async (data: JoinData) => {
       const sock = watchRoomSocketManager.getSocket();
       if (!sock || !watchRoomSocketManager.isConnected()) {
         throw new Error('Not connected');
       }
 
-      return new Promise<{ room: Room; members: Member[] }>((resolve, reject) => {
-        sock.emit('room:join', data, (response) => {
-          if (response.success && response.room && response.members) {
-            // 根据服务器返回的 room.ownerId 判断是否是房主
-            const isRoomOwner = response.room.ownerId === sock.id;
-            const room = localRoom(response.room, isRoomOwner ? data : undefined);
-            setCurrentRoom(room);
-            setMembers(response.members);
-            setIsOwner(isRoomOwner);
-            storeRoomInfo({
-              roomId: room.id,
-              roomName: room.name,
-              isOwner: isRoomOwner,
-              userName: data.userName,
-              password: data.password,
-              ownerToken: room.ownerToken,
-              timestamp: Date.now(),
-            });
-            resolve({ room, members: response.members });
-          } else {
-            reject(new Error(response.error || '加入房间失败'));
-          }
-        });
-      });
+      const response = await sock.timeout(ANSWER_MS).emitWithAck('room:join', data);
+      if (!response.success || !response.room || !response.members) {
+        throw new Error(response.error || '加入房间失败');
+      }
+      setChatMessages([]);
+      return enterRoom(sock, data, response.room, response.members);
     },
-    []
+    [enterRoom]
   );
 
   // 离开房间
@@ -218,12 +188,9 @@ export function useWatchRoom(
     if (!sock) return;
 
     sock.emit('room:leave');
-    setCurrentRoom(null);
-    setMembers([]);
-    setChatMessages([]);
-    setIsOwner(false);
+    forgetRoom();
     clearStoredRoomInfo();
-  }, []);
+  }, [forgetRoom]);
 
   // 获取房间列表
   const getRoomList = useCallback(async (): Promise<Room[]> => {
@@ -433,13 +400,25 @@ export function useWatchRoom(
   useEffect(() => {
     if (!socket) return;
 
+    // 拿掉時只拿自己的：同一條連線上還有別人的監聽，例如重新登入要靠的 connect
+    const offs: (() => void)[] = [];
+    const on: typeof socket.on = (event, handler) => {
+      // never：泛型套泛型，TypeScript 認不出兩邊是同一種監聽
+      offs.push(() => socket.off(event, handler as never));
+      return socket.on(event, handler as never);
+    };
+    const setState = (currentState: Room['currentState']) =>
+      setCurrentRoom((prev) => prev && { ...prev, currentState });
+
     // 房间事件
-    socket.on('room:joined', (data) => {
+    on('room:joined', (data) => {
       setCurrentRoom(data.room);
       setMembers(data.members);
     });
 
-    socket.on('room:member-joined', (member) => {
+    on('room:member-joined', (member) => {
+      // 換到另一台裝置繼續時，伺服器用這個告訴原本那台它不再是房主
+      if (member.id === socket.id) setIsOwner(member.isOwner);
       setMembers((prev) => {
         const next = prev.filter((existing) => existing.id !== member.id);
         next.push(member);
@@ -447,144 +426,65 @@ export function useWatchRoom(
       });
     });
 
-    socket.on('room:member-left', (userId) => {
+    on('room:member-left', (userId) => {
       setMembers((prev) => prev.filter((m) => m.id !== userId));
     });
 
-    socket.on('room:deleted', (data?: { reason?: string }) => {
+    on('room:deleted', (data?: { reason?: string }) => {
       console.log('[WatchRoom] Room deleted:', data);
 
       // 调用回调显示Toast
       onRoomDeleted?.(data);
 
-      setCurrentRoom(null);
-      setMembers([]);
-      setChatMessages([]);
+      forgetRoom();
       clearStoredRoomInfo();
     });
 
-    // 播放事件
-    socket.on('play:update', (state) => {
-      if (currentRoom) {
-        setCurrentRoom((prev) => (prev ? { ...prev, currentState: state } : null));
-      }
-    });
-
-    // 视频切换事件（换集、换源）
-    socket.on('play:change', (state) => {
-      if (currentRoom) {
-        setCurrentRoom((prev) => (prev ? { ...prev, currentState: state } : null));
-      }
-    });
-
-    // 直播频道切换事件
-    socket.on('live:change', (state) => {
-      if (currentRoom) {
-        setCurrentRoom((prev) => (prev ? { ...prev, currentState: state } : null));
-      }
-    });
+    // 播放、换集、换源、直播换台
+    on('play:update', setState);
+    on('play:change', setState);
+    on('live:change', setState);
 
     // 屏幕共享事件
-    socket.on('screen:start', (state) => {
-      if (currentRoom) {
-        setCurrentRoom((prev) => (prev ? { ...prev, currentState: state } : null));
-      }
-    });
+    on('screen:start', setState);
+    on('screen:stop', () => setState(null));
 
-    socket.on('screen:stop', () => {
-      if (currentRoom) {
-        setCurrentRoom((prev) => (prev ? { ...prev, currentState: null } : null));
-      }
-    });
-
-    const handleMusicState = (state: MusicSyncState) => {
-      if (currentRoom) {
-        setCurrentRoom((prev) => (prev ? { ...prev, currentState: state } : null));
-      }
-    };
-
-    socket.on('music:change', handleMusicState);
-    socket.on('music:update', handleMusicState);
-    socket.on('music:queue', handleMusicState);
-    socket.on('music:play', (state) => {
-      setCurrentRoom((prev) => {
-        if (!prev || prev.currentState?.type !== 'music') return prev;
-        return {
-          ...prev,
-          currentState: { ...prev.currentState, ...state, isPlaying: true },
-        };
-      });
-    });
-    socket.on('music:pause', (state) => {
-      setCurrentRoom((prev) => {
-        if (!prev || prev.currentState?.type !== 'music') return prev;
-        return {
-          ...prev,
-          currentState: { ...prev.currentState, ...state, isPlaying: false },
-        };
-      });
-    });
-    socket.on('music:seek', (state) => {
-      setCurrentRoom((prev) => {
-        if (!prev || prev.currentState?.type !== 'music') return prev;
-        return {
-          ...prev,
-          currentState: { ...prev.currentState, ...state },
-        };
-      });
-    });
+    // 房主每次都送完整的狀態，所以房主離開太久被清掉以後也接得回來
+    on('music:change', setState);
+    on('music:update', setState);
+    on('music:queue', setState);
+    on('music:play', (state) => setState({ ...state, isPlaying: true }));
+    on('music:pause', (state) => setState({ ...state, isPlaying: false }));
+    on('music:seek', setState);
 
     // 聊天事件
-    socket.on('chat:message', (message) => {
-      setChatMessages((prev) => [...prev, message]);
+    on('chat:message', (message) => {
+      setChatMessages((prev) => [...prev.slice(1 - KEEP_MESSAGES), message]);
     });
 
     // 状态清除事件（房主心跳超时）
-    socket.on('state:cleared', () => {
+    on('state:cleared', () => {
       console.log('[WatchRoom] Room state cleared by server (owner inactive)');
 
       // 清除当前房间的播放/直播状态
-      setCurrentRoom((prev) => (prev ? { ...prev, currentState: null } : null));
+      setState(null);
 
       // 调用回调显示Toast
       onStateCleared?.();
     });
 
     // 连接状态
-    socket.on('connect', () => {
+    on('connect', () => {
       setIsConnected(true);
-      const storedInfo = getStoredRoomInfo();
-      if (storedInfo) {
-        scheduleRejoin(storedInfo);
-      }
+      scheduleRejoin();
     });
 
-    socket.on('disconnect', () => {
+    on('disconnect', () => {
       setIsConnected(false);
     });
 
-    return () => {
-      socket.off('room:joined');
-      socket.off('room:member-joined');
-      socket.off('room:member-left');
-      socket.off('room:deleted');
-      socket.off('play:update');
-      socket.off('play:change');
-      socket.off('live:change');
-      socket.off('screen:start');
-      socket.off('screen:stop');
-      socket.off('music:change');
-      socket.off('music:update');
-      socket.off('music:queue');
-      socket.off('music:play');
-      socket.off('music:pause');
-      socket.off('music:seek');
-      socket.off('chat:message');
-      socket.off('state:cleared');
-      socket.off('connect');
-      socket.off('disconnect');
-    };
-  }, [socket, currentRoom, onRoomDeleted, onStateCleared, scheduleRejoin]);
+    return () => offs.forEach((off) => off());
+  }, [socket, onRoomDeleted, onStateCleared, scheduleRejoin, forgetRoom]);
 
   // 清理
   useEffect(() => {

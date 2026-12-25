@@ -181,6 +181,12 @@ export default function WatchRoomMusicPage() {
     return () => window.clearInterval(timer);
   }, [state, joined]);
 
+  // 手機只准在按下去的當下出聲；等畫面更新完，或房主暫停中按的，之後就播不出來
+  const listen = () => {
+    audioRef.current?.play().catch(() => undefined);
+    setJoined(true);
+  };
+
   useEffect(() => {
     if (!song || isOwner || asked.current) return;
     asked.current = true;
@@ -189,7 +195,7 @@ export default function WatchRoomMusicPage() {
       text: '按一下才會有聲音，會從大家聽到的地方接著播。',
       yes: '一起聽',
       no: '先不要',
-    }).then((yes) => yes && setJoined(true));
+    }).then((yes) => yes && listen());
   }, [song, isOwner, ownerName]);
 
   if (!room) {
@@ -281,7 +287,7 @@ export default function WatchRoomMusicPage() {
                     kind='p'
                     wide
                     icon={Play}
-                    onClick={() => setJoined(true)}
+                    onClick={listen}
                   >
                     一起聽
                   </Btn>
@@ -374,12 +380,13 @@ function Lyrics({
         }),
       });
       const { success, data } = await res.json();
+      if (!success) throw new Error('歌詞讀不到');
       if (stale) return;
       const part = (name: 'lyric' | 'tlyric') =>
         typeof data?.[name] === 'string'
           ? data[name]
           : data?.lyric?.[name] ?? '';
-      setLines(success ? parseLyric(part('lyric'), part('tlyric')) : []);
+      setLines(parseLyric(part('lyric'), part('tlyric')));
     })().catch(() => !stale && setLines('bad'));
     return () => {
       stale = true;

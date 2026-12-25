@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -43,6 +44,12 @@ import {
 } from '@/components/WatchRoomProvider';
 
 const EMOJI = '😀 😂 😍 🥰 😎 🤔 👍 👏 🎉 ❤️ 🔥 ⭐'.split(' ');
+
+const clock = new Intl.DateTimeFormat('zh-TW', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
 
 const DOING = { sync: '一起看片', music: '一起聽歌', screen: '分享螢幕' };
 
@@ -143,12 +150,26 @@ export function RoomCode() {
 
 export function RoomMessages() {
   const watchRoom = useWatchRoomContextSafe();
-  const messages = watchRoom?.chatMessages ?? [];
+  const messages = watchRoom?.chatMessages;
   const me = watchRoom?.socket?.id;
   const markRead = watchRoom?.markRead;
+  // 訊息只留最近的，數量不會一直變多，所以看最後一則是哪一則
   const end = useFollowBottom(
-    messages.length,
-    messages.filter((message) => message.userId === me).length
+    messages?.[messages.length - 1]?.id,
+    messages?.reduce(
+      (last, { userId, timestamp }) => (userId === me ? timestamp : last),
+      0
+    ) ?? 0
+  );
+  // 房主的進度每幾秒更新一次，不用跟著重畫整串訊息
+  const rows = useMemo(
+    () =>
+      messages?.map(({ id, userName, content, timestamp }) => (
+        <Cmt key={id} name={userName} time={clock.format(timestamp)}>
+          {content}
+        </Cmt>
+      )),
+    [messages]
   );
   // 掛著就是看到了；有新訊息時 markRead 會換一份
   useEffect(() => markRead?.(), [markRead]);
@@ -157,20 +178,8 @@ export function RoomMessages() {
   return (
     <div className='ui-pb-chat' role='log' aria-label='聊天'>
       {alone && <RoomCode />}
-      {messages.length
-        ? messages.map(({ id, userName, content, timestamp }) => (
-            <Cmt
-              key={id}
-              name={userName}
-              time={new Date(timestamp).toLocaleTimeString('zh-TW', {
-                hour: '2-digit',
-                minute: '2-digit',
-                hour12: false,
-              })}
-            >
-              {content}
-            </Cmt>
-          ))
+      {rows?.length
+        ? rows
         : !alone && <p className='ui-pb-none'>還沒有訊息，先打聲招呼吧。</p>}
       <div ref={end} />
     </div>
@@ -322,7 +331,7 @@ export function RoomActs({ children }: { children?: ReactNode }) {
         <Tool
           icon={voice.mic ? Mic : MicOff}
           className={voice.mic ? 'ui-on' : undefined}
-          disabled={!isConnected}
+          disabled={!isConnected && !voice.mic}
           onClick={() => voice.setMic(!voice.mic)}
         >
           {voice.mic ? '關麥克風' : '開麥克風'}

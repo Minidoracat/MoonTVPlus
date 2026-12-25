@@ -64,14 +64,14 @@ async function getWatchRoomConfig() {
 }
 
 /** 給 client 看的房間：密碼與房主憑證只留在伺服器。和 src/worker/watch-room-hub.ts 同一份規則 */
-function publicRoom({ password: _password, ownerToken: _token, lastOwnerHeartbeat: _beat, ...room }) {
+function publicRoom({ password: _password, ownerToken: _token, pastOwnerTokens: _past, lastOwnerHeartbeat: _beat, ...room }) {
   return room;
 }
 
-/** 轉給房員的播放狀態：影片和頻道網址可能帶訂閱帳密，房員用來源與編號自己開；「平台:房間號」不是網址，要留。和 src/worker/watch-room-hub.ts 同一份規則 */
+/** 轉給房員的播放狀態：影片和頻道網址可能帶訂閱帳密，房員用來源與編號自己開；頻道只留「平台:房間號」。和 src/worker/watch-room-hub.ts 同一份規則 */
 function sharedState(state) {
   const shared = { ...state, url: undefined };
-  if (typeof shared.channelUrl === 'string' && shared.channelUrl.includes('://')) shared.channelUrl = '';
+  if (typeof shared.channelUrl === 'string' && !/^\w+:[\w.-]+$/.test(shared.channelUrl)) shared.channelUrl = '';
   return shared;
 }
 
@@ -100,6 +100,7 @@ class WatchRoomServer {
           const roomId = this.generateRoomId();
           const userId = socket.id;
           const ownerToken = randomUUID(); // 不能和公開的房號用同一個亂數，會被推算出來
+          this.handleLeaveRoom(socket, true); // 一次只能在一間房
 
           const room = {
             id: roomId,
@@ -112,6 +113,7 @@ class WatchRoomServer {
             ownerId: userId,
             ownerName: data.userName,
             ownerToken: ownerToken, // 保存房主令牌
+            pastOwnerTokens: [], // 換到另一台裝置以後作廢的憑證
             memberCount: 1,
             currentState: null,
             createdAt: Date.now(),
@@ -158,21 +160,29 @@ class WatchRoomServer {
           }
 
           const userId = socket.id;
-          let isOwner = false;
-
           // 检查是否是房主重连（通过 ownerToken 验证）
-          if (data.ownerToken && data.ownerToken === room.ownerToken) {
-            isOwner = true;
+          const isOwner = Boolean(data.ownerToken) && data.ownerToken === room.ownerToken;
+
+          // 房主本人（未携带房主令牌）：直接拒绝加入自己的房间，避免以房员身份加入。房主換到另一台裝置後，原本那台是一般成員
+          if (
+            !isOwner &&
+            !room.pastOwnerTokens.includes(data.ownerToken) &&
+            data.userName &&
+            data.userName === room.ownerName
+          ) {
+            return callback({ success: false, error: '你是该房间房主，无法通过邀请链接加入' });
+          }
+
+          // 一次只能在一間房。前面都過了才離開原本的，加入不成的人還留在原本那間
+          const current = this.socketToRoom.get(socket.id);
+          if (current && current.roomId !== data.roomId) this.handleLeaveRoom(socket, true);
+
+          if (isOwner) {
             // 更新房主的 socket.id
             room.ownerId = userId;
             room.lastOwnerHeartbeat = Date.now();
             this.rooms.set(data.roomId, room);
             console.log(`[WatchRoom] Owner ${data.userName} reconnected to room ${data.roomId}`);
-          }
-
-          // 房主本人（未携带房主令牌）：直接拒绝加入自己的房间，避免以房员身份加入
-          if (!isOwner && data.userName && data.userName === room.ownerName) {
-            return callback({ success: false, error: '你是该房间房主，无法通过邀请链接加入' });
           }
 
           // 取消房间的删除定时器（如果有人重连）
@@ -190,6 +200,21 @@ class WatchRoomServer {
           };
 
           const roomMembers = this.members.get(data.roomId);
+          // 換到這台裝置繼續：換一把憑證，原本那台變成一般成員，它離開不會關房，斷線重連也不會把房主搶回去
+          let ownerToken;
+          if (isOwner && data.takeover) {
+            ownerToken = randomUUID();
+            room.pastOwnerTokens.push(room.ownerToken);
+            room.ownerToken = ownerToken;
+            this.socketToRoom.forEach((info, id) => {
+              if (info.roomId !== data.roomId || !info.isOwner || id === userId) return;
+              info.isOwner = false;
+              const past = { id, name: info.userName, isOwner: false, lastHeartbeat: Date.now() };
+              roomMembers?.set(id, past);
+              this.io.to(data.roomId).emit('room:member-joined', past);
+            });
+          }
+
           if (roomMembers) {
             if (isOwner) {
               Array.from(roomMembers.entries()).forEach(([memberId, existingMember]) => {
@@ -217,7 +242,7 @@ class WatchRoomServer {
           console.log(`[WatchRoom] User ${data.userName} joined room ${data.roomId}${isOwner ? ' (as owner)' : ''}`);
 
           const members = Array.from(roomMembers?.values() || []);
-          callback({ success: true, room: publicRoom(room), members });
+          callback({ success: true, room: { ...publicRoom(room), ownerToken }, members });
         } catch (error) {
           console.error('[WatchRoom] Error joining room:', error);
           callback({ success: false, error: '加入房间失败' });
@@ -524,13 +549,14 @@ class WatchRoomServer {
       // 聊天消息
       socket.on('chat:message', (data) => {
         const roomInfo = this.socketToRoom.get(socket.id);
-        if (!roomInfo) return;
+        // 不是文字的內容會讓大家的畫面壞掉
+        if (!roomInfo || typeof data?.content !== 'string') return;
 
         const message = {
           id: this.generateMessageId(),
           userId: roomInfo.userId,
           userName: roomInfo.userName,
-          content: data.content,
+          content: data.content.slice(0, 200), // 和輸入框的上限一樣
           type: data.type,
           timestamp: Date.now(),
         };

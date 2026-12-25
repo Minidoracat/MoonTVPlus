@@ -37,7 +37,6 @@ import {
 import {
   getActiveTVBoxBridgeLine,
   getTVBoxBridgeLines,
-  resolveEpisodeIndexForLine,
 } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 import { useTVFavorite } from '@/hooks/useTVFavorite';
@@ -69,9 +68,11 @@ import {
 import { useTVVolume } from '@/components/tv/player/useTVVolume';
 import {
   type TVEpisodePlayback,
+  type TVSpot,
   formatTVTime,
   getTVEpisodeName,
   getTVErrorMessage,
+  landOn,
   resolveTVEpisodePlayback,
 } from '@/components/tv/player/utils';
 import TVLayout from '@/components/tv/TVLayout';
@@ -108,6 +109,9 @@ const readRecord = (source: string, id: string) =>
     () => undefined
   );
 
+const fewerText = (count: number, index: number) =>
+  `這裡只有 ${count} 集，先播第 ${index + 1} 集`;
+
 function TVPlayClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -125,10 +129,13 @@ function TVPlayClient() {
   const [stalled, setStalled] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [startTime, setStartTime] = useState(0);
   const [time, setTime] = useState({ current: 0, duration: 0 });
+  /** 這個來源沒有原本那一集、先播別集時，記著原本看到哪裡 */
+  const [kept, setKept] = useState<TVSpot | null>(null);
   /** 正要換過去、還沒換好的來源 */
   const [target, setTarget] = useState<SearchResult | null>(null);
+  /** 換不過去的來源；現在用的還是 detail */
+  const [missed, setMissed] = useState<SearchResult | null>(null);
   /** 播不出來、或使用者不想等的來源，找下一個時跳過 */
   const [tried, setTried] = useState<string[]>([]);
   /** 進頁時看到第幾集，前面的都算看完 */
@@ -179,8 +186,12 @@ function TVPlayClient() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const timeRef = useRef(time);
+  /** 影片載入時從第幾秒開始 */
+  const startRef = useRef(0);
   /** 這次載入真的播出來過 */
   const playedRef = useRef(false);
+  /** 把現在看到哪裡寫進紀錄 */
+  const saveRef = useRef(() => undefined as void);
   const lastRepeatRef = useRef(0);
   /** 換來源的號碼牌：又換了一次、或離開了，舊的就作廢 */
   const switchRef = useRef(0);
@@ -203,8 +214,13 @@ function TVPlayClient() {
   const id = searchParams.get('id');
   const title = searchParams.get('title');
   const fileName = searchParams.get('fileName');
-  const initialIndex = Number(searchParams.get('index') || '0');
+  const initialIndex = Math.max(0, Number(searchParams.get('index')) || 0);
   const explicitIndex = searchParams.has('index');
+  /** 詳情頁換了來源、要接著看時，跟 index 一起帶來從第幾秒播 */
+  const carried = explicitIndex && searchParams.has('t');
+  const initialTime = carried
+    ? Math.max(0, Number(searchParams.get('t')) || 0)
+    : 0;
   const requestedLine = searchParams.get('line');
   const year = searchParams.get('year');
   const stype = searchParams.get('stype');
@@ -234,16 +250,29 @@ function TVPlayClient() {
     () => mergeTVBoxBridgePlaybackSources(found, detail),
     [found, detail]
   );
-  // 現在要播（或正要換過去）的來源，以及它不行時換哪一個
+  // 現在用的（或正要換過去的）來源，以及播不出來的是哪一個
   const active = target ?? detail;
   const activeKey = active ? sourceKey(active) : `${source}-${id}`;
-  const others = sources.filter((item) => sourceKey(item) !== activeKey);
-  const next = sortSources(others, tests).find(
-    (item) =>
-      !tried.includes(sourceKey(item)) &&
-      tests.get(sourceKey(item))?.status !== 'bad'
-  );
-  const resumeAt = time.current > 1 ? formatTVTime(time.current) : '';
+  const broken = missed ?? active;
+  const brokenKey = broken ? sourceKey(broken) : activeKey;
+  const others = sources.filter((item) => sourceKey(item) !== brokenKey);
+  /** 換不過去，但原本那個還好好的：先換回去 */
+  const back = Boolean(missed && detail && !tried.includes(activeKey));
+  const next =
+    (back && detail) ||
+    sortSources(others, tests).find(
+      (item) =>
+        !tried.includes(sourceKey(item)) &&
+        tests.get(sourceKey(item))?.status !== 'bad'
+    );
+  /** 真的看到哪裡；換來源、換線路都從這裡接 */
+  const place = kept ?? { index: episodeIndex, at: time.current };
+  const resumeAt =
+    place.at > 1
+      ? `${kept ? `第 ${kept.index + 1} 集 ` : ''}${formatTVTime(place.at)}`
+      : '';
+  /** 正在打開的是第幾集、從第幾秒開始 */
+  const opening = target ? place : { index: episodeIndex, at: time.current };
   /** 正在打開的這部片有幾集；還不知道就是 0 */
   const coming = active?.episodes?.length || total;
 
@@ -269,16 +298,23 @@ function TVPlayClient() {
     const mine = (switchRef.current += 1);
     let begun = false;
     let recalling: Promise<unknown> | undefined;
+    // 換成另一部片：先把這一部看到哪裡寫好，下面會換成新的時間
+    saveRef.current();
+    playedRef.current = false;
+    timeRef.current = { current: initialTime, duration: 0 };
+    setTime(timeRef.current);
     setLoading(true);
     setVideoLoading(true);
     setError('');
     setPlaybackError(false);
     setDetail(null);
     setTarget(null);
+    setMissed(null);
     setTried([]);
     setPlayback(null);
     setFound([]);
-    setEpisodeIndex(Number.isFinite(initialIndex) ? initialIndex : 0);
+    setKept(null);
+    setEpisodeIndex(initialIndex);
 
     const fail = (message: string) => {
       if (mine !== switchRef.current) return;
@@ -288,10 +324,10 @@ function TVPlayClient() {
     /** 上次看到哪裡。先記著，這個來源播不出來時，換過去也從這裡接著播 */
     const recall = async (oldSource: string, oldId: string) => {
       const record = await readRecord(oldSource, oldId);
-      if (mine !== switchRef.current) return record;
-      const saved = explicitIndex ? undefined : record;
-      if (saved) setEpisodeIndex(saved.index - 1);
-      timeRef.current = { current: saved?.play_time ?? 0, duration: 0 };
+      if (mine !== switchRef.current || explicitIndex || !record?.index)
+        return record;
+      setEpisodeIndex(record.index - 1);
+      timeRef.current = { current: record.play_time, duration: 0 };
       setTime(timeRef.current);
       return record;
     };
@@ -299,33 +335,38 @@ function TVPlayClient() {
       const record = await recall(first.source, first.id);
       if (mine !== switchRef.current) return;
       setTarget(first);
-      const whole = await loadPlayable(first);
-      const ready = await restoreTVBoxBridgePlaybackLine(
-        whole,
-        requestedLine,
-        async () => record?.line
-      );
+      let ready: SearchResult;
+      try {
+        ready = await restoreTVBoxBridgePlaybackLine(
+          await loadPlayable(first),
+          requestedLine,
+          async () => record?.line
+        );
+      } catch (reason) {
+        if (mine !== switchRef.current) return;
+        setTarget(null);
+        setMissed(first);
+        fail(getTVErrorMessage(reason, '這個來源現在連不上'));
+        return;
+      }
       if (mine !== switchRef.current) return;
-      const desiredIndex = explicitIndex
-        ? initialIndex
-        : record?.index
-        ? record.index - 1
-        : ready.initialEpisodeIndex || 0;
-      const safeIndex = resolveEpisodeIndexForLine(
-        ready.episodes.length,
-        Number.isFinite(desiredIndex) ? desiredIndex : 0
+      const seen = record?.index ? record.index - 1 : 0;
+      const count = ready.episodes.length;
+      const land = landOn(
+        count,
+        explicitIndex
+          ? { index: initialIndex, at: initialTime }
+          : record?.index
+          ? { index: seen, at: record.play_time }
+          : { index: ready.initialEpisodeIndex || 0, at: 0 }
       );
+      startRef.current = land.startTime;
       setTarget(null);
       setDetail(ready);
-      setEpisodeIndex(safeIndex);
-      setWatched(record?.index ? record.index - 1 : 0);
-      setStartTime(
-        !explicitIndex &&
-          record?.index === safeIndex + 1 &&
-          record.play_time > 1
-          ? record.play_time
-          : 0
-      );
+      setEpisodeIndex(land.index);
+      setKept(land.kept);
+      if (land.kept) setSaid(fewerText(count, land.index));
+      setWatched(carried ? Math.max(seen, initialIndex) : seen);
       setLoading(false);
     };
 
@@ -353,10 +394,7 @@ function TVPlayClient() {
         begun = true;
         // 指定的來源壞了，但找得到別的：不自己換，讓人決定
         if (other) void recalling?.then(() => fail('原本的來源現在連不上'));
-        else
-          begin(first).catch((reason) =>
-            fail(getTVErrorMessage(reason, '這個來源現在連不上'))
-          );
+        else void begin(first);
       },
       loadRef.current.signal
     ).catch((reason) => {
@@ -370,6 +408,8 @@ function TVPlayClient() {
     fileName,
     initialIndex,
     explicitIndex,
+    initialTime,
+    carried,
     requestedLine,
     year,
     stype,
@@ -383,13 +423,14 @@ function TVPlayClient() {
     async function resolve() {
       setPlayback(null);
       if (loading || !detail) return;
+      setMissed(null);
       setError('');
       setPlaybackError(false);
       setVideoLoading(true);
       setIsPlaying(false);
       setIsBuffering(false);
       playedRef.current = false;
-      timeRef.current = { current: startTime, duration: 0 };
+      timeRef.current = { current: startRef.current, duration: 0 };
       setTime(timeRef.current);
       if (!detail.episodes?.[episodeIndex]) {
         setError('這條線路沒有這一集，換一條線路或換來源試試');
@@ -413,7 +454,7 @@ function TVPlayClient() {
     return () => {
       alive = false;
     };
-  }, [detail, episodeIndex, retryNonce, loading, startTime]);
+  }, [detail, episodeIndex, retryNonce, loading]);
 
   useEffect(() => {
     localStorage.setItem('enable_blockad', String(adFilterEnabled));
@@ -444,23 +485,34 @@ function TVPlayClient() {
   }, []);
 
   const switchEpisode = (index: number) => {
-    if (index < 0 || index >= total) return;
+    // 正在換來源時不跳：換好會從原本那一集接著播
+    if (target || index < 0 || index >= total) return;
     setBar(true);
     setButton('play');
     setSeek(null);
+    // 自己選了集數，之後就照這一集記
+    setKept(null);
     // 最後一集播到片尾、或選到正在看的那一集：不要從頭來
     if (index === episodeIndex) return;
-    setStartTime(0);
+    startRef.current = 0;
+    // 先收掉舊影片，它晚到的時間才不會算到新的這一集
+    setPlayback(null);
     setEpisodeIndex(index);
   };
 
   const onTime = (current: number, duration: number) => {
     timeRef.current = { current, duration };
-    playedRef.current = true;
     setTime(timeRef.current);
 
     const video = videoRef.current;
-    if (!skipConfig?.enable || !duration || !video) return;
+    if (!video) return;
+    if (!playedRef.current && !video.paused) {
+      // 真的播出來了：馬上寫一次，集數和線路才會記住
+      playedRef.current = true;
+      saveRef.current();
+      if (detail && carried && !kept) syncUrl(detail, null);
+    }
+    if (!skipConfig?.enable || !duration) return;
     const episodeKey = `${detail?.source || ''}-${detail?.id || ''}-${
       detail?.activeLine || ''
     }-${episodeIndex}`;
@@ -490,11 +542,12 @@ function TVPlayClient() {
   };
 
   useEffect(() => {
-    if (loading || !detail) return;
+    // 先播別集的這段時間不寫，不然原本看到第幾集就沒了
+    if (loading || !detail || kept) return;
     const line = getActiveTVBoxBridgeLine(detail)?.name;
-    const saveProgress = (saveLine = false) => {
-      // 換過來就播不出來的來源不要蓋掉之前的紀錄
-      if (!saveLine && !playedRef.current) return;
+    const saveProgress = () => {
+      // 還沒播出來、或根本播不出來時不要蓋掉之前的紀錄
+      if (!playedRef.current) return;
       const playTime = Number.isFinite(timeRef.current.current)
         ? Math.floor(timeRef.current.current || 0)
         : 0;
@@ -503,7 +556,7 @@ function TVPlayClient() {
         : 0;
 
       // 参考 /play：无有效进度时不保存；同一秒/同一集重复触发不保存，避免网络里刷 /api/playrecords。
-      if (!saveLine && playTime <= 0 && totalTime <= 0) return;
+      if (playTime <= 0 && totalTime <= 0) return;
 
       const last = lastSavedRef.current;
       if (
@@ -547,15 +600,14 @@ function TVPlayClient() {
         .catch(() => undefined);
     };
 
-    if (line) saveProgress(true);
-    const timer = window.setInterval(() => {
-      saveProgress();
-    }, 20000);
+    saveRef.current = saveProgress;
+    const timer = window.setInterval(saveProgress, 20000);
     return () => {
       window.clearInterval(timer);
       saveProgress();
+      saveRef.current = () => undefined;
     };
-  }, [detail, episodeIndex, title, startTime, loading]);
+  }, [detail, episodeIndex, title, loading, kept]);
 
   const toggleFavorite = () => {
     if (!detail) return;
@@ -571,7 +623,8 @@ function TVPlayClient() {
     });
   };
 
-  const updatePlaybackUrl = (item: SearchResult, index: number) => {
+  /** spot 是 null：看到哪裡已經寫進紀錄，網址就不用再帶 */
+  const updatePlaybackUrl = (item: SearchResult, spot: TVSpot | null) => {
     const nextUrl = new URL(window.location.href);
     const previousParams = nextUrl.searchParams.toString();
     if (
@@ -586,8 +639,14 @@ function TVPlayClient() {
     const line = getActiveTVBoxBridgeLine(item)?.name;
     if (line) nextUrl.searchParams.set('line', line);
     else nextUrl.searchParams.delete('line');
-    if (nextUrl.searchParams.has('index'))
-      nextUrl.searchParams.set('index', String(index));
+    if (!spot) {
+      nextUrl.searchParams.delete('index');
+      nextUrl.searchParams.delete('t');
+    } else if (nextUrl.searchParams.has('index')) {
+      nextUrl.searchParams.set('index', String(spot.index));
+      if (nextUrl.searchParams.has('t'))
+        nextUrl.searchParams.set('t', String(Math.floor(spot.at)));
+    }
     const nextParams = nextUrl.searchParams.toString();
     if (nextParams === previousParams) return;
     manualPlaybackParamsRef.current = nextParams;
@@ -597,28 +656,36 @@ function TVPlayClient() {
     window.history.replaceState({ uiPage, uiLayer }, '', nextUrl.toString());
   };
 
-  /** 換好來源或線路：同一集、同一個時間接著播 */
-  const playFrom = (item: SearchResult, at: number, label: string) => {
-    const index = resolveEpisodeIndexForLine(
-      item.episodes.length,
-      episodeIndex
-    );
-    const from = index === episodeIndex ? at : 0;
-    setDetail(item);
-    setEpisodeIndex(index);
-    setStartTime(from);
-    setSaid(
-      `已換成${label}${from > 1 ? `，從 ${formatTVTime(from)} 接著播` : ''}`
-    );
-    // 面板那筆瀏覽紀錄先退完再改網址，不然會改到要退掉的那一筆
+  /** 面板那筆瀏覽紀錄先退完再改網址，不然會改到要退掉的那一筆 */
+  const syncUrl = (item: SearchResult, spot: TVSpot | null) => {
     window.clearTimeout(urlTimerRef.current);
-    urlTimerRef.current = window.setTimeout(
-      () => updatePlaybackUrl(item, index),
-      300
-    );
+    urlTimerRef.current = window.setTimeout(() => {
+      if (window.history.state?.uiLayer) syncUrl(item, spot);
+      else updatePlaybackUrl(item, spot);
+    }, 300);
   };
 
-  /** 準備換來源、換線路：收起面板、忘掉上一次的錯誤，回傳現在播到哪裡 */
+  /** 換好來源或線路：同一集、同一個時間接著播 */
+  const playFrom = (item: SearchResult, label: string) => {
+    const count = item.episodes.length;
+    const land = landOn(count, place);
+    startRef.current = land.startTime;
+    setDetail(item);
+    setEpisodeIndex(land.index);
+    setKept(land.kept);
+    setSaid(
+      `已換成${label}${
+        land.kept
+          ? `，${fewerText(count, land.index)}`
+          : land.startTime
+          ? `，從 ${formatTVTime(land.startTime)} 接著播`
+          : ''
+      }`
+    );
+    syncUrl(item, place);
+  };
+
+  /** 準備換來源、換線路：收起面板、忘掉上一次的錯誤 */
   const beginSwitch = () => {
     switchRef.current += 1;
     setLoading(false);
@@ -629,7 +696,9 @@ function TVPlayClient() {
     setError('');
     setPlaybackError(false);
     setIsBuffering(false);
-    return timeRef.current.current;
+    setTarget(null);
+    setMissed(null);
+    setPlayback(null);
   };
 
   const switchLine = (lineName: string) => {
@@ -639,9 +708,7 @@ function TVPlayClient() {
       setPane(null);
       return;
     }
-    const at = beginSwitch();
-    setTarget(null);
-    setPlayback(null);
+    beginSwitch();
     playFrom(
       {
         ...detail,
@@ -650,7 +717,6 @@ function TVPlayClient() {
         episodes_titles: line.episodes_titles,
         vod_total: line.episodes.length,
       },
-      at,
       line.name
     );
   };
@@ -661,16 +727,17 @@ function TVPlayClient() {
       setPane(null);
       return;
     }
-    const at = beginSwitch();
+    // 播不出來、不想等才換掉的，之後就不再推薦它
+    if ((failed || waiting) && sourceKey(item) !== brokenKey)
+      setTried((keys) => [...keys, brokenKey]);
+    beginSwitch();
     if (same) {
-      setTarget(null);
-      setStartTime(at);
+      startRef.current = timeRef.current.current;
       setRetryNonce((value) => value + 1);
       return;
     }
     const mine = switchRef.current;
     setTarget(item);
-    setPlayback(null);
     try {
       const whole = await loadPlayable(
         tests.get(sourceKey(item))?.item ?? item
@@ -682,22 +749,18 @@ function TVPlayClient() {
       );
       if (mine !== switchRef.current) return;
       setTarget(null);
-      playFrom(ready, at, ready.source_name || ready.source);
+      playFrom(ready, ready.source_name || ready.source);
     } catch (err) {
       if (mine !== switchRef.current) return;
+      // 現在用的還是原本那個來源，它的線路才選得到
+      setTarget(null);
+      setMissed(item);
       setError(getTVErrorMessage(err, '這個來源現在連不上，換一個試試'));
     }
   };
 
-  /** 這個來源不行，換下一個 */
-  const giveUp = () => {
-    if (!next) return;
-    setTried((keys) => [...keys, activeKey]);
-    void switchSource(next);
-  };
-
   const retry = () => {
-    if (active) void switchSource(active);
+    if (broken) void switchSource(broken);
     else setReloadNonce((value) => value + 1);
   };
 
@@ -858,6 +921,11 @@ function TVPlayClient() {
   const nextTest = next && tests.get(sourceKey(next));
 
   const failText = () => {
+    if (back) {
+      return `原本的${active?.source_name || '來源'}還在${
+        resumeAt ? `，會從 ${resumeAt} 接著播` : ''
+      }。`;
+    }
     if (next) {
       const how =
         nextTest?.status === 'ok'
@@ -869,7 +937,7 @@ function TVPlayClient() {
     }
     if (others.length)
       return '其他來源也都試過了，還是播不出來。可以再試一次，或晚點再回來看。';
-    return active
+    return broken
       ? `${
           error || '影片讀不出來'
         }。這部片只有這一個來源，可以再試一次，或晚點再回來看。`
@@ -890,7 +958,7 @@ function TVPlayClient() {
           muted={volume.muted}
           adFilterEnabled={adFilterEnabled}
           playbackRate={playbackRate}
-          startTime={startTime}
+          startTime={startRef.current}
           onTime={onTime}
           onPlayingChange={setIsPlaying}
           onBufferingChange={setIsBuffering}
@@ -1070,15 +1138,24 @@ function TVPlayClient() {
               ? '正在打開影片'
               : coming === 1
               ? '正在打開電影'
-              : `正在打開第 ${number} 集`
+              : `正在打開第 ${opening.index + 1} 集`
           }
-          text={[showTitle, active && resumeAt && `會從 ${resumeAt} 接著播`]
+          text={[
+            showTitle,
+            active &&
+              opening.at > 1 &&
+              `會從 ${formatTVTime(opening.at)} 接著播`,
+          ]
             .filter(Boolean)
             .join('　')}
           note={active ? `正在連${active.source_name || '來源'}` : '正在找來源'}
         >
           {next && (
-            <TVBtn icon={Replace} data-tv-first onClick={giveUp}>
+            <TVBtn
+              icon={Replace}
+              data-tv-first
+              onClick={() => void switchSource(next)}
+            >
               不等了，換下一個來源
             </TVBtn>
           )}
@@ -1095,15 +1172,21 @@ function TVPlayClient() {
       {failed && (
         <TVFail
           title={
-            active || others.length
-              ? `${active?.source_name || '這個來源'}播不出來`
+            broken || others.length
+              ? `${broken?.source_name || '這個來源'}播不出來`
               : '這部片現在打不開'
           }
           text={failText()}
         >
           {next && (
-            <TVBtn icon={Replace} data-tv-first onClick={giveUp}>
-              換下一個來源
+            <TVBtn
+              icon={Replace}
+              data-tv-first
+              onClick={() => void switchSource(next)}
+            >
+              {back
+                ? `換回${next.source_name || '原本的來源'}`
+                : '換下一個來源'}
             </TVBtn>
           )}
           {/* 說播不出來之後才找到別的來源：也換一顆新的，焦點才會移過去 */}
@@ -1176,7 +1259,7 @@ function TVPlayClient() {
               }
               onRetest={() => void runTests(sources, true)}
               onPick={switchSource}
-              lines={bridgeLines.length > 1 && !target ? bridgeLines : []}
+              lines={bridgeLines.length > 1 ? bridgeLines : []}
               line={activeBridgeLine?.name}
               onPickLine={switchLine}
             />
@@ -1195,7 +1278,7 @@ function TVPlayClient() {
               skipAds={adFilterEnabled}
               onSkipAds={() => {
                 // 去廣告要重新載入，先記住現在播到哪裡
-                setStartTime(timeRef.current.current);
+                startRef.current = timeRef.current.current;
                 setAdFilterEnabled(!adFilterEnabled);
               }}
               muted={volume.muted}

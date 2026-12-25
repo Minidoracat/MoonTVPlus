@@ -33,8 +33,12 @@ function writeBookHistoryCache(records: Record<string, BookReadRecord>) {
   localStorage.setItem(BOOK_HISTORY_KEY, JSON.stringify(trimRecords(records)));
 }
 
-export function getCachedBookReadRecordsSnapshot(): Record<string, BookReadRecord> {
-  return readBookHistoryCache();
+/** 伺服器收下了才能呼叫：先改的話，沒存成時換一頁看到的就是假的 */
+function updateBookHistoryCache(change: (records: Record<string, BookReadRecord>) => void) {
+  const records = readBookHistoryCache();
+  change(records);
+  writeBookHistoryCache(records);
+  window.dispatchEvent(new CustomEvent('bookHistoryUpdated', { detail: trimRecords(records) }));
 }
 
 export async function getAllBookShelf(): Promise<Record<string, BookShelfItem>> {
@@ -97,10 +101,6 @@ export async function getAllBookReadRecords(): Promise<Record<string, BookReadRe
 export async function saveBookReadRecord(sourceId: string, bookId: string, record: BookReadRecord): Promise<void> {
   const key = generateStorageKey(sourceId, bookId);
   if (isRemoteStorage()) {
-    const cached = readBookHistoryCache();
-    cached[key] = record;
-    writeBookHistoryCache(cached);
-    window.dispatchEvent(new CustomEvent('bookHistoryUpdated', { detail: trimRecords(cached) }));
     await fetchWithAuth('/api/books/history', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -108,24 +108,18 @@ export async function saveBookReadRecord(sourceId: string, bookId: string, recor
       // 關掉分頁時的最後一筆進度，沒有 keepalive 常被瀏覽器丟掉
       keepalive: true,
     });
-    return;
   }
-  const data = await getAllBookReadRecords();
-  data[key] = record;
-  writeBookHistoryCache(data);
+  updateBookHistoryCache((records) => {
+    records[key] = record;
+  });
 }
 
 export async function deleteBookReadRecord(sourceId: string, bookId: string): Promise<void> {
   const key = generateStorageKey(sourceId, bookId);
   if (isRemoteStorage()) {
-    const cached = readBookHistoryCache();
-    delete cached[key];
-    writeBookHistoryCache(cached);
-    window.dispatchEvent(new CustomEvent('bookHistoryUpdated', { detail: cached }));
     await fetchWithAuth(`/api/books/history?key=${encodeURIComponent(key)}`, { method: 'DELETE' });
-    return;
   }
-  const data = await getAllBookReadRecords();
-  delete data[key];
-  writeBookHistoryCache(data);
+  updateBookHistoryCache((records) => {
+    delete records[key];
+  });
 }

@@ -1,14 +1,4 @@
-import {
-  getTVSearchYear,
-  inferTVSearchType,
-  selectTVSearchSources,
-  uniqueTVSearchSources,
-} from '@/lib/tv-search';
 import { resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
-import {
-  getTVBoxBridgeLines,
-  isTVBoxBridgeSource,
-} from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 
 export type TVEpisodePlayback = {
@@ -29,7 +19,7 @@ const searchRequests = new Map<string, Promise<SearchResult[]>>();
 /** TV 界面的错误提示不透出接口路径、状态码和响应正文。 */
 export function getTVErrorMessage(
   error: unknown,
-  fallback = '操作失败，请稍后重试'
+  fallback = '沒有成功，等一下再試一次'
 ): string {
   const message = (
     error instanceof Error
@@ -39,22 +29,23 @@ export function getTVErrorMessage(
       : ''
   ).trim();
   if (/未返回播放地址|播放(?:地址|链接)为空/.test(message))
-    return '该线路未返回播放地址，请尝试其他线路';
+    return '這條線路沒有給播放網址，換一條線路或換來源試試';
   if (/超时|timeout|timed\s*out/i.test(message))
-    return '该线路响应超时，请稍后重试';
+    return '等太久沒有回應，再試一次或換來源';
   if (/需要(?:二次|额外)解析/.test(message))
-    return '该线路需要进一步解析，请尝试其他线路';
-  if (/未启用|停用|不可用/.test(message)) return '该源暂不可用，请尝试其他源';
+    return '這條線路不能直接播，換一條線路或換來源試試';
+  if (/未启用|停用|不可用/.test(message))
+    return '這個來源現在不能用，換一個來源試試';
   if (/当前设备.*(?:不支持|无法)/.test(message))
-    return '当前设备无法检测该线路，请尝试其他线路';
+    return '這台裝置測不出這條線路的速度，可以直接播看看';
   if (/不支持测速|直播线路/.test(message))
-    return '未能获取媒体测速数据，请尝试其他线路';
+    return '這條線路測不出速度，可以直接播看看';
   if (
     /媒体加载失败|HLS播放失败|networkError|mediaError|Failed to fetch/i.test(
       message
     )
   )
-    return '媒体加载失败，请尝试其他线路';
+    return '影片讀不出來，換一條線路或換來源試試';
   if (
     !/[\u4e00-\u9fff]/.test(message) ||
     message.length > 120 ||
@@ -83,7 +74,7 @@ export function cacheTVSearchResults(query: string, results: SearchResult[]) {
   }
 }
 
-function getCachedSearchResults(query?: string | null) {
+export function getCachedSearchResults(query?: string | null) {
   const keyword = query?.trim();
   if (!keyword || typeof window === 'undefined') return null;
   try {
@@ -101,7 +92,7 @@ function getCachedSearchResults(query?: string | null) {
   return null;
 }
 
-async function fetchSearchResults(query: string) {
+export async function fetchSearchResults(query: string) {
   const keyword = query.trim();
   const cached = getCachedSearchResults(keyword);
   if (cached) return cached;
@@ -112,7 +103,7 @@ async function fetchSearchResults(query: string) {
     cache: 'no-store',
   })
     .then(async (res) => {
-      if (!res.ok) throw new Error('搜索播放源失败');
+      if (!res.ok) throw new Error('現在找不到來源，等一下再試一次');
       const data = await res.json();
       const results = (
         Array.isArray(data.results) ? data.results : []
@@ -140,83 +131,8 @@ export async function fetchTVSourceDetail(params: {
   const res = await fetch(`/api/source-detail?${qs.toString()}`, {
     cache: 'no-store',
   });
-  if (!res.ok) throw new Error('获取视频详情失败');
+  if (!res.ok) throw new Error('這個來源現在連不上，再試一次或換來源');
   return (await res.json()) as SearchResult;
-}
-
-export async function fetchTVDetail(params: {
-  source?: string | null;
-  id?: string | null;
-  title?: string | null;
-  fileName?: string | null;
-  line?: string | null;
-  year?: string | null;
-  stype?: string | null;
-  searchQuery?: string | null;
-}): Promise<{ detail: SearchResult; sources: SearchResult[] }> {
-  const { source, id, title, fileName, line, year, stype, searchQuery } =
-    params;
-
-  if (source && id) {
-    const detail = await fetchTVSourceDetail({
-      source,
-      id,
-      title,
-      fileName,
-      line,
-    });
-    let sources: SearchResult[] = [detail];
-    const searchTitle = searchQuery || title || detail.title;
-    if (searchTitle) {
-      try {
-        const list = await fetchSearchResults(searchTitle);
-        const selected =
-          list.find((item) => item.source === source && item.id === id) ||
-          detail;
-        sources = selectTVSearchSources(
-          list,
-          {
-            title: selected.title,
-            year: year || getTVSearchYear(selected),
-            stype: stype || inferTVSearchType(selected),
-          },
-          detail
-        );
-      } catch {
-        // 换源搜索失败不影响当前播放
-      }
-    }
-    return { detail, sources };
-  }
-
-  if (!title) throw new Error('缺少片名');
-  const list = await fetchSearchResults(searchQuery || title);
-  const selected = selectTVSearchSources(list, { title, year, stype })[0];
-  if (!selected) throw new Error('未找到该影片的播放源');
-  const sources = selectTVSearchSources(list, {
-    title: selected.title,
-    year: year || getTVSearchYear(selected),
-    stype: stype || inferTVSearchType(selected),
-  });
-  let detail = sources[0];
-  if (
-    !detail.episodes?.length ||
-    (isTVBoxBridgeSource(detail.source) &&
-      getTVBoxBridgeLines(detail).length === 0)
-  ) {
-    try {
-      detail = await fetchTVSourceDetail({
-        source: detail.source,
-        id: detail.id,
-        title: detail.title || title,
-        fileName,
-        line,
-      });
-    } catch {
-      // 单个源的详情失败时，仍可优选其他匹配源。
-    }
-  }
-  return { detail, sources: uniqueTVSearchSources([detail, ...sources]) };
 }
 
 export async function resolveTVEpisodePlayback(
@@ -286,22 +202,18 @@ export async function resolveTVEpisodePlayback(
   return { url, sourceType, live };
 }
 
-export async function resolveTVEpisodeUrl(
-  rawUrl: string,
-  source?: string,
-  proxyMode?: boolean
-) {
-  return (await resolveTVEpisodePlayback(rawUrl, source, proxyMode)).url;
+/** 36:00、1:52:08 */
+export function formatTVTime(seconds: number) {
+  const total = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const two = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(total / 3600);
+  const rest = `${two(Math.floor((total % 3600) / 60))}:${two(total % 60)}`;
+  return hours ? `${hours}:${rest}` : rest;
 }
 
-export function formatTVTime(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '00:00';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  return h > 0
-    ? `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s
-        .toString()
-        .padStart(2, '0')}`
-    : `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+/** 集名。只是「第08集」這種就不用再寫一次，回傳空字串 */
+export function getTVEpisodeName(title: string | undefined, index: number) {
+  const name = title?.trim() ?? '';
+  const number = /^(?:第\s*)?(\d+)\s*[集話话期回]?$/.exec(name)?.[1];
+  return Number(number) === index + 1 ? '' : name;
 }

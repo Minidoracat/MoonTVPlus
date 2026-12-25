@@ -1,203 +1,166 @@
 'use client';
 
-import { Loader2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
-  BangumiCalendarData,
+  type BangumiCalendarData,
   GetBangumiCalendarData,
 } from '@/lib/bangumi.client';
 
+import { type TVList, detailHref, useTVLists } from '@/components/tv/data';
+import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
-import TVRow from '@/components/tv/TVRow';
-import { TVItem, TVSection } from '@/components/tv/types';
+import TVRow, { tvBlanks, TVMiss, TVRows } from '@/components/tv/TVRow';
+import { TVChip, TVNone } from '@/components/tv/ui';
 
-const weekdayMap: Record<string, string> = {
-  Mon: '周一',
-  Tue: '周二',
-  Wed: '周三',
-  Thu: '周四',
-  Fri: '周五',
-  Sat: '周六',
-  Sun: '周日',
-};
-
-async function loadDouban(
-  kind: 'movie' | 'tv',
-  tag: string,
-  type: TVItem['type']
-): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
-  );
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
-}
-
-function bangumiToItem(anime: BangumiCalendarData['items'][number]): TVItem {
-  const title = anime.name_cn || anime.name;
-  return {
-    id: String(anime.id),
-    title,
-    poster:
-      anime.images?.common ||
-      anime.images?.medium ||
-      anime.images?.small ||
-      anime.images?.grid ||
-      anime.images?.large ||
-      '',
-    rate: anime.rating?.score ? anime.rating.score.toFixed(1) : '新番',
-    year: anime.air_date?.split('-')?.[0] || '更新中',
-    type: 'tv',
-    href: `/tv/play?title=${encodeURIComponent(title)}&stype=tv`,
-  };
-}
+const LISTS: TVList[] = [
+  {
+    title: '熱門動漫',
+    kind: 'tv',
+    find: { category: 'tv', type: 'tv_animation' },
+  },
+  {
+    title: '日本動畫',
+    kind: 'tv',
+    find: { category: '动画', format: '电视剧', region: '日本' },
+  },
+  {
+    title: '國產動畫',
+    kind: 'tv',
+    find: { category: '动画', format: '电视剧', region: '中国大陆' },
+  },
+  { title: '動畫電影', kind: 'movie', find: { category: '动画' } },
+];
+const DAYS = [
+  ['Mon', '週一'],
+  ['Tue', '週二'],
+  ['Wed', '週三'],
+  ['Thu', '週四'],
+  ['Fri', '週五'],
+  ['Sat', '週六'],
+  ['Sun', '週日'],
+];
 
 export default function TVAnimePage() {
-  const [calendar, setCalendar] = useState<BangumiCalendarData[]>([]);
-  const [rows, setRows] = useState<TVSection[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [activeDay, setActiveDay] = useState('');
+  /** null 還在拿，false 拿不到 */
+  const [calendar, setCalendar] = useState<
+    BangumiCalendarData[] | null | false
+  >(null);
+  const [today, setToday] = useState('');
+  const [picked, setPicked] = useState('');
+  const { states, failed, retry } = useTVLists(LISTS);
 
-  useEffect(() => {
-    const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    setActiveDay(weekdays[new Date().getDay()]);
+  const load = useCallback(() => {
+    setCalendar(null);
+    GetBangumiCalendarData().then(setCalendar, () => setCalendar(false));
   }, []);
-
   useEffect(() => {
-    let alive = true;
-    async function load() {
-      setLoading(true);
-      const [calendarData, hotAnime, jpAnime, cnAnime, animeMovies] =
-        await Promise.all([
-          GetBangumiCalendarData().catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '日本动画', 'tv').catch(() => []),
-          loadDouban('tv', '国产动画', 'tv').catch(() => []),
-          loadDouban('movie', '动画', 'movie').catch(() => []),
-        ]);
-      if (!alive) return;
-      setCalendar(calendarData);
-      setRows(
-        [
-          {
-            title: '热门动漫',
-            subtitle: '热门动画与新番推荐',
-            items: hotAnime,
-          },
-          {
-            title: '日本动画',
-            subtitle: '番剧、经典与口碑动画',
-            items: jpAnime,
-          },
-          { title: '国产动画', subtitle: '国创动画专区', items: cnAnime },
-          {
-            title: '动画电影',
-            subtitle: '适合大屏观看的剧场版',
-            items: animeMovies,
-          },
-        ].filter((section) => section.items.length > 0)
-      );
-      setLoading(false);
-    }
+    setToday(DAYS[(new Date().getDay() + 6) % 7][0]);
     load();
-    return () => {
-      alive = false;
-    };
-  }, []);
+  }, [load]);
 
-  const activeCalendar = useMemo(() => {
-    return calendar.find((item) => item.weekday.en === activeDay);
-  }, [calendar, activeDay]);
+  const showsOn = (day: string) =>
+    (calendar || [])
+      .find(({ weekday }) => weekday.en === day)
+      ?.items.filter(({ images }) => images) ?? [];
+  const day = picked || today;
+  const shows = showsOn(day);
+  const title =
+    day === today
+      ? '今天更新'
+      : `${DAYS.find(([key]) => key === day)?.[1]}更新`;
 
-  const activeItems = useMemo(() => {
-    return (activeCalendar?.items || [])
-      .filter((item) => item.images)
-      .map(bangumiToItem);
-  }, [activeCalendar]);
+  if (calendar === false && failed) {
+    return (
+      <TVLayout>
+        <TVNone
+          title='拿不到片單'
+          text='看看電視有沒有連上網路，再按重新整理。'
+          onRetry={() => {
+            load();
+            retry();
+          }}
+          search
+        />
+      </TVLayout>
+    );
+  }
 
   return (
-    <TVLayout>
-      <section className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-6'>
-        <h1 className='text-4xl font-medium leading-tight'>动漫更新时间表</h1>
-        <p className='mt-2 text-lg leading-7 text-[#a1a1a6] lg:text-xl'>
-          按周查看新番放送，左右选择日期
-        </p>
-
-        {calendar.length > 0 && (
-          <div className='-mx-2 mt-4 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'>
-            <div
-              data-tv-focus-row='horizontal'
-              aria-label='放送日期'
-              className='flex w-max min-w-full gap-3'
-            >
-              {calendar.map((day) => (
-                <button
-                  key={day.weekday.en}
-                  type='button'
-                  aria-pressed={activeDay === day.weekday.en}
-                  onClick={() => setActiveDay(day.weekday.en)}
-                  className={`tv-focusable flex h-14 min-w-28 shrink-0 cursor-pointer items-center justify-center gap-3 whitespace-nowrap rounded-lg border px-4 text-xl outline-none ${
-                    activeDay === day.weekday.en
-                      ? 'border-white/10 bg-[#232325] font-medium text-[#ededed]'
-                      : 'border-transparent text-[#a1a1a6] hover:bg-[#232325] hover:text-[#ededed]'
-                  }`}
-                >
-                  {weekdayMap[day.weekday.en] || day.weekday.en}
-                  <span className='text-lg tabular-nums text-[#a1a1a6]'>
-                    {day.items?.length || 0}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {loading ? (
+    <TVLayout ready={calendar !== null}>
+      {calendar !== false && (
         <div
-          role='status'
-          className='mt-12 flex items-center justify-center gap-3 text-xl text-[#a1a1a6]'
+          className='ui-tv-chips ui-tv-days'
+          role='group'
+          aria-label='看哪一天更新的'
+          data-tv-row
         >
-          <Loader2
-            className='h-[18px] w-[18px] animate-spin motion-reduce:animate-none'
-            strokeWidth={1.5}
-            aria-hidden='true'
-          />
-          正在加载动漫内容
-        </div>
-      ) : (
-        <div className='mt-8'>
-          {activeItems.length > 0 ? (
-            <TVRow
-              section={{
-                title: `${weekdayMap[activeDay] || activeDay}更新`,
-                subtitle: '当天放送的新番',
-                items: activeItems,
-              }}
-            />
-          ) : (
-            <section>
-              <h2 className='text-2xl font-medium lg:text-3xl'>
-                {weekdayMap[activeDay] || activeDay}更新
-              </h2>
-              <p
-                role='status'
-                className='mt-4 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 text-xl text-[#a1a1a6]'
-              >
-                {calendar.length === 0
-                  ? '暂时无法获取放送日历'
-                  : '当天暂无新番放送'}
-              </p>
-            </section>
-          )}
-          {rows.map((section) => (
-            <TVRow key={section.title} section={section} />
+          {DAYS.map(([key, label]) => (
+            <TVChip
+              key={key}
+              data-tv-key={key}
+              on={key === day}
+              onClick={() => setPicked(key)}
+            >
+              {key === today ? '今天' : label}
+              {calendar && <small>{showsOn(key).length} 部</small>}
+            </TVChip>
           ))}
         </div>
       )}
+      {calendar === null && (
+        <TVRow title={title} busy>
+          {tvBlanks()}
+        </TVRow>
+      )}
+      {calendar === false && (
+        <TVMiss
+          title='今天更新'
+          text='拿不到新番表，其他片單可以照看。'
+          onRetry={load}
+        />
+      )}
+      {calendar && !shows.length && (
+        <TVMiss
+          title={title}
+          text='這天沒有新番更新，可以看看別天。'
+          onRetry={calendar.length ? undefined : load}
+        />
+      )}
+      {shows.length > 0 && (
+        <div data-tv-first>
+          {/* 換一天就從頭看，不留在上一天捲到的地方 */}
+          <TVRow key={day} title={title}>
+            {shows.map((show) => {
+              const { images, rating } = show;
+              const item = {
+                id: String(show.id),
+                title: show.name_cn || show.name,
+                poster:
+                  images.common ||
+                  images.medium ||
+                  images.small ||
+                  images.grid ||
+                  images.large,
+                type: 'tv' as const,
+              };
+              return (
+                <TVCard
+                  key={show.id}
+                  // 播出年份常跟來源寫的不一樣，帶了會找不到
+                  href={detailHref(item)}
+                  item={{
+                    ...item,
+                    year: show.air_date?.split('-')[0],
+                    rate: rating?.score ? rating.score.toFixed(1) : '',
+                  }}
+                />
+              );
+            })}
+          </TVRow>
+        </div>
+      )}
+      <TVRows lists={LISTS} states={states} onRetry={retry} />
     </TVLayout>
   );
 }

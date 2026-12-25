@@ -1,16 +1,17 @@
+import type { TVList } from '@/components/tv/data';
 import TVBrowsePage from '@/components/tv/TVBrowsePage';
 
+const LISTS: TVList[] = [
+  { title: '熱門綜藝', kind: 'tv', find: { category: 'show', type: 'show' } },
+  {
+    title: '大陸綜藝',
+    kind: 'tv',
+    find: { category: 'show', type: 'show_domestic' },
+  },
+  { title: '韓國綜藝', kind: 'tv', find: { format: '综艺', region: '韩国' } },
+  { title: '脫口秀', kind: 'tv', find: { format: '综艺', label: '脱口秀' } },
+];
+
 export default function TVVarietyPage() {
-  return (
-    <TVBrowsePage
-      title='综艺'
-      subtitle='浏览热门综艺、大陆综艺、韩国综艺与脱口秀'
-      sections={[
-        { title: '热门综艺', kind: 'tv', tag: '综艺', type: 'tv' },
-        { title: '大陆综艺', kind: 'tv', tag: '大陆综艺', type: 'tv' },
-        { title: '韩国综艺', kind: 'tv', tag: '韩国综艺', type: 'tv' },
-        { title: '脱口秀', kind: 'tv', tag: '脱口秀', type: 'tv' },
-      ]}
-    />
-  );
+  return <TVBrowsePage lists={LISTS} />;
 }

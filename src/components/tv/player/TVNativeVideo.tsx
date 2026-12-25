@@ -1,7 +1,6 @@
 'use client';
 
-import { Loader2, Pause, Play } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 
 import {
   createAdFilteringHlsLoader,
@@ -35,49 +34,62 @@ function getSourceType(url: string, explicitType?: SourceType): SourceType {
   return 'native';
 }
 
+/** 只有影片本身。讀取中、暫停、播不出來的畫面由播放頁依下面的通知自己畫 */
 export default function TVNativeVideo({
   url,
+  videoRef,
   poster,
   live = false,
   title,
+  volume,
+  muted,
   onTime,
   onError: onPlaybackError,
   onPlayingChange,
   onBufferingChange,
+  onLoadingChange,
   adFilterEnabled = false,
   playbackRate = 1,
   startTime = 0,
-  command,
   sourceType,
-  className = '',
 }: {
   url: string;
+  videoRef: RefObject<HTMLVideoElement>;
   poster?: string;
   live?: boolean;
   title?: string;
+  /** 0 到 1 */
+  volume: number;
+  muted: boolean;
   onTime?: (current: number, duration: number) => void;
   onError?: () => void;
   onPlayingChange?: (playing: boolean) => void;
   onBufferingChange?: (buffering: boolean) => void;
+  /** 第一個畫面出來之前都是 true */
+  onLoadingChange?: (loading: boolean) => void;
   adFilterEnabled?: boolean;
   playbackRate?: number;
   startTime?: number;
-  command?: number;
   sourceType?: SourceType;
-  className?: string;
 }) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const onTimeRef = useRef<typeof onTime>(onTime);
-  const onPlaybackErrorRef = useRef<typeof onPlaybackError>(onPlaybackError);
-  const onPlayingChangeRef = useRef<typeof onPlayingChange>(onPlayingChange);
-  const onBufferingChangeRef =
-    useRef<typeof onBufferingChange>(onBufferingChange);
+  const on = useRef({
+    time: onTime,
+    error: onPlaybackError,
+    playing: onPlayingChange,
+    buffering: onBufferingChange,
+    loading: onLoadingChange,
+  });
+  on.current = {
+    time: onTime,
+    error: onPlaybackError,
+    playing: onPlayingChange,
+    buffering: onBufferingChange,
+    loading: onLoadingChange,
+  };
+  const rateRef = useRef(playbackRate);
+  rateRef.current = playbackRate;
   const bufferingTimerRef = useRef<number | null>(null);
   const bufferingStateRef = useRef(false);
-  const [loading, setLoading] = useState(false);
-  const [buffering, setBuffering] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [error, setError] = useState('');
 
   // 后台配的自定义去广告代码（和 /play、/duanju/play 共用同一份缓存）
   const customAdFilterCodeRef = useRef('');
@@ -93,20 +105,11 @@ export default function TVNativeVideo({
   }, []);
 
   useEffect(() => {
-    onTimeRef.current = onTime;
-  }, [onTime]);
-
-  useEffect(() => {
-    onPlaybackErrorRef.current = onPlaybackError;
-  }, [onPlaybackError]);
-
-  useEffect(() => {
-    onPlayingChangeRef.current = onPlayingChange;
-  }, [onPlayingChange]);
-
-  useEffect(() => {
-    onBufferingChangeRef.current = onBufferingChange;
-  }, [onBufferingChange]);
+    const video = videoRef.current;
+    if (!video) return;
+    video.volume = volume;
+    video.muted = muted;
+  }, [videoRef, volume, muted]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -114,12 +117,9 @@ export default function TVNativeVideo({
     const videoEl = video;
 
     let disposed = false;
-    setLoading(true);
+    on.current.loading?.(true);
     bufferingStateRef.current = false;
-    setBuffering(false);
-    onBufferingChangeRef.current?.(false);
-    setError('');
-    setPlaying(false);
+    on.current.buffering?.(false);
 
     const cleanup = () => {
       if (videoEl.hls) {
@@ -143,8 +143,7 @@ export default function TVNativeVideo({
     const setBufferingState = (next: boolean) => {
       if (bufferingStateRef.current === next) return;
       bufferingStateRef.current = next;
-      setBuffering(next);
-      onBufferingChangeRef.current?.(next);
+      on.current.buffering?.(next);
     };
 
     const clearBuffering = () => {
@@ -167,6 +166,13 @@ export default function TVNativeVideo({
           setBufferingState(true);
         }
       }, 700);
+    };
+
+    const onError = () => {
+      if (disposed) return;
+      on.current.loading?.(false);
+      clearBuffering();
+      on.current.error?.();
     };
 
     async function attach() {
@@ -196,6 +202,10 @@ export default function TVNativeVideo({
               maxBufferLength: live ? 18 : 45,
               ...(CustomLoader ? { loader: CustomLoader } : {}),
             });
+            // hls.js 重試完還是失敗時，<video> 不會有 error 事件，要自己通知
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (data.fatal) onError();
+            });
             hls.loadSource(url);
             hls.attachMedia(videoEl);
             videoEl.hls = hls;
@@ -208,6 +218,7 @@ export default function TVNativeVideo({
           const flvjs = flvModule.default;
           if (flvjs.isSupported()) {
             const flv = flvjs.createPlayer({ type: 'flv', url, isLive: live });
+            flv.on(flvjs.Events.ERROR, onError);
             flv.attachMediaElement(videoEl);
             flv.load();
             videoEl.flv = flv;
@@ -220,13 +231,11 @@ export default function TVNativeVideo({
 
         videoEl.setAttribute('playsinline', 'true');
         videoEl.setAttribute('webkit-playsinline', 'true');
-        videoEl.playbackRate = playbackRate;
-        videoEl.muted = false;
+        videoEl.playbackRate = rateRef.current;
         playSafely();
       } catch (err) {
         console.error('[TVNativeVideo] attach failed:', err);
-        setError('播放器初始化失败');
-        setLoading(false);
+        onError();
       }
     }
 
@@ -253,34 +262,22 @@ export default function TVNativeVideo({
     };
     const onLoaded = () => {
       seekToInitialTime();
-      setLoading(false);
+      on.current.loading?.(false);
       clearBuffering();
     };
     const onPlay = () => {
-      setPlaying(true);
       clearBuffering();
-      onPlayingChangeRef.current?.(true);
-    };
-    const onPlaying = () => {
-      setPlaying(true);
-      clearBuffering();
-      onPlayingChangeRef.current?.(true);
+      on.current.playing?.(true);
     };
     const onPause = () => {
-      setPlaying(false);
       clearBuffering();
-      onPlayingChangeRef.current?.(false);
-    };
-    const onBuffering = () => scheduleBuffering();
-    const onError = () => {
-      setLoading(false);
-      clearBuffering();
-      setError('视频加载失败，请尝试切换线路或频道');
-      onPlaybackErrorRef.current?.();
+      on.current.playing?.(false);
     };
     const onTimeUpdate = () => {
       clearBuffering();
-      onTimeRef.current?.(videoEl.currentTime || 0, videoEl.duration || 0);
+      // 一載入就失敗的網址也會送一次 0 秒，別拿它蓋掉要接著播的時間
+      if (videoEl.readyState < HTMLMediaElement.HAVE_METADATA) return;
+      on.current.time?.(videoEl.currentTime || 0, videoEl.duration || 0);
     };
 
     videoEl.addEventListener('loadedmetadata', seekToInitialTime);
@@ -288,11 +285,11 @@ export default function TVNativeVideo({
     videoEl.addEventListener('canplay', onLoaded);
     videoEl.addEventListener('canplaythrough', onLoaded);
     videoEl.addEventListener('play', onPlay);
-    videoEl.addEventListener('playing', onPlaying);
+    videoEl.addEventListener('playing', onPlay);
     videoEl.addEventListener('pause', onPause);
-    videoEl.addEventListener('waiting', onBuffering);
-    videoEl.addEventListener('stalled', onBuffering);
-    videoEl.addEventListener('seeking', onBuffering);
+    videoEl.addEventListener('waiting', scheduleBuffering);
+    videoEl.addEventListener('stalled', scheduleBuffering);
+    videoEl.addEventListener('seeking', scheduleBuffering);
     videoEl.addEventListener('seeked', clearBuffering);
     videoEl.addEventListener('error', onError);
     videoEl.addEventListener('timeupdate', onTimeUpdate);
@@ -304,88 +301,37 @@ export default function TVNativeVideo({
       videoEl.removeEventListener('canplay', onLoaded);
       videoEl.removeEventListener('canplaythrough', onLoaded);
       videoEl.removeEventListener('play', onPlay);
-      videoEl.removeEventListener('playing', onPlaying);
+      videoEl.removeEventListener('playing', onPlay);
       videoEl.removeEventListener('pause', onPause);
-      videoEl.removeEventListener('waiting', onBuffering);
-      videoEl.removeEventListener('stalled', onBuffering);
-      videoEl.removeEventListener('seeking', onBuffering);
+      videoEl.removeEventListener('waiting', scheduleBuffering);
+      videoEl.removeEventListener('stalled', scheduleBuffering);
+      videoEl.removeEventListener('seeking', scheduleBuffering);
       videoEl.removeEventListener('seeked', clearBuffering);
       videoEl.removeEventListener('error', onError);
       videoEl.removeEventListener('timeupdate', onTimeUpdate);
       clearBuffering();
       cleanup();
     };
-  }, [url, live, startTime, adFilterEnabled, playbackRate, sourceType]);
+    // 速度不放進來：換速度不用重新載入，不然會跳回開始播的地方
+  }, [videoRef, url, live, startTime, adFilterEnabled, sourceType]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (video) video.playbackRate = playbackRate;
-  }, [playbackRate]);
-
-  const toggle = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) video.play().catch(() => undefined);
-    else video.pause();
-  };
-
-  useEffect(() => {
-    if (command) toggle();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [command]);
+  }, [videoRef, playbackRate]);
 
   return (
-    <div className={`relative h-full w-full bg-black ${className}`}>
-      <video
-        ref={videoRef}
-        poster={poster}
-        className='h-full w-full bg-black object-contain'
-        controls={false}
-        playsInline
-        preload='auto'
-        onClick={toggle}
-        aria-label={title || 'TV 视频播放器'}
-      />
-      {(loading || buffering) && (
-        <div
-          role='status'
-          className='pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-white'
-        >
-          <div className='flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#19191b]/95 px-6 py-4 text-xl text-[#ededed]'>
-            <Loader2
-              strokeWidth={1.5}
-              aria-hidden='true'
-              className='h-[18px] w-[18px] animate-spin text-[#a1a1a6] motion-reduce:animate-none'
-            />
-            <span>{buffering ? '缓冲中' : '正在载入'}</span>
-          </div>
-        </div>
-      )}
-      {error && (
-        <div
-          role='alert'
-          className='absolute inset-0 flex items-center justify-center bg-black/70 p-8 text-center text-xl leading-8 text-[#ededed]'
-        >
-          {error}
-        </div>
-      )}
-      <button
-        data-tv-player-control
-        type='button'
-        onClick={toggle}
-        className='tv-focusable absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-2xl bg-[#19191b]/80 text-white opacity-0 outline-none transition-opacity duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none hover:opacity-100 focus:opacity-100'
-        aria-label={playing ? '暂停' : '播放'}
-      >
-        {playing ? (
-          <Pause strokeWidth={1.5} aria-hidden='true' className='h-6 w-6' />
-        ) : (
-          <Play
-            strokeWidth={1.5}
-            aria-hidden='true'
-            className='h-6 w-6 fill-current'
-          />
-        )}
-      </button>
-    </div>
+    <video
+      ref={videoRef}
+      poster={poster}
+      controls={false}
+      playsInline
+      preload='auto'
+      onClick={({ currentTarget: video }) => {
+        if (video.paused) video.play().catch(() => undefined);
+        else video.pause();
+      }}
+      aria-label={title || '影片'}
+    />
   );
 }

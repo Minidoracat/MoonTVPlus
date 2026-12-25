@@ -1,16 +1,21 @@
+import type { TVList } from '@/components/tv/data';
 import TVBrowsePage from '@/components/tv/TVBrowsePage';
 
+const LISTS: TVList[] = [
+  {
+    title: '熱門電影',
+    kind: 'movie',
+    find: { category: '热门', type: '全部' },
+  },
+  {
+    title: '高分電影',
+    kind: 'movie',
+    find: { category: '豆瓣高分', type: '全部' },
+  },
+  { title: '動作電影', kind: 'movie', find: { category: '动作' } },
+  { title: '科幻電影', kind: 'movie', find: { category: '科幻' } },
+];
+
 export default function TVMoviePage() {
-  return (
-    <TVBrowsePage
-      title='电影'
-      subtitle='浏览热门、高分、动作与科幻电影'
-      sections={[
-        { title: '热门电影', kind: 'movie', tag: '热门', type: 'movie' },
-        { title: '高分电影', kind: 'movie', tag: '高分', type: 'movie' },
-        { title: '动作电影', kind: 'movie', tag: '动作', type: 'movie' },
-        { title: '科幻电影', kind: 'movie', tag: '科幻', type: 'movie' },
-      ]}
-    />
-  );
+  return <TVBrowsePage lists={LISTS} />;
 }

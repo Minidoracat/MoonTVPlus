@@ -206,6 +206,10 @@ export function generateStorageKey(source: string, id: string): string {
   return `${source}+${id}`;
 }
 
+/** 失效漫畫最近去各來源找過的紀錄，每個帳號一份 */
+export const mangaSearchedStoreKey = (userName: string) =>
+  `manga:alternative:searched:${userName}`;
+
 // 导出便捷方法
 export class DbManager {
   private storage: IStorage;
@@ -696,6 +700,7 @@ export class DbManager {
   }
 
   async deleteUserV2(userName: string): Promise<void> {
+    await this.deleteGlobalValue(mangaSearchedStoreKey(userName));
     if (typeof (this.storage as any).deleteUserV2 === 'function') {
       await (this.storage as any).deleteUserV2(userName);
     }

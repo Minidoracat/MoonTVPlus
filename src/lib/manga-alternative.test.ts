@@ -13,7 +13,6 @@ import {
   planMangaShelfSwap,
   searchMangaAlternative,
   undoMangaShelfSwap,
-  wasMangaAlternativeSearched,
 } from './manga-alternative';
 import { findStaleShelf, selectShelfEntries } from './manga-shelf';
 
@@ -21,9 +20,7 @@ let mockUsername = 'me';
 jest.mock('@/lib/auth', () => ({
   getAuthInfoFromBrowserCookie: () => ({ username: mockUsername }),
 }));
-let mockAdult = 'shown';
 jest.mock('@/lib/db.client', () => ({
-  currentMangaAdultView: () => mockAdult,
   fetchMangaVersions: jest.fn(),
   fetchMangaChapterSummaries: jest.fn(),
   fetchMangaShelfItem: jest.fn(),
@@ -105,7 +102,6 @@ it('沒有一個讀得到就不推薦；問不到的不能當成沒有', async (
 });
 
 describe('去各來源找', () => {
-  const DAY = 24 * 60 * 60 * 1000;
   const noted = { ...book, title: '[作者] 甜點騎士 [DL版]' } as MangaShelfItem;
   const nothing = { versions: [], similar: false };
   const hit = { versions: [version('a', 5)], similar: false };
@@ -114,24 +110,29 @@ describe('去各來源找', () => {
   /** 每次搜尋的關鍵字與來源；failed 決定那一批有幾個來源失敗 */
   let searches: { q: string; ids: string[] }[];
   let failed: (ids: string[], q: string) => number;
-  let plan: { sources: { id: string }[]; maxSources?: number };
+  let plan: { sources: { id: string }[]; adult: string; maxSources?: number };
+  /** 送去伺服器記成找過的 */
+  let marked: unknown[];
   const realFetch = global.fetch;
 
   beforeEach(() => {
-    localStorage.clear();
-    jest.useFakeTimers().setSystemTime(100 * DAY);
-    mockAdult = 'shown';
+    marked = [];
     searches = [];
     failed = () => 0;
     plan = {
       sources: ['s', '1', '2', '3', '4', '5', '6'].map((id) => ({ id })),
+      adult: 'hidden',
       maxSources: 50,
     };
     versions.mockResolvedValue(nothing);
-    global.fetch = jest.fn(async (input) => {
+    global.fetch = jest.fn(async (input, init) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname === '/api/manga/sources') {
         return { ok: true, json: async () => plan } as Response;
+      }
+      if (url.pathname === '/api/manga/shelf/stale') {
+        marked.push(JSON.parse(String(init?.body)));
+        throw new Error('斷線');
       }
       const ids = url.searchParams.get('sourceIds')?.split(',') ?? [];
       const q = url.searchParams.get('q') ?? '';
@@ -149,7 +150,6 @@ describe('去各來源找', () => {
     });
   });
   afterEach(() => {
-    jest.useRealTimers();
     global.fetch = realFetch;
   });
 
@@ -164,24 +164,15 @@ describe('去各來源找', () => {
     ]);
   });
 
-  it('找不到再用完整書名；7 天內不重找，安全模式另外算', async () => {
+  it('找不到再用完整書名；查完記一次，記不起來也不影響結果', async () => {
     // 整批失敗但別批有成功，仍算查完
     failed = (ids) => (ids.length === 1 ? 1 : 0);
-    expect(wasMangaAlternativeSearched(noted)).toBe(false);
     expect(await searchMangaAlternative(noted, {}, running)).toBe('none');
     expect(Array.from(new Set(searches.map(({ q }) => q)))).toEqual([
       '甜點騎士',
       '[作者] 甜點騎士 [DL版]',
     ]);
-
-    expect(wasMangaAlternativeSearched(noted)).toBe(true);
-    mockAdult = 'hidden';
-    expect(wasMangaAlternativeSearched(noted)).toBe(false);
-    mockAdult = 'shown';
-    jest.setSystemTime(107 * DAY - 1);
-    expect(wasMangaAlternativeSearched(noted)).toBe(true);
-    jest.setSystemTime(107 * DAY);
-    expect(wasMangaAlternativeSearched(noted)).toBe(false);
+    expect(marked).toEqual([{ key: 's+1', adult: 'hidden' }]);
   });
 
   it.each([
@@ -192,7 +183,7 @@ describe('去各來源找', () => {
   ])('%s就丟錯，不記成找過', async (_name, arrange) => {
     arrange();
     await expect(searchMangaAlternative(noted, {}, running)).rejects.toThrow();
-    expect(wasMangaAlternativeSearched(noted)).toBe(false);
+    expect(marked).toEqual([]);
   });
 
   it.each([
@@ -205,7 +196,7 @@ describe('去各來源找', () => {
     ).rejects.toThrow();
     expect(searches).toHaveLength(1);
     expect(versions).not.toHaveBeenCalled();
-    expect(wasMangaAlternativeSearched(noted)).toBe(false);
+    expect(marked).toEqual([]);
   });
 
   it('書名沒有註記時只搜一輪，照原文', async () => {
@@ -214,13 +205,6 @@ describe('去各來源找', () => {
     expect(Array.from(new Set(searches.map(({ q }) => q)))).toEqual([
       '甜點　騎士',
     ]);
-  });
-
-  it('紀錄壞掉就當成沒找過', () => {
-    for (const broken of ['null', '{', '{"shown:s+1":"x"}']) {
-      localStorage.setItem('moontv_manga_alternative_searched', broken);
-      expect(wasMangaAlternativeSearched(noted)).toBe(false);
-    }
   });
 });
 

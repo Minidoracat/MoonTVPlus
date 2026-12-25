@@ -408,7 +408,8 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 ## 24. 沒有推薦的失效漫畫自動去各來源找（2026-12-25）
 
-- 修改：`src/lib/manga-alternative.ts`（`searchMangaAlternative`、`wasMangaAlternativeSearched`；`findMangaAlternative` 改回 `none`／`unconfirmed`）、`src/lib/manga-title-key.ts`（`mangaBareTitle`）、`src/app/manga/shelf/page.tsx`
+- 修改：`src/lib/manga-alternative.ts`（`searchMangaAlternative`；`findMangaAlternative` 改回 `none`／`unconfirmed`）、`src/lib/manga-title-key.ts`（`mangaBareTitle`）、`src/app/manga/shelf/page.tsx`、
+  `src/app/api/manga/shelf/stale/route.ts`（多回 `searched`、新增 POST）、`src/app/api/manga/sources/route.ts`（多回 `adult`）、`src/lib/db.client.ts`（`fetchStaleMangaShelf`）
 - 第 22 節的推薦只看以前搜到過的作品。失效又沒有推薦的書，打開書架時在背景用現有的 `/api/manga/search` 去各來源搜尋；Suwayomi 會記住搜到的作品，所以搜完再照第 22 節查一次就有推薦，沒有另一套比對
 - 封面「已失效」下面會寫「正在其他来源找…」，找完沒有就寫「其他来源也没有」。只推薦，不自動換書；已有推薦的（含「可能是同一部」）不搜
 - 一次只找一本、一批 5 個來源，和推薦的查詢分開排，不擋其他書的推薦。離開書架或那本被移出書架，就不再查下一批（已送出的那批會跑完）
@@ -416,8 +417,9 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 先搜拿掉括號註記的書名，沒有才搜完整書名：有的來源只認完整寫法（實例：前者找到 1 個來源，後者 2 個）。書名沒有註記就只搜一輪
 - 每個關鍵字的整輪至少要有一個來源成功才算查完；搜尋途中斷線、來源全部失敗、拿不到來源清單或上限時，不寫「也没有」、也不記成找過。部分來源失敗是常態（實測 50 個來源固定有 10～12 個失敗或逾時），所以寫「也没有」時仍可能剛好漏掉
 - 有同名作品但當下問不到讀不讀得到時，封面只寫「已失效」；搜尋已經做完，仍記成找過，否則永久讀不到的候選會讓每次打開書架都重搜
-- 查完的書 7 天內不重搜，記在瀏覽器的 `moontv_manga_alternative_searched`，安全模式開、關分開記（開著時只查得到一部分來源）。每次打開書架仍會先查已知作品，所以自己搜到的隨時會變成推薦
-- 已知限制：換一台裝置、或同時開兩個書架分頁會各找一次；沿用第 22 節「只當場確認前 3 個」的規則，新找到的排在第 4 個以後就可能沒推薦
+- 查完的書 7 天內不重搜，換裝置也算：記在伺服器的 `manga:alternative:searched:<帳號>`（`getGlobalValue`），每個帳號一份，不讓別人的操作影響自己，刪除帳號時一起刪（`src/lib/db.ts` 的 `deleteUserV2`）。每次打開書架仍會先查已知作品，所以自己搜到的隨時會變成推薦
+- 安全模式開、關分開記（開著時只查得到一部分來源）；記錄時和開始搜尋時不同就不記
+- 已知限制：兩台裝置或兩個書架分頁同時開著會各找一次；沿用第 22 節「只當場確認前 3 個」的規則，新找到的排在第 4 個以後就可能沒推薦
 
 ## 設定鍵一覽（localStorage）
 
@@ -429,7 +431,6 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 | `moontv_manga_chapter_order` | 漫畫章節排序（詳情頁與閱讀器共用） | 無值＝最早在前；`newest` 時最新在前 |
 | `mangaSearchView` | 漫畫搜尋結果排法：`all`／`merge`／`source` | 無值＝`merge`（同名合併） |
 | `moontv_music_sidebar_pinned` | 音樂頁桌面常駐側欄（≥1024px） | 無值＝收起；`'1'` 固定顯示 |
-| `moontv_manga_alternative_searched` | 失效漫畫最近去各來源找過的時間 | 無值＝沒找過；7 天後重找 |
 
 ## 上游同步流程
 

@@ -1,6 +1,5 @@
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
-  currentMangaAdultView,
   deleteMangaShelf,
   fetchMangaChapterSummaries,
   fetchMangaShelfItem,
@@ -8,6 +7,7 @@ import {
   saveMangaShelf,
 } from '@/lib/db.client';
 import type {
+  MangaAdultView,
   MangaSearchItem,
   MangaSearchResult,
   MangaShelfItem,
@@ -83,32 +83,6 @@ export async function findMangaAlternative(
     : 'none';
 }
 
-const SEARCHED_KEY = 'moontv_manga_alternative_searched';
-const SEARCH_AGAIN_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** 安全模式開著時只查得到一部分來源，和關掉時分開記 */
-const searchedKey = (item: MangaShelfItem) =>
-  `${currentMangaAdultView()}:${item.sourceId}+${item.mangaId}`;
-
-/** 7 天內去各來源找過的書 */
-function readSearched(): Record<string, number> {
-  try {
-    const saved: Record<string, number> =
-      JSON.parse(localStorage.getItem(SEARCHED_KEY) ?? '{}') ?? {};
-    return Object.fromEntries(
-      Object.entries(saved).filter(([, at]) => {
-        const age = Date.now() - at;
-        return age >= 0 && age < SEARCH_AGAIN_AFTER_MS;
-      })
-    );
-  } catch {
-    return {};
-  }
-}
-
-export const wasMangaAlternativeSearched = (item: MangaShelfItem) =>
-  searchedKey(item) in readSearched();
-
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`请求 ${url} 失败: ${res.status}`);
@@ -124,7 +98,6 @@ export async function searchMangaAlternative(
   stale: Record<string, number>,
   stopped: () => boolean
 ): Promise<MangaAlternativeResult> {
-  const key = searchedKey(item);
   const title = item.title.trim();
   const bareTitle = mangaBareTitle(title);
   const [titleKey, bareKey] = [title, bareTitle].map((name) =>
@@ -134,8 +107,9 @@ export async function searchMangaAlternative(
   const keywords =
     bareKey && bareKey !== titleKey ? [bareTitle, title] : [title];
 
-  const { sources, maxSources, probe } = await getJson<{
+  const { sources, adult, maxSources, probe } = await getJson<{
     sources: MangaSource[];
+    adult: MangaAdultView;
     maxSources?: number;
     probe?: MangaSearchSourceHints['probe'];
   }>('/api/manga/sources');
@@ -171,14 +145,12 @@ export async function searchMangaAlternative(
     if (typeof found === 'object') break;
   }
 
-  try {
-    localStorage.setItem(
-      SEARCHED_KEY,
-      JSON.stringify({ ...readSearched(), [key]: Date.now() })
-    );
-  } catch {
-    // 存不了就下次再找一次
-  }
+  // 記在伺服器，換裝置也不重找；記不起來就下次再找一次
+  await fetch('/api/manga/shelf/stale', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: `${item.sourceId}+${item.mangaId}`, adult }),
+  }).catch(() => undefined);
   return found;
 }
 

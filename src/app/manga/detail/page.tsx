@@ -166,7 +166,11 @@ export default function MangaDetailPage() {
     setSwapped(false);
     setSwapNotice('');
     // 再問一次：從瀏覽紀錄打開的舊連結，那本可能已經恢復了
-    if (replaceKey) fetchStaleMangaShelf().then(setStale).catch(() => undefined);
+    if (replaceKey) {
+      fetchStaleMangaShelf()
+        .then((result) => setStale(result.stale))
+        .catch(() => undefined);
+    }
   }, [key, replaceKey]);
 
   const chronologicalChapters = useMemo(

@@ -858,14 +858,17 @@ export async function fetchMangaShelfItem(
   return (await res.json()) as MangaShelfItem | null;
 }
 
-/** 書架上已失效的書：key → 最後一次讀到章節的時間（毫秒，從沒讀到過是 0） */
-export async function fetchStaleMangaShelf(): Promise<Record<string, number>> {
+/**
+ * 書架上已失效的書。stale：key → 最後一次讀到章節的時間（毫秒，從沒讀到過是 0）；
+ * searched：其中 7 天內去各來源找過的 key。
+ */
+export async function fetchStaleMangaShelf(): Promise<{
+  stale: Record<string, number>;
+  searched: string[];
+}> {
   // 書架只存在瀏覽器時，伺服器的更新排程不會檢查它，無從判斷
-  if (STORAGE_TYPE === 'localstorage') return {};
-  const data = await fetchFromApi<{ stale?: Record<string, number> }>(
-    '/api/manga/shelf/stale'
-  );
-  return data.stale || {};
+  if (STORAGE_TYPE === 'localstorage') return { stale: {}, searched: [] };
+  return (await fetchMangaShelfApi('/api/manga/shelf/stale')).json();
 }
 
 /**

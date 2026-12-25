@@ -18,7 +18,6 @@ import {
   MangaAlternativeResult,
   searchMangaAlternative,
   shortSourceName,
-  wasMangaAlternativeSearched,
 } from '@/lib/manga-alternative';
 import {
   buildMangaAlternateSearchHref,
@@ -150,6 +149,7 @@ export default function MangaShelfPage() {
   const [alternatives, setAlternatives] = useState<
     Record<string, ShelfAlternative>
   >({});
+  const searchedRef = useRef<string[]>([]);
   const lookedUpRef = useRef(new Set<string>());
   const lookupQueueRef = useRef(Promise.resolve());
   const searchQueueRef = useRef(Promise.resolve());
@@ -172,7 +172,10 @@ export default function MangaShelfPage() {
 
     // 查不到就不標，書架照常顯示
     fetchStaleMangaShelf()
-      .then(setStale)
+      .then((result) => {
+        searchedRef.current = result.searched;
+        setStale(result.stale);
+      })
       .catch(() => undefined);
 
     return unsubscribe;
@@ -195,7 +198,7 @@ export default function MangaShelfPage() {
         .then(async () => {
           if (stopped()) return;
           const found = await findMangaAlternative(item, stale);
-          if (typeof found === 'object' || wasMangaAlternativeSearched(item)) {
+          if (typeof found === 'object' || searchedRef.current.includes(key)) {
             show(found);
             return;
           }

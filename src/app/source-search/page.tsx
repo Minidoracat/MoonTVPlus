@@ -39,6 +39,7 @@ import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { SearchResult } from '@/lib/types';
 
 import PageLayout, { Zone } from '@/components/PageLayout';
+import { readSetting } from '@/components/settings/settings';
 import { useSite } from '@/components/SiteProvider';
 import {
   Act,
@@ -257,7 +258,9 @@ function SourceSearchPageClient() {
   const skipCategoryFetchRef = useRef(false);
   const skipVideoFetchRef = useRef(false);
 
-  const query = viewMode === 'browse' ? selectedCategory : searchKeyword;
+  // 換來源時，新的分類讀到之前不能拿舊來源的分類去讀清單
+  const browsing = categoriesFor === selectedSource ? selectedCategory : '';
+  const query = viewMode === 'browse' ? browsing : searchKeyword;
   const listKey = listKeyOf(selectedSource, viewMode, query);
 
   const setStageFailed = useCallback(
@@ -383,13 +386,22 @@ function SourceSearchPageClient() {
     restartList();
   }, [urlKeyword, restartList]);
 
-  // 來源寫在網址上，重新整理和分享都會是同一個來源
+  // 來源寫在網址上，重新整理和分享都會是同一個來源；
+  // 網址自己換了來源（返回、從連結進來）就換畫面
+  const shownSource = useRef(urlSource);
   useEffect(() => {
-    if (!selectedSource || selectedSource === urlSource) return;
-    router.replace(hrefOf(urlKeyword ?? undefined), { scroll: false });
-    // 只在換來源時寫；網址自己變（返回）不用再寫一次
+    const moved = shownSource.current !== urlSource;
+    shownSource.current = urlSource;
+    if (selectedSource === urlSource) return;
+    if (moved && urlSource) {
+      changeSourceType(isTVBoxBridgeSource(urlSource) ? 'tvbox' : 'normal');
+      setSelectedSource(urlSource);
+    } else if (selectedSource) {
+      router.replace(hrefOf(urlKeyword ?? undefined), { scroll: false });
+    }
+    // 其他值跟著變時不用再對一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSource]);
+  }, [selectedSource, urlSource]);
 
   // 換類型或離開頁面時取消舊的請求，免得舊清單蓋掉新的
   useEffect(() => {
@@ -504,11 +516,11 @@ function SourceSearchPageClient() {
         if (viewMode === 'browse') {
           params.set('categoryId', query);
         } else {
-          // 來源的片名多半是簡體，用繁體找會找不到；在設定裡關掉就照原字找
+          // 來源的片名多半是簡體，用繁體找會找不到；要不要轉照設定
           const converter =
-            localStorage.getItem('searchTraditionalToSimplified') === 'false'
-              ? null
-              : await loadTraditionalToSimplifiedConverter();
+            readSetting('searchTraditionalToSimplified') === 'true'
+              ? await loadTraditionalToSimplifiedConverter()
+              : null;
           params.set('keyword', convertDanmakuText(query, converter));
         }
         const response = await fetch(
@@ -555,7 +567,7 @@ function SourceSearchPageClient() {
     setStageFailed,
   ]);
 
-  const handleSourceTypeChange = (value: SourceType) => {
+  const changeSourceType = (value: SourceType) => {
     if (value === sourceType) return;
     skipCategoryFetchRef.current = false;
     skipVideoFetchRef.current = false;
@@ -711,9 +723,15 @@ function SourceSearchPageClient() {
           <SearchBox
             value={searchInputValue}
             onChange={setSearchInputValue}
-            onSubmit={(keyword) =>
-              router.replace(hrefOf(keyword), { scroll: false })
-            }
+            onSubmit={(keyword) => {
+              if (keyword === searchKeyword) {
+                // 網址不會變，自己重找一次
+                restartList();
+                retry('videos');
+              } else {
+                router.replace(hrefOf(keyword), { scroll: false });
+              }
+            }}
             placeholder='輸入片名'
             autoFocus={!searchKeyword}
           />
@@ -782,7 +800,7 @@ function SourceSearchPageClient() {
         seg
         label='來源種類'
         value={sourceType}
-        onChange={handleSourceTypeChange}
+        onChange={changeSourceType}
         items={[
           { value: 'normal', label: '一般來源' },
           { value: 'tvbox', label: 'TVBox 來源' },
@@ -810,7 +828,7 @@ function SourceSearchPageClient() {
         acts={
           <>
             {isTVBox && (
-              <Btn kind='p' onClick={() => handleSourceTypeChange('normal')}>
+              <Btn kind='p' onClick={() => changeSourceType('normal')}>
                 看一般來源
               </Btn>
             )}

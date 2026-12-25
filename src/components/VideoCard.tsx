@@ -75,6 +75,8 @@ export interface VideoCardProps {
   /** CMS 分類名，用來判斷是不是動漫 */
   typeName?: string;
   isAggregate?: boolean;
+  /** isAggregate 時排在最前面的那一個來源 */
+  sample?: FilmInfo['sample'];
   origin?: 'vod' | 'live';
   /** 收藏的來源把這個代號換成別部片了 */
   isInvalid?: boolean;
@@ -204,6 +206,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       episodes,
       sourceName: props.source_name,
       query: props.query,
+      sample: props.sample,
       // 收藏裡還沒有來源的片，代號其實是資料站的編號
       ...(isInfoSource(source) && {
         source: undefined,
@@ -443,6 +446,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
               sourceId={film.id}
               source={film.source}
               sourceName={props.source_name}
+              sample={props.sample}
               target={target}
               onPlay={() => play()}
               onBeforePlay={onBeforeNavigate}

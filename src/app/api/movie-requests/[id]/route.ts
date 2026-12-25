@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getStorage } from '@/lib/db';
 
+import { hideNames } from '../_utils';
+
 export const runtime = 'nodejs';
 
 // GET: 获取单个求片详情
@@ -23,7 +25,9 @@ export async function GET(
       return NextResponse.json({ error: '求片不存在' }, { status: 404 });
     }
 
-    return NextResponse.json({ request: movieRequest });
+    return NextResponse.json({
+      request: hideNames(movieRequest, authInfo.role),
+    });
   } catch (error) {
     console.error('获取求片详情失败:', error);
     return NextResponse.json(

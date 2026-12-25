@@ -5,6 +5,21 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { Btn, Note } from '@/components/ui';
 
+/** 讀不到、送不出去的原因。沒有 status 是根本沒連上 */
+export interface ApiError extends Error {
+  status?: number;
+}
+
+/** 登入過期了沒。片庫的金鑰不對也是 401，所以連內容一起看 */
+export const isLoggedOut = ({ status, message }: ApiError) =>
+  status === 401 && /^(HTTP 401|Unauthorized|未授权)/.test(message);
+
+/** 去重新登入，登入完回到這一頁 */
+export const loginHref = () =>
+  `/login?redirect=${encodeURIComponent(
+    window.location.pathname + window.location.search
+  )}`;
+
 /** 這幾支 API 讀不到時常常回 200 加 error，兩種都要當成讀不到 */
 export const getJson = async <T,>(
   url: string,
@@ -13,11 +28,13 @@ export const getJson = async <T,>(
   const response = await fetch(url, init);
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) {
-    throw new Error(
+    const error: ApiError = new Error(
       [data.error || `HTTP ${response.status}`, data.details]
         .filter(Boolean)
         .join('：')
     );
+    error.status = response.status;
+    throw error;
   }
   return data;
 };

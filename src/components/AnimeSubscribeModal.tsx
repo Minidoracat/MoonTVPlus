@@ -33,7 +33,14 @@ import {
   Sw,
 } from '@/components/ui';
 
-import { getJson, RowSkel, useJson } from '@/app/private-library/load';
+import {
+  type ApiError,
+  getJson,
+  isLoggedOut,
+  loginHref,
+  RowSkel,
+  useJson,
+} from '@/app/private-library/load';
 
 import type {
   AnimeSubscription,
@@ -122,25 +129,48 @@ const Raw = ({ children }: { children: ReactNode }) => (
   <span translate='no'>{children}</span>
 );
 
-/** 後端回的原因換成看得懂的話 */
-const explain = (error: string, site: string): [string, string] => {
-  if (error.includes('无权限')) {
+type Problem = [title: ReactNode, text: string, acts?: ReactNode];
+
+/** 後端回的原因換成看得懂的話；斷線或伺服器出錯才叫人再試 */
+const explain = (error: ApiError, site: string, sending = false): Problem => {
+  const { message, status } = error;
+  if (isLoggedOut(error)) {
+    return [
+      '登入過期了',
+      '重新登入會回到這一頁，再打開追番就好。',
+      <Btn key='login' href={loginHref()}>
+        重新登入
+      </Btn>,
+    ];
+  }
+  if (status === 403) {
     return ['只有站長和管理員可以追番', '請站長幫你加，或換管理員的帳號登入。'];
   }
-  if (error.includes('已存在同名')) {
+  if (message.includes('已存在同名')) {
     return ['這部已經在追了', '要改字幕組或集數，請按下面的「看全部訂閱」。'];
   }
-  if (error.includes('过滤关键词') || error.includes('排除关键词')) {
-    const name = error.includes('排除') ? '不要有的字' : '片名一定要有的字';
+  if (message.includes('过滤关键词') || message.includes('排除关键词')) {
+    const name = message.includes('排除') ? '不要有的字' : '片名一定要有的字';
     return [`「${name}」的寫法不對`, '在「進階」裡，看看括號有沒有成對。'];
   }
-  if (error.includes('正则')) {
+  if (message.includes('正则')) {
     return ['「怎麼認出第幾集」的寫法不對', '不會寫就清空，讓系統自動判斷。'];
   }
-  return [
-    `${site}現在連不上`,
-    '等一下再試一次，或到「進階」換個網站找。',
-  ];
+  const place = message.match(/未知的 OpenList 源：(.+)/)?.[1];
+  if (place) {
+    return [
+      <>
+        沒有叫「<Raw>{place}</Raw>」的存放位置
+      </>,
+      '在「進階」重新選「存到哪裡」；「放在哪個資料夾」開頭不要寫「名稱@」。',
+    ];
+  }
+  if (status && status < 500) {
+    return ['有地方填得不對', '看看動漫名稱、集數和「進階」裡填的，改好再試。'];
+  }
+  if (sending) return ['沒有加進去', '請再按一次「開始追這部」。'];
+  if (!status) return ['沒有連上網路', '連上之後再試一次。'];
+  return [`${site}現在連不上`, '等一下再試一次，或到「進階」換個網站找。'];
 };
 
 export default function AnimeSubscribeModal({
@@ -197,7 +227,7 @@ function Panel({
     key: string;
     total?: number;
     options?: { value: string; label: string; sub: ReactNode }[];
-    error?: string;
+    error?: ApiError;
   }>();
   const [showAll, setShowAll] = useState(false);
   const wanted = useRef('');
@@ -240,7 +270,7 @@ function Panel({
       );
     } catch (error) {
       if (wanted.current !== groupKey) return;
-      setGroups({ key: groupKey, error: (error as Error).message });
+      setGroups({ key: groupKey, error: error as ApiError });
     }
   };
   const findRef = useRef(findGroups);
@@ -262,7 +292,7 @@ function Panel({
     /** 條件改過就不算數了 */
     key: string;
     result?: EpisodeTestResult;
-    problem?: [string, string];
+    problem?: Problem;
   }>();
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -270,14 +300,14 @@ function Panel({
   }, [notice]);
 
   const run = async (kind: 'test' | 'send', action: () => Promise<void>) => {
-    let problem: [string, string] | undefined;
+    let problem: Problem | undefined;
     if (!title) problem = ['還沒填動漫名稱', '用這個名字去找新集數。'];
     else if (!filterText) {
       problem = [
         '還沒選字幕組',
         '從清單或「其他常用的字幕組」選一個，也可以在「進階」自己填片名一定要有的字。',
       ];
-    } else if (regexBad) problem = explain('正则', site);
+    } else if (regexBad) problem = explain(new Error('正则'), site);
     if (problem) {
       setNotice({ key: testKey, problem });
       if (regexBad) setAdvanced(true);
@@ -287,13 +317,10 @@ function Panel({
     try {
       await action();
     } catch (error) {
-      setNotice({
-        key: testKey,
-        problem:
-          kind === 'send' && !/无权限|已存在|关键词|正则/.test(String(error))
-            ? ['沒有加進去', '請再按一次「開始追這部」。']
-            : explain((error as Error).message, site),
-      });
+      const problem = explain(error as ApiError, site, kind === 'send');
+      setNotice({ key: testKey, problem });
+      // 要改的欄位在裡面，先打開
+      if (problem[1].includes('「進階」')) setAdvanced(true);
     } finally {
       setBusy(undefined);
     }
@@ -335,9 +362,9 @@ function Panel({
       <p className='ui-dim'>名稱或網站改過了，按「重新找」看有哪些字幕組。</p>
     );
   } else if (current.error) {
-    const [name, text] = explain(current.error, site);
+    const [name, text, acts] = explain(current.error, site);
     groupList = (
-      <Note kind='bad' title={name}>
+      <Note kind='bad' title={name} acts={acts}>
         {text}
       </Note>
     );
@@ -396,7 +423,7 @@ function Panel({
     >
       <div ref={top} className={shown ? 'ui-fb-w0' : undefined}>
         {shown?.problem && (
-          <Note kind='bad' title={shown.problem[0]}>
+          <Note kind='bad' title={shown.problem[0]} acts={shown.problem[2]}>
             {shown.problem[1]}
           </Note>
         )}
@@ -489,7 +516,9 @@ function Panel({
                   sub={sub}
                   checked={hasWords(form.excludeText, words)}
                   onChange={(on) =>
-                    set({ excludeText: toggleWords(form.excludeText, words, on) })
+                    set({
+                      excludeText: toggleWords(form.excludeText, words, on),
+                    })
                   }
                 />
               ))}
@@ -511,11 +540,7 @@ function Panel({
               }
             />
           </List>
-          <Fold
-            title='進階'
-            sub='搜尋網站、關鍵字、存放位置'
-            open={advanced}
-          >
+          <Fold title='進階' sub='搜尋網站、關鍵字、存放位置' open={advanced}>
             <Sel
               label='去哪裡找'
               icon={Globe}

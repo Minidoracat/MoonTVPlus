@@ -15,6 +15,11 @@ import {
   splitKey,
 } from '@/lib/film';
 import {
+  appendSpecialSourceParam,
+  isSpecialSourceContext,
+} from '@/lib/special-source.client';
+import type { SearchResult } from '@/lib/types';
+import {
   type SavedRecord,
   useFavorites,
   usePlayRecords,
@@ -29,7 +34,22 @@ export interface FilmInfo extends Film {
   sourceName?: string;
   /** 搜尋時用的片名 */
   query?: string;
+  /** 好幾個來源合成一張時，排在最前面的那一個 */
+  sample?: Pick<SearchResult, 'source' | 'id' | 'source_name'>;
 }
+
+/** 收藏要記在哪個來源底下；沒有地方可以記就是 null */
+const favoriteRef = (film: FilmInfo) => {
+  const { sample } = film;
+  // 特殊來源的片記在資料站底下，會跑到一般收藏裡
+  if (isSpecialSourceContext() && !(film.source && film.id)) {
+    return sample
+      ? { source: sample.source, id: sample.id, name: sample.source_name }
+      : null;
+  }
+  const ref = filmRef(film);
+  return ref && { ...ref, name: film.sourceName };
+};
 
 /** 這部片看到哪裡、有沒有收藏。讀一整份清單，只在面板打開時用，不要每張卡都掛 */
 export const useFilmMine = (film: FilmInfo) => {
@@ -50,11 +70,11 @@ export const useFilmMine = (film: FilmInfo) => {
         });
         return;
       }
-      const ref = filmRef(film);
+      const ref = favoriteRef(film);
       if (!ref) return;
       await saveFavorite(ref.source, ref.id, {
         title: film.title,
-        source_name: film.sourceName || INFO_SOURCES[ref.source] || ref.source,
+        source_name: ref.name || INFO_SOURCES[ref.source] || ref.source,
         year: film.year || '',
         cover: film.cover || '',
         // 0 是還不知道有幾集
@@ -64,7 +84,7 @@ export const useFilmMine = (film: FilmInfo) => {
       });
       toast(`已收藏《${film.title}》`, {
         act: '看收藏',
-        href: '/mine?tab=fav',
+        href: appendSpecialSourceParam('/mine?tab=fav'),
       });
     } catch {
       toast('沒有存到，請再按一次', { bad: true });
@@ -75,7 +95,7 @@ export const useFilmMine = (film: FilmInfo) => {
     record,
     /** 讀到之前是 undefined */
     favorited: favorites ? !!favorite : undefined,
-    canFavorite: !!(favorite || filmRef(film)),
+    canFavorite: !!(favorite || favoriteRef(film)),
     toggleFavorite,
   };
 };

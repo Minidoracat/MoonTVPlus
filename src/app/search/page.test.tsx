@@ -243,3 +243,110 @@ describe('搜尋 OpenCC 按需載入', () => {
     await waitFor(() => expect(submittedQuery(1)).toBe('已轉換:第二次'));
   });
 });
+
+describe('邊找邊出結果', () => {
+  const streams: FakeStream[] = [];
+  class FakeStream {
+    onmessage?: (event: { data: string }) => void;
+    onerror?: () => void;
+    closed = false;
+    constructor(public url: string) {
+      streams.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+    // 關掉後還是送得出來，模擬已經排隊的舊事件
+    send(payload: object) {
+      this.onmessage?.({ data: JSON.stringify(payload) });
+    }
+    found(title: string) {
+      this.send({
+        type: 'source_result',
+        results: [
+          {
+            id: title,
+            title,
+            poster: '',
+            episodes: [''],
+            episodes_titles: [],
+            source: 'demo',
+            source_name: '示範',
+            year: '2025',
+          },
+        ],
+      });
+    }
+  }
+  const stream = async (count: number) => {
+    await waitFor(() => expect(streams).toHaveLength(count));
+    return streams[count - 1];
+  };
+  const params = (q: string, mode = 'title') =>
+    new URLSearchParams({ q, type: 'video', mode });
+  const { EventSource: original } = window;
+
+  beforeEach(() => {
+    streams.length = 0;
+    window.EventSource = FakeStream as unknown as typeof EventSource;
+    window.localStorage.setItem('fluidSearch', 'true');
+  });
+  afterEach(() => {
+    window.EventSource = original;
+  });
+
+  it('同一個字換成找演員，舊連線馬上關，晚到的舊事件不算數', async () => {
+    mockSearchParams = params('星海');
+    const { rerender } = render(<SearchPage />);
+    const old = await stream(1);
+    act(() => old.send({ type: 'start', totalSources: 1 }));
+
+    // 新的那次還停在等繁簡轉換，舊的就要關了
+    const { promise, resolve } = deferred<(text: string) => string>();
+    mockedLoadConverter.mockReturnValue(promise);
+    window.localStorage.setItem('searchTraditionalToSimplified', 'true');
+    mockSearchParams = params('星海', 'person');
+    rerender(<SearchPage />);
+    expect(old.closed).toBe(true);
+    act(() => old.onerror?.());
+    expect(screen.queryAllByText(/找不了|連不上/)).toHaveLength(0);
+
+    await act(async () => resolve((text) => text));
+    const next = await stream(2);
+    act(() => {
+      old.found('星海舊片');
+      old.send({ type: 'complete', completedSources: 1 });
+      old.onerror?.();
+    });
+    expect(next.closed).toBe(false);
+    expect(window.sessionStorage).toHaveLength(0);
+
+    act(() => {
+      next.send({ type: 'start', totalSources: 1 });
+      next.send({ type: 'aliases', aliases: ['星海新片'] });
+      next.found('星海新片');
+      next.send({ type: 'complete', completedSources: 1 });
+    });
+    expect(await screen.findByText('星海新片')).toBeInTheDocument();
+    expect(screen.queryByText('星海舊片')).toBeNull();
+    expect(screen.queryAllByText(/找不了|連不上/)).toHaveLength(0);
+  });
+
+  it('找完當下就存好，畫面還沒更新就換字也不會存錯', async () => {
+    mockSearchParams = params('甲');
+    render(<SearchPage />);
+    const only = await stream(1);
+    let kept = '';
+    act(() => {
+      only.send({ type: 'start', totalSources: 1 });
+      only.send({ type: 'aliases', aliases: ['乙'] });
+      only.found('乙');
+      only.send({ type: 'complete', completedSources: 1 });
+      kept = window.sessionStorage.getItem('search_cache_甲') ?? '{}';
+    });
+    expect(JSON.parse(kept)).toMatchObject({
+      aliases: ['乙'],
+      results: [{ title: '乙' }],
+    });
+  });
+});

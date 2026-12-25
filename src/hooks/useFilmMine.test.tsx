@@ -1,10 +1,11 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { saveFavorite } from '@/lib/db.client';
+import { saveFavorite, savePlayRecord } from '@/lib/db.client';
+import type { SavedRecord } from '@/hooks/useMine';
 
 import { toast } from '@/components/ui';
 
-import { type FilmInfo, useFilmMine } from './useFilmMine';
+import { type FilmInfo, removeRecord, useFilmMine } from './useFilmMine';
 
 jest.mock('@/lib/db.client', () => ({
   deleteFavorite: jest.fn(),
@@ -12,8 +13,9 @@ jest.mock('@/lib/db.client', () => ({
   saveFavorite: jest.fn(() => Promise.resolve()),
   savePlayRecord: jest.fn(),
 }));
+let mockFavorites: object[] = [];
 jest.mock('@/hooks/useMine', () => ({
-  useFavorites: () => [],
+  useFavorites: () => mockFavorites,
   usePlayRecords: () => [],
 }));
 jest.mock('@/components/ui', () => ({ toast: jest.fn() }));
@@ -25,6 +27,7 @@ const merged: FilmInfo = {
 };
 
 afterEach(() => {
+  mockFavorites = [];
   jest.clearAllMocks();
   window.history.pushState(null, '', '/');
 });
@@ -54,6 +57,40 @@ it('特殊來源裡只有資料站編號的片不給收藏，才不會跑到一�
     false
   );
   expect(saveFavorite).not.toHaveBeenCalled();
+});
+
+/** 按提示上的按鈕，等它說出結果 */
+const press = async (result: string) => {
+  const { calls } = jest.mocked(toast).mock;
+  calls[calls.length - 1][1]?.onAct?.();
+  await waitFor(() => expect(calls[calls.length - 1][0]).toBe(result));
+};
+
+it('取消收藏後復原會留著「來源沒了」的標記，沒寫成功可以再試', async () => {
+  const saved = { title: '星海', is_invalid: true };
+  mockFavorites = [{ ...saved, key: 'a+1' }];
+  await favorite('/search', { title: '星海', source: 'a', id: '1' });
+
+  jest.mocked(saveFavorite).mockRejectedValueOnce(new Error('連不上'));
+  await press('《星海》沒有復原');
+  await press('已復原《星海》');
+  expect(saveFavorite).toHaveBeenCalledTimes(2);
+  expect(saveFavorite).toHaveBeenLastCalledWith('a', '1', saved, {
+    restore: true,
+  });
+});
+
+it('移除紀錄後復原，沒寫成功可以再試', async () => {
+  const saved = { title: '星海', index: 3 };
+  await removeRecord({ ...saved, key: 'a+1' } as SavedRecord);
+
+  jest.mocked(savePlayRecord).mockRejectedValueOnce(new Error('連不上'));
+  await press('《星海》沒有復原');
+  await press('已復原《星海》');
+  expect(savePlayRecord).toHaveBeenCalledTimes(2);
+  expect(savePlayRecord).toHaveBeenLastCalledWith('a', '1', saved, {
+    restore: true,
+  });
 });
 
 it('一般入口照舊記在資料站', async () => {

@@ -1,9 +1,24 @@
-import { fixKey } from './useTitleFix';
+import { fixedFilm, fixKey } from './useTitleFix';
 
 it('小雅的片照播放頁讀的那個代號', () => {
   expect(fixKey({ title: '星海', source: 'xiaoya', id: 'a/b' })).toBe(
     'xiaoya_a/b'
   );
+});
+
+it('照片名找的片換過之後播換過的那部；有來源的還是原本那個檔案', () => {
+  const fix = { title: '星海二', releaseDate: '2020-01-02', seasonNumber: 2 };
+  const film = { title: '星海', type: 'tv', year: '2026' };
+  expect(fixedFilm(film, fix)).toEqual({
+    title: '星海二',
+    type: 'tv',
+    year: '2020',
+    season: 2,
+  });
+  expect(fixedFilm(film, null)).toBeUndefined();
+  expect(fixedFilm({ ...film, source: 'a', id: '1' }, fix)).toBeUndefined();
+  const sample = { source: 'a', id: '1', source_name: '甲' };
+  expect(fixedFilm({ ...film, sample }, fix)).toBeUndefined();
 });
 
 it('沒有編號的片，同名但類型或年份不同的不會一起被改到', () => {

@@ -32,18 +32,21 @@ export function useOverlayFocus(
           (el) =>
             !el.contains(layer) &&
             !el.hasAttribute('inert') &&
-            // 提示（「已移除　復原」）在面板打開時也要按得到
+            // 提示（例：已移除、可以復原）在面板打開時也要按得到
             !el.hasAttribute('data-toast')
         )
       : [];
     inerted.forEach((el) => el.setAttribute('inert', ''));
 
     if (!layer.contains(document.activeElement)) {
-      layer
-        .querySelector<HTMLElement>(
+      const all = Array.from(
+        layer.querySelectorAll<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
         )
-        ?.focus({ preventScroll: true });
+      );
+      // 只在手機或只在電腦出現的按鈕，藏著也找得到，但是接不到焦點
+      const seen = all.find((el) => el.getClientRects().length > 0) ?? all[0];
+      seen?.focus({ preventScroll: true });
     }
 
     return () => {

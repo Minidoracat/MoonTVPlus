@@ -98,7 +98,7 @@ import {
   EPISODE_TITLE_CORRECTION_EVENT,
   getEpisodeTitleCorrection,
 } from '@/lib/episode-title-correction';
-import { spaced } from '@/lib/film';
+import { findSaved, spaced } from '@/lib/film';
 import { dropHidden } from '@/lib/hide-rules';
 import {
   createAdFilteringHlsLoader,
@@ -112,9 +112,19 @@ import {
 } from '@/lib/ios-pwa';
 import { replaceUrl, useLayer } from '@/lib/layers';
 import { isNetdiskSource, normalizeNetdiskSource } from '@/lib/netdisk/source';
-import { goPlay, playHref, resumeSpot } from '@/lib/play-link';
+import {
+  type Spot,
+  fewerText,
+  goPlay,
+  landOn,
+  playHref,
+  resumeSpot,
+} from '@/lib/play-link';
 import { episodeLabel } from '@/lib/play-panel';
-import { shouldBlockSuspiciousAutoNext } from '@/lib/playback-auto-next';
+import {
+  isTooShort,
+  shouldBlockSuspiciousAutoNext,
+} from '@/lib/playback-auto-next';
 import {
   calculateSeekTime,
   DEFAULT_QUICK_FORWARD_SECONDS,
@@ -2302,6 +2312,8 @@ function PlayPageClient() {
 
   // 用于记录是否需要在播放器 ready 后跳转到指定进度
   const resumeTimeRef = useRef<number | null>(null);
+  // 這條線路沒有原本那一集、先播別集時，記著原本看到哪裡：紀錄不能被蓋掉，換回去還要接著播
+  const keptSpotRef = useRef<Spot | null>(null);
   // 切换鸿蒙 HLS 内核时，同时恢复切换前的播放/暂停状态。
   const resumePlayingAfterHlsModeSwitchRef = useRef<boolean | null>(null);
   // 播放记录跳转按钮状态
@@ -3760,10 +3772,19 @@ function PlayPageClient() {
     episodeIndex?: number
   ): Promise<{ hasLocal: boolean; dirHandle?: FileSystemDirectoryHandle }> => {
     try {
-      const dirHandle = await downloadDB.readDownloadDir();
-      if (!dirHandle || !source || !videoId || episodeIndex === undefined) {
+      if (!source || !videoId || episodeIndex === undefined) {
         return { hasLocal: false };
       }
+      // 換過下載資料夾的話，之前那幾集還在原本的資料夾
+      const saved = (await downloadDB.getCompletedTasks()).find(
+        (task) =>
+          task.dir &&
+          task.source === source &&
+          task.videoId === videoId &&
+          task.episodeIndex === episodeIndex
+      );
+      const dirHandle = saved?.dir ?? (await downloadDB.readDownloadDir());
+      if (!dirHandle) return { hasLocal: false };
 
       // 请求读权限
       const permission = await (dirHandle as any).queryPermission({ mode: 'read' });
@@ -5319,7 +5340,7 @@ function PlayPageClient() {
   // 线路选定就写记录，不等媒体开始播放；缓冲/解析失败也不会丢掉线路选择。
   const persistTVBoxPlaybackLine = async (selected: SearchResult, episodeIndex: number) => {
     const line = getActiveTVBoxBridgeLine(selected)?.name;
-    if (!line) return;
+    if (!line || keptSpotRef.current) return;
     try {
       const records = await getAllPlayRecords();
       const existing = records[generateStorageKey(selected.source, selected.id)];
@@ -6042,7 +6063,8 @@ function PlayPageClient() {
         if (record) {
           // 有播放记录
           const recordIndex = record.index - 1;
-          const spot = resumeSpot(record, detailData.episodes.length);
+          const { length } = detailData.episodes;
+          const spot = resumeSpot(record, length);
           const recordTime = spot.at;
 
           // 如果有initialEpisodeIndex（用户从文件点击进入）
@@ -6064,29 +6086,33 @@ function PlayPageClient() {
             }
           } else {
             // 没有initialEpisodeIndex，使用播放记录
-            initialIndex = spot.index;
-            resumeTimeRef.current = recordTime;
+            if (spot.index > recordIndex) {
+              // 看完了接下一集：你藏起來的預告、花絮跳過，和自動下一集一樣
+              episodeFilterConfigRef.current ??= await getEpisodeFilterConfig();
+              const titles = detailData.episodes_titles ?? [];
+              while (titles[spot.index] && isEpisodeFilteredByTitle(titles[spot.index])) {
+                spot.index += 1;
+              }
+              if (spot.index >= length) spot.index = recordIndex;
+            }
+            const land = landOn(length, spot);
+            initialIndex = land.index;
+            resumeTimeRef.current = land.startTime;
+            keptSpotRef.current = land.kept;
+            if (land.kept) {
+              toast(`${fewerText(length, land.index)}。原本看到的第 ${spot.index + 1} 集還記著`);
+            }
             console.log('[Play] 使用播放记录集数:', initialIndex);
           }
         } else {
-          // 没有播放记录
-          if (detailData.initialEpisodeIndex !== undefined) {
-            // 使用点击的文件集数
-            initialIndex = detailData.initialEpisodeIndex;
-            resumeTimeRef.current = loadLocalEpisodeProgress(
-              detailEpisodeProgressContentKey,
-              initialIndex
-            );
-            console.log('[Play] 没有播放记录，使用点击的文件集数:', initialIndex);
-          } else {
-            // 默认从第0集开始
-            initialIndex = 0;
-            resumeTimeRef.current = loadLocalEpisodeProgress(
-              detailEpisodeProgressContentKey,
-              initialIndex
-            );
-            console.log('[Play] 没有播放记录，从第0集开始');
-          }
+          // 没有播放记录：点击的文件集数，或默认从第0集开始
+          initialIndex = detailData.initialEpisodeIndex ?? 0;
+          // 單集進度認的是搜尋時打的字，搜同一個字找到的別部片也會中；這部片看過才用
+          const saved = Object.entries(allRecords).map(([key, item]) => ({ ...item, key }));
+          resumeTimeRef.current = findSaved(saved, { title: detailData.title, year: detailData.year })
+            ? loadLocalEpisodeProgress(detailEpisodeProgressContentKey, initialIndex)
+            : null;
+          console.log('[Play] 没有播放记录，使用集数:', initialIndex);
         }
 
         // 更新当前选集索引
@@ -6379,8 +6405,9 @@ function PlayPageClient() {
         searchType,
       });
 
-      // 尝试跳转到当前正在播放的集数
-      const previousEpisodeIndex = currentEpisodeIndexRef.current;
+      // 尝试跳转到当前正在播放的集数；線路集數不夠先播別集時，要找的是原本那一集
+      const kept = keptSpotRef.current;
+      const previousEpisodeIndex = kept?.index ?? currentEpisodeIndexRef.current;
       const previousSource = currentSourceRef.current;
       const previousId = currentIdRef.current;
       let targetIndex = previousEpisodeIndex;
@@ -6403,12 +6430,13 @@ function PlayPageClient() {
 
       const isSameEpisodeSwitch = targetIndex === previousEpisodeIndex;
       const resumeTime = isSameEpisodeSwitch
-        ? await getSourceSwitchResumeTime(previousEpisodeIndex, currentPlayTime)
+        ? await getSourceSwitchResumeTime(previousEpisodeIndex, kept?.at ?? currentPlayTime)
         : loadLocalEpisodeProgress(
             newEpisodeProgressContentKey,
             targetIndex
           );
       resumeTimeRef.current = resumeTime;
+      keptSpotRef.current = null;
 
       // 更新URL参数（不刷新页面）
       const { year, title, activeLine } = newDetail;
@@ -6595,23 +6623,24 @@ function PlayPageClient() {
         episodes_titles: lineInfo.episodes_titles,
       };
 
+      const currentPlayTime = artPlayerRef.current?.currentTime || 0;
       // 按序号保持集号
-      const targetIndex = resolveEpisodeIndexForLine(
+      const land = landOn(
         lineInfo.episodes.length,
-        currentEpisodeIndexRef.current
+        keptSpotRef.current ?? {
+          index: currentEpisodeIndexRef.current,
+          at: currentPlayTime,
+        }
       );
+      const targetIndex = land.index;
       // 和换源一样记住当前进度：同集号就续播当前位置，换了集号就退回本地单集进度。
       // 还要走一遍切集的准备（保存单集进度、显示加载、恢复音量倍速），
       // 否则重建播放器后进度停在 0、音量回到 0.7。
-      const currentPlayTime = artPlayerRef.current?.currentTime || 0;
       prepareEpisodeSwitch();
+      keptSpotRef.current = land.kept;
       resumeTimeRef.current =
-        targetIndex === currentEpisodeIndexRef.current && currentPlayTime > 1
-          ? currentPlayTime
-          : loadLocalEpisodeProgress(
-              episodeProgressContentKey,
-              targetIndex
-            );
+        land.startTime ||
+        loadLocalEpisodeProgress(episodeProgressContentKey, targetIndex);
 
       // URL 带上网选线路，分享/刷新都从这条线路进
       rewriteUrl((params) => params.set('line', lineInfo.name));
@@ -6620,7 +6649,7 @@ function PlayPageClient() {
       try {
         const allRecords = await getAllPlayRecords();
         const existing = allRecords[generateStorageKey(source, id)];
-        await savePlayRecord(source, id, {
+        if (!land.kept) await savePlayRecord(source, id, {
           ...(existing || {
             title: target.title || videoTitleRef.current,
             source_name: target.source_name || '',
@@ -6647,7 +6676,9 @@ function PlayPageClient() {
       // 同一集号换线路不必切集：清掉「切集中」标记，让进度走续播而不是切集恢复
       suppressPlayRecordJumpOnNextEpisodeChangeRef.current = false;
 
-      switchedToastRef.current = `已換成${spaced(lineInfo.name)}`;
+      switchedToastRef.current = `已換成${spaced(lineInfo.name)}${
+        land.kept ? `，${fewerText(lineInfo.episodes.length, targetIndex)}` : ''
+      }`;
       setDetail(nextDetail);
       setSourceProxyMode(nextDetail.proxyMode || false);
       setCurrentEpisodeIndex(targetIndex);
@@ -6725,6 +6756,7 @@ function PlayPageClient() {
   };
 
   const prepareEpisodeSwitch = () => {
+    keptSpotRef.current = null;
     if (artPlayerRef.current) {
       lastPlaybackRateRef.current =
         artPlayerRef.current.playbackRate || lastPlaybackRateRef.current;
@@ -7495,7 +7527,8 @@ function PlayPageClient() {
       !currentSourceRef.current ||
       !currentIdRef.current ||
       !videoTitleRef.current ||
-      !detailRef.current?.source_name
+      !detailRef.current?.source_name ||
+      keptSpotRef.current
     ) {
       return;
     }
@@ -9224,6 +9257,14 @@ function PlayPageClient() {
           setTimeout(checkPlayRecordJump, 500);
         });
 
+        // 短剧单集常不足90秒，跳过防广告误判。上游 v227 起短剧网址不再带 duanju=1，
+        // 再用播放记录 is_duanju 同一套分类名判断
+        const isDuanjuPlayback = () =>
+          searchParams.get('duanju') === '1' ||
+          isDuanjuTypeName(
+            detailRef.current?.type_name || detailRef.current?.class || ''
+          );
+
         // 监听视频时间更新事件，实现跳过片头片尾
         artPlayerRef.current.on('video:timeupdate', () => {
           if (!skipConfigRef.current.enable) return;
@@ -9245,12 +9286,13 @@ function PlayPageClient() {
             artPlayerRef.current.notice.show = '跳過片頭了';
           }
 
-          // 跳过片尾
+          // 跳过片尾。才播幾十秒就到片尾的多半是廣告，跳了會一路跳到最後一集
           if (
             skipConfigRef.current.outro_time < 0 &&
             duration > 0 &&
             currentTime >
-            artPlayerRef.current.duration + skipConfigRef.current.outro_time
+            artPlayerRef.current.duration + skipConfigRef.current.outro_time &&
+            (isDuanjuPlayback() || !isTooShort(currentTime))
           ) {
             if (
               currentEpisodeIndexRef.current <
@@ -9331,15 +9373,8 @@ function PlayPageClient() {
           const currentTime = artPlayerRef.current?.currentTime || 0;
           const duration = artPlayerRef.current?.duration || 0;
 
-          // 短剧单集常不足90秒，跳过防广告误判。上游 v227 起短剧网址不再带 duanju=1，
-          // 再用播放记录 is_duanju 同一套分类名判断
-          const isDuanjuPlayback =
-            searchParams.get('duanju') === '1' ||
-            isDuanjuTypeName(
-              detailRef.current?.type_name || detailRef.current?.class || ''
-            );
           if (
-            !isDuanjuPlayback &&
+            !isDuanjuPlayback() &&
             shouldBlockSuspiciousAutoNext(currentTime, duration)
           ) {
             console.warn('[PlayPage] Blocked suspicious early auto-next', {

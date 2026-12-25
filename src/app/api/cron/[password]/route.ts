@@ -473,7 +473,7 @@ async function refreshRecordAndFavorites() {
 
         for (const [key, record] of Object.entries(playRecords)) {
           try {
-            const [source, id] = key.split('+');
+            const { source, id } = splitKey(key);
             if (!source || !id) {
               console.warn(`跳过无效的播放记录键: ${key}`);
               continue;
@@ -554,7 +554,7 @@ async function refreshRecordAndFavorites() {
 
         for (const [key, fav] of Object.entries(favorites)) {
           try {
-            const [source, id] = key.split('+');
+            const { source, id } = splitKey(key);
             if (!source || !id) {
               console.warn(`跳过无效的收藏键: ${key}`);
               continue;

@@ -1,9 +1,14 @@
-import { filmRef, findSaved, matchTmdb, savedFilm } from './film';
+import { filmRef, findSaved, matchTmdb, savedFilm, splitKey } from './film';
 
 const saved = [
-  { key: 'lib+a+1', title: '夜航燈塔', year: '2026' },
-  { key: 'douban+35', title: '海邊的鋼琴', year: '1998' },
+  { key: 'lib+a+1', title: '夜航燈塔', year: '2026', total_episodes: 12 },
+  { key: 'douban+35', title: '海邊的鋼琴', year: '1998', total_episodes: 1 },
 ];
+
+it('代號裡的加號要留著；沒有加號的不是紀錄的 key', () => {
+  expect(splitKey('lib+a+1')).toEqual({ source: 'lib', id: 'a+1' });
+  expect(splitKey('lib').id).toBe('');
+});
 
 it('在 TMDB 只認片名、類型、年份都對得上的', () => {
   const hits = [
@@ -57,6 +62,14 @@ it('沒有來源的照片名找，翻拍的不算', () => {
   );
 });
 
+it('同名同年的電影不認成劇集；分國語、粵語好幾個檔的還是電影', () => {
+  const movie = { title: '夜航燈塔', year: '2026', type: 'movie' };
+  expect(findSaved(saved, movie)).toBeUndefined();
+  expect(findSaved(saved, { ...movie, type: 'tv' })?.key).toBe('lib+a+1');
+  const files = [{ ...saved[0], total_episodes: 4 }];
+  expect(findSaved(files, movie)?.key).toBe('lib+a+1');
+});
+
 it.each([
   ['疯狂动物城 国语版', '疯狂动物城', true],
   ['疯狂动物城[国语配音](2016)', '疯狂动物城', true],
@@ -74,14 +87,20 @@ it.each([
   ['銀翼殺手 2049', '銀翼殺手', false],
   ['2016 國語', '2017 國語', false],
 ])('存著「%s」，找「%s」', (title, wanted, expected) => {
-  const item = { key: 'a+1', title, year: '2016', search_title: wanted };
+  const item = {
+    key: 'a+1',
+    title,
+    year: '2016',
+    search_title: wanted,
+    total_episodes: 1,
+  };
   expect(!!findSaved([item], { title: wanted, year: '2016' })).toBe(expected);
 });
 
 it('片名一字不差的那筆優先，不管誰比較新', () => {
   const both = [
-    { key: 'a+1', title: '星海列車 國語版', year: '' },
-    { key: 'b+2', title: '星海列車', year: '' },
+    { key: 'a+1', title: '星海列車 國語版', year: '', total_episodes: 1 },
+    { key: 'b+2', title: '星海列車', year: '', total_episodes: 1 },
   ];
   expect(findSaved(both, { title: '星海列車' })?.key).toBe('b+2');
 });

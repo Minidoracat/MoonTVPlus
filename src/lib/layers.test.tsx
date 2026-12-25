@@ -7,6 +7,7 @@ import {
   goBack,
   navigate,
   replaceUrl,
+  scrollBack,
   useLayer,
 } from './layers';
 
@@ -410,6 +411,33 @@ it('返回時捲回離開前的位置：內容不夠長就等，使用者自己�
   document.body.scrollTop = 100;
   await wait();
   expect(top).toBe(100);
+  Reflect.deleteProperty(document.body, 'scrollTop');
+});
+
+it('上面的東西沒到齊先不捲；等的時候按返回就不捲了', async () => {
+  let top = 0;
+  Object.defineProperty(document.body, 'scrollTop', {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => {
+      top = value;
+    },
+  });
+  await start();
+  let ready = false;
+  scrollBack(400, () => ready);
+  await wait();
+  expect(top).toBe(0);
+  ready = true;
+  await wait();
+  expect(top).toBe(400);
+
+  ready = false;
+  scrollBack(800, () => ready);
+  await back();
+  ready = true;
+  await wait();
+  expect(top).toBe(400);
   Reflect.deleteProperty(document.body, 'scrollTop');
 });
 

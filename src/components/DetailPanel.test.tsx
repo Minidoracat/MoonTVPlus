@@ -5,10 +5,13 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { fixKey, saveTitleFix } from '@/hooks/useTitleFix';
+
 import DetailPanel from '@/components/DetailPanel';
 
+const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: mockPush }),
 }));
 
 beforeEach(() => {
@@ -43,3 +46,15 @@ it.each([false, true])(
     expect(onPlay).toHaveBeenCalledTimes(1);
   }
 );
+
+it('照片名找的片換過之後，播放找換過的那部', async () => {
+  saveTitleFix(fixKey({ title: '星海' }), { title: '星海二' });
+  const onPlay = jest.fn();
+  render(
+    <DetailPanel isOpen onClose={jest.fn()} title='星海' onPlay={onPlay} />
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '播放' }));
+  expect(onPlay).not.toHaveBeenCalled();
+  const [href] = mockPush.mock.lastCall;
+  expect(new URLSearchParams(href.split('?')[1]).get('title')).toBe('星海二');
+});

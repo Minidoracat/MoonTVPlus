@@ -64,8 +64,8 @@ export const savedFilm = (
 
 /** 紀錄和收藏的 key 是「來源+代號」，代號裡可能也有加號 */
 export const splitKey = (key: string): FilmRef => {
-  const at = key.indexOf('+');
-  return { source: key.slice(0, at), id: key.slice(at + 1) };
+  const [source, ...id] = key.split('+');
+  return { source, id: id.join('+') };
 };
 
 /** 這部片在收藏、更正資料裡用的代號；什麼編號都沒有就是 null */
@@ -110,6 +110,8 @@ const yearOf = (year = '') => Number(year.match(/\d{4}/)?.[0]) || 0;
 
 const SEASON =
   /\[?(?:第[一二三四五六七八九十\d]+[季部]|\bs(?:eason\s+)?\d{1,2}\b)\]?/i;
+/** 電影也會分國語、粵語、畫質好幾個檔；比這個多的是劇集 */
+const MOVIE_FILES = 6;
 /** 各個來源加在片名後面的配音、字幕、畫質。劇場版、真人版是別部，不能拿掉 */
 const VERSION =
   /[\s([（【]*(?:[国國粤粵英日韩韓][语語]|普通[话話]|[双雙][语語]|原[声聲]|中[英文]|中字|字幕|配音|[高超]清|[蓝藍]光|[卫衛][视視]版|完整版|未[删刪][减減]|\b(?:hd|bd|dvd|tc|ts|4k|1080p|720p))+版?[\s)\]）】]*$/i;
@@ -183,7 +185,7 @@ export const matchTmdb = <T extends TmdbHit>(
  * 搜尋時打的字不能當證據：搜「甲」去看「甲外傳」，記下來的也是「甲」。
  */
 export const findSaved = <
-  T extends { key: string; title: string; year: string }
+  T extends { key: string; title: string; year: string; total_episodes: number }
 >(
   saved: T[] | null,
   film: Film
@@ -206,8 +208,10 @@ export const findSaved = <
     }
     const differs = (mine?: string | number, theirs?: string | number) =>
       !!mine && !!theirs && mine !== theirs;
+    const type =
+      ids?.type ?? (item.total_episodes > MOVIE_FILES ? 'tv' : undefined);
     return !(
-      differs(film.type, ids?.type) ||
+      differs(film.type, type) ||
       differs(film.tmdbId, ids?.tmdbId) ||
       (!film.isBangumi === !ids?.isBangumi &&
         differs(film.doubanId, ids?.doubanId))

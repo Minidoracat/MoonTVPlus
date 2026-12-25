@@ -348,6 +348,8 @@ const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
   const latest = useRef({ dirty, onSave });
   latest.current = { dirty, onSave };
   const [asking, setAsking] = useState(false);
+  /** 已經說要離開了，不要再攔 */
+  const leaving = useRef(false);
 
   const ask = async (leave: () => void) => {
     setAsking(true);
@@ -368,11 +370,15 @@ const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
   const askRef = useRef(ask);
   askRef.current = ask;
 
-  useEffect(() => setAsking(false), [dirty]);
+  useEffect(() => {
+    setAsking(false);
+    leaving.current = false;
+  }, [dirty]);
   useLayer(dirty && !asking, () => void ask(() => router.back()), true);
   useEffect(() => {
     if (!dirty) return undefined;
     const onClick = (event: MouseEvent) => {
+      if (leaving.current) return;
       const link = (event.target as Element).closest('a');
       if (!link?.href || link.target || link.download || event.button) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -382,13 +388,15 @@ const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
       }
       event.preventDefault();
       event.stopPropagation();
-      void askRef.current(() =>
-        url.origin === location.origin
-          ? router.push(link.href)
-          : location.assign(link.href)
-      );
+      // 再按一次原本那個連結：「返回」退一頁，和別的連結不一樣
+      void askRef.current(() => {
+        leaving.current = true;
+        link.click();
+      });
     };
-    const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (!leaving.current) event.preventDefault();
+    };
     // 掛在 window：要比進度條和 Link 自己的處理更早收到
     window.addEventListener('click', onClick, true);
     window.addEventListener('beforeunload', onUnload);
@@ -396,7 +404,7 @@ const useLeaveGuard = (dirty: boolean, onSave: () => unknown) => {
       window.removeEventListener('click', onClick, true);
       window.removeEventListener('beforeunload', onUnload);
     };
-  }, [dirty, router]);
+  }, [dirty]);
 };
 
 /** 黏在底部的儲存列。沒改過時按不下去；改了沒存就離開會先問 */

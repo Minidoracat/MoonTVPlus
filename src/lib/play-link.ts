@@ -1,7 +1,10 @@
 import type { PlayRecord } from './db.client';
 import { isDuanjuVerticalDisabled } from './duanju.client';
 import { isWatched } from './episode-progress';
+import { splitKey } from './film';
+import { isTooShort } from './playback-auto-next';
 import { appendSpecialSourceParam } from './special-source.client';
+import { resolveEpisodeIndexForLine } from './tvbox-bridge.shared';
 
 export interface PlayTarget {
   title: string;
@@ -59,21 +62,16 @@ export const goPlay = (
   }
 };
 
-/** 紀錄的 key 是「來源+代號」，代號裡可能也有加號 */
-export const recordTarget = (key: string, record: PlayRecord): PlayTarget => {
-  const split = key.indexOf('+');
-  return {
-    source: key.slice(0, split),
-    id: key.slice(split + 1),
-    title: record.title,
-    year: record.year,
-    query: record.search_title,
-    type: record.total_episodes > 1 ? 'tv' : '',
-    origin: record.origin,
-    line: record.line,
-    isDuanju: record.is_duanju,
-  };
-};
+export const recordTarget = (key: string, record: PlayRecord): PlayTarget => ({
+  ...splitKey(key),
+  title: record.title,
+  year: record.year,
+  query: record.search_title,
+  type: record.total_episodes > 1 ? 'tv' : '',
+  origin: record.origin,
+  line: record.line,
+  isDuanju: record.is_duanju,
+});
 
 /**
  * 看到哪裡的說法，首頁、紀錄、介紹頁、搜尋結果都用這一份。
@@ -84,9 +82,10 @@ export const recordProgress = (record: PlayRecord) => {
   const progress = total > 0 ? Math.min(1, at / total) : 0;
   let left = `看到 ${Math.max(1, Math.floor(at / 60))} 分鐘`;
   if (total > 0) {
-    left = isWatched(at, total)
-      ? '看完了'
-      : `還有 ${Math.ceil((total - at) / 60)} 分鐘`;
+    // 來源這次只給了廣告的話，播完那幾十秒不算看完這一集
+    const done =
+      isWatched(at, total) && (record.is_duanju || !isTooShort(total));
+    left = done ? '看完了' : `還有 ${Math.ceil((total - at) / 60)} 分鐘`;
   }
   return {
     episode: record.total_episodes > 1 ? `第 ${record.index} 集` : '',
@@ -108,6 +107,27 @@ export const resumeSpot = (
   return {
     done,
     index: more ? record.index : record.index - 1,
-    at: done ? 0 : record.play_time,
+    at: isWatched(record.play_time, record.total_time) ? 0 : record.play_time,
   };
 };
+
+/** 看到哪裡 */
+export interface Spot {
+  /** 第幾集，從 0 起算 */
+  index: number;
+  /** 第幾秒 */
+  at: number;
+}
+
+/**
+ * 打開一個來源或一條線路時從哪裡播。這裡沒有那一集時先播最後一集，
+ * kept 是原本看到哪裡：不能被蓋掉，換到別的來源時還要從那裡接著播。
+ */
+export const landOn = (count: number, spot: Spot) => {
+  const index = resolveEpisodeIndexForLine(count, spot.index);
+  const kept = index === spot.index ? null : spot;
+  return { index, kept, startTime: kept || spot.at <= 1 ? 0 : spot.at };
+};
+
+export const fewerText = (count: number, index: number) =>
+  `這裡只有 ${count} 集，先播第 ${index + 1} 集`;

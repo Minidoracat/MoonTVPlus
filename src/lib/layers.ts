@@ -88,13 +88,17 @@ export const willScrollBack = () =>
 
 const stopScroll = () => window.cancelAnimationFrame(scrollFrame);
 
-/** 內容是陸續讀到的：先捲到底，清單會接著載入，夠高了才停 */
-const scrollBack = (top: number) => {
+/**
+ * 內容是陸續讀到的：先捲到底，清單會接著載入，夠高了才停。使用者一動就不捲了。
+ * 上面還有東西會晚到的頁給 ready，等到齊再捲。
+ */
+export const scrollBack = (top: number, ready = () => true) => {
   const until = Date.now() + 8000;
   const step = () => {
+    const go = ready();
     // 只能寫 body：寫到 html 上，iOS 會整頁點不動
-    document.body.scrollTop = top;
-    if (document.body.scrollTop < top - 1 && Date.now() < until) {
+    if (go) document.body.scrollTop = top;
+    if ((!go || document.body.scrollTop < top - 1) && Date.now() < until) {
       scrollFrame = window.requestAnimationFrame(step);
     }
   };
@@ -178,6 +182,7 @@ const handlePopState = (event: PopStateEvent) => {
     }
     flush();
   } else {
+    stopScroll();
     if (pageId) tops.set(pageId, document.body.scrollTop);
     adopt(state);
     returned = true;

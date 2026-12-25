@@ -58,9 +58,7 @@ import {
 import VideoCard from '@/components/VideoCard';
 
 import {
-  getPageScrollTop,
   ListEnd,
-  scrollPageTo,
   SourceButton,
   SourceDown,
   SourceList,
@@ -324,8 +322,10 @@ function SourceSearch() {
     if (target == null || videos.length === 0) return;
 
     pendingScrollTopRef.current = null;
-    scrollPageTo(target);
-    const rafId = requestAnimationFrame(() => scrollPageTo(target));
+    document.body.scrollTop = target;
+    const rafId = requestAnimationFrame(() => {
+      document.body.scrollTop = target;
+    });
     return () => cancelAnimationFrame(rafId);
   }, [videos]);
 
@@ -360,7 +360,7 @@ function SourceSearch() {
     try {
       sessionStorage.setItem(
         snapshotStorageKey,
-        JSON.stringify({ ...snapshot, scrollTop: getPageScrollTop() })
+        JSON.stringify({ ...snapshot, scrollTop: document.body.scrollTop })
       );
     } catch {
       // 存不進去（例如太大）只是回來時要從頭逛
@@ -587,7 +587,7 @@ function SourceSearch() {
   const handleSourceChange = (value: string) => {
     setPicking(false);
     setSelectedSource(value);
-    scrollPageTo(0);
+    document.body.scrollTop = 0;
   };
 
   const handleCategoryChange = (value: string) => {

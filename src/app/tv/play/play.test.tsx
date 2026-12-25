@@ -9,6 +9,7 @@ import TVPlayPage from './page';
 
 const mockSave = jest.fn();
 let mockRecords: Record<string, unknown> = {};
+let mockSkip: object | null = null;
 let mockSearch = '';
 let mockSource: SearchResult;
 let video: Parameters<typeof TVNativeVideo>[0] | null = null;
@@ -21,7 +22,7 @@ jest.mock('next/navigation', () => ({
 jest.mock('@/lib/db.client', () => ({
   generateStorageKey: (source: string, id: string) => `${source}+${id}`,
   getAllPlayRecords: () => Promise.resolve(mockRecords),
-  getSkipConfig: () => Promise.resolve(null),
+  getSkipConfig: () => Promise.resolve(mockSkip),
   savePlayRecord: (...args: unknown[]) => {
     mockSave(...args);
     return Promise.resolve();
@@ -104,6 +105,7 @@ const play = async (current: number) => {
 
 beforeEach(() => {
   mockSave.mockClear();
+  mockSkip = null;
   mockRecords = { 'a+7': record };
   video = null;
   sources = null;
@@ -141,6 +143,24 @@ it('詳情頁帶了集數和秒數，就從那裡播，不看這個來源的舊�
   expect(video?.url).toContain('8.mp4');
   expect(video?.startTime).toBe(756);
   expect(mockSave).not.toHaveBeenCalled();
+});
+
+it('選了某一集、真的播出來之後，網址不再寫著那一集，重新整理才會接著看', async () => {
+  window.history.replaceState({}, '', '/tv/play?source=a&id=7&index=1');
+  await open(65, '&index=1');
+  await play(5);
+  await act(() => new Promise((done) => setTimeout(done, 350)));
+  expect(window.location.search).not.toContain('index=');
+});
+
+it('設了跳過片尾，來源只給一分鐘廣告時不會一路往下跳', async () => {
+  mockSkip = { enable: true, intro_time: 0, outro_time: -45 };
+  await open(65);
+  await play(5);
+  await act(async () => video?.onTime?.(20, 60));
+  expect(video?.url).toContain('40.mp4');
+  await act(async () => video?.onTime?.(2660, 2700));
+  expect(video?.url).toContain('41.mp4');
 });
 
 it('換來源失敗：說是哪個來源，選中的和線路還是原本那個', async () => {

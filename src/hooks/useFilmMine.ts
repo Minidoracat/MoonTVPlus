@@ -72,11 +72,14 @@ const restore = async (title: string, save: () => Promise<void>) => {
   }
 };
 
-/** 這部片看到哪裡、有沒有收藏。讀一整份清單，只在面板打開時用，不要每張卡都掛 */
-export const useFilmMine = (film: FilmInfo) => {
+/**
+ * 這部片看到哪裡、有沒有收藏。讀一整份清單，只在面板打開時用，不要每張卡都掛。
+ * fixed 是換成正確的片之後要播的那部：看到哪裡認它，收藏還是認原本那張卡
+ */
+export const useFilmMine = (film: FilmInfo, fixed: Film = film) => {
   const records = usePlayRecords();
   const favorites = useFavorites();
-  const record = useMemo(() => findSaved(records, film), [records, film]);
+  const record = useMemo(() => findSaved(records, fixed), [records, fixed]);
   const favorite = useMemo(() => findSaved(favorites, film), [favorites, film]);
 
   const toggleFavorite = async () => {

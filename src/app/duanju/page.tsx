@@ -42,9 +42,7 @@ import VideoCard from '@/components/VideoCard';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 
 import {
-  getPageScrollTop,
   ListEnd,
-  scrollPageTo,
   SourceButton,
   SourceDown,
   SourceList,
@@ -203,8 +201,10 @@ export default function DuanjuPage() {
     if (target == null || !isReady) return;
 
     pendingScrollTopRef.current = null;
-    scrollPageTo(target);
-    const rafId = requestAnimationFrame(() => scrollPageTo(target));
+    document.body.scrollTop = target;
+    const rafId = requestAnimationFrame(() => {
+      document.body.scrollTop = target;
+    });
     return () => cancelAnimationFrame(rafId);
   }, [isReady]);
 
@@ -233,7 +233,7 @@ export default function DuanjuPage() {
     try {
       sessionStorage.setItem(
         DUANJU_STATE_KEY,
-        JSON.stringify({ ...snapshot, scrollTop: getPageScrollTop() })
+        JSON.stringify({ ...snapshot, scrollTop: document.body.scrollTop })
       );
     } catch {
       // 存不進去（例如太大）只是回來時要從頭逛

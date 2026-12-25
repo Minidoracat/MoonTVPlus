@@ -1054,9 +1054,14 @@ export async function savePlayRecord(
   { restore = false }: { restore?: boolean } = {}
 ): Promise<void> {
   const key = generateStorageKey(source, id);
-  if (source.startsWith('tvbox:') && !record.line) {
-    const previous = getCachedPlayRecordsSnapshotRaw()[key];
-    if (previous?.line) record = { ...record, line: previous.line };
+  const previous = getCachedPlayRecordsSnapshotRaw()[key];
+  if (source.startsWith('tvbox:') && !record.line && previous?.line) {
+    record = { ...record, line: previous.line };
+  }
+  // 來源沒寫是短劇的，一般播放頁和電視版認不出來就不會說。伺服器是整筆換掉，
+  // 不沿用上一筆的標記，下次就回不到直式播放頁
+  if (previous?.is_duanju && record.is_duanju === undefined) {
+    record = { ...record, is_duanju: true };
   }
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）

@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { splitKey } from '@/lib/film';
 import { Favorite } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
 
     // 查询单条收藏
     if (key) {
-      const [source, id] = key.split('+');
+      const { source, id } = splitKey(key);
       if (!source || !id) {
         return NextResponse.json(
           { error: 'Invalid key format' },
@@ -121,7 +122,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [source, id] = key.split('+');
+    const { source, id } = splitKey(key);
     if (!source || !id) {
       return NextResponse.json(
         { error: 'Invalid key format' },
@@ -196,7 +197,7 @@ export async function DELETE(request: NextRequest) {
 
     if (key) {
       // 删除单条
-      const [source, id] = key.split('+');
+      const { source, id } = splitKey(key);
       if (!source || !id) {
         return NextResponse.json(
           { error: 'Invalid key format' },
@@ -208,7 +209,7 @@ export async function DELETE(request: NextRequest) {
       // 批量删除指定 key（按入口隔离后的可见项）
       const parsed: Array<[string, string]> = [];
       for (const item of keys) {
-        const [source, id] = item.split('+');
+        const { source, id } = splitKey(item);
         if (!source || !id) {
           return NextResponse.json(
             { error: 'Invalid key format' },
@@ -225,8 +226,8 @@ export async function DELETE(request: NextRequest) {
       const all = await db.getAllFavorites(username);
       await Promise.all(
         Object.keys(all).map(async (k) => {
-          const [s, i] = k.split('+');
-          if (s && i) await db.deleteFavorite(username, s, i);
+          const { source, id } = splitKey(k);
+          if (source && id) await db.deleteFavorite(username, source, id);
         })
       );
     }

@@ -53,6 +53,7 @@ import {
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
 import { goBack } from '@/lib/layers';
+import { resumeSpot } from '@/lib/play-link';
 import {
   type Watched,
   compareSources,
@@ -452,9 +453,13 @@ function DuanjuPlayClient() {
             const records = await getAllPlayRecords();
             const rec = records[generateStorageKey(data.source, data.id)];
             if (rec && rec.index >= 1 && rec.index <= data.episodes.length) {
-              startIndex = rec.index - 1;
+              // 看完的接下一集，和卡片、選單上寫的一樣
+              const spot = resumeSpot(rec, data.episodes.length);
+              startIndex = spot.index;
               // 全局记录也可能停在结尾附近，同样按「看完」规则从头开始
-              startTime = tailResumeTime(rec.play_time || 0, rec.total_time || 0);
+              startTime = spot.done
+                ? 0
+                : tailResumeTime(rec.play_time || 0, rec.total_time || 0);
             }
           } catch {
             /* 忽略 */

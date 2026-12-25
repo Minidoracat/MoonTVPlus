@@ -29,7 +29,7 @@ import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import { base58Decode } from '@/lib/utils';
 import type { FilmInfo } from '@/hooks/useFilmMine';
 import { useLongPress } from '@/hooks/useLongPress';
-import { fixKey, useTitleFix } from '@/hooks/useTitleFix';
+import { fixedFilm, fixKey, useTitleFix } from '@/hooks/useTitleFix';
 
 import CardMenu from '@/components/detail/CardMenu';
 import { type Extra, ExtraPanel } from '@/components/detail/extras';
@@ -74,8 +74,6 @@ export interface VideoCardProps {
   /** isAggregate 時排在最前面的那一個來源 */
   sample?: FilmInfo['sample'];
   origin?: 'vod' | 'live';
-  /** 收藏的來源把這個代號換成別部片了 */
-  isInvalid?: boolean;
   /** 上映日期，YYYY-MM-DD */
   releaseDate?: string;
   isUpcoming?: boolean;
@@ -188,7 +186,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     const live = origin === 'live';
     const direct = source === 'directplay';
     const upcoming = !!props.isUpcoming;
-    const invalid = from === 'favorite' && !!props.isInvalid;
     const horizontal = orientation === 'horizontal';
 
     const film: FilmInfo = {
@@ -222,22 +219,16 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     const cover = fix?.posterPath ? getTMDBImageUrl(fix.posterPath) : poster;
     const fixedYear = fix?.releaseDate?.slice(0, 4) || year;
 
-    const byTitle = from === 'douban' || from === 'tmdb' || invalid;
+    const fixed = fixedFilm(film, fix);
     const target: PlayTarget = {
       title,
-      source: byTitle ? undefined : film.source,
-      id: byTitle ? undefined : film.id,
+      source: film.source,
+      // 片單的卡片沒有來源，代號是資料站的編號
+      id: film.source && film.id,
       year,
       type,
-      query: props.query,
-      // 照片名去找的，換過正確的片就找換過的那部
-      ...(byTitle &&
-        fix && {
-          title: name,
-          year: fixedYear,
-          type: fix.mediaType || type,
-          query: undefined,
-        }),
+      query: fixed ? undefined : props.query,
+      ...fixed,
       prefer: isAggregate,
       origin,
       line: from === 'playrecord' ? props.line : undefined,
@@ -251,7 +242,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
 
     // 直播、貼網址播放的沒有資料可看；接著看的橫卡和短劇按了就是要看
     const hasDetail = !live && !direct;
-    const plays = horizontal || invalid || isDuanju || !hasDetail;
+    const plays = horizontal || isDuanju || !hasDetail;
     const isAnime = !!(
       film.isBangumi ||
       props.isAnime ||
@@ -265,8 +256,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
 
     const days = upcoming ? daysUntil(releaseDate) : null;
     let flag = '';
-    if (invalid) flag = '來源沒了';
-    else if (live) flag = '直播';
+    if (live) flag = '直播';
     else if (days !== null && days > 0) flag = `還有 ${days} 天`;
     else if (days !== null) flag = days ? '已經上映' : '今天上映';
     else if (rank) flag = `第 ${rank} 名`;
@@ -294,7 +284,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       showSource && !props.cmsData && !sources ? props.source_name : undefined,
     ];
     if (posterCaption) facts = [posterCaption];
-    if (invalid) facts = ['按一下重新找'];
     if (live) facts = [props.source_name];
     const progress = recordProgress({
       title,
@@ -397,13 +386,13 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         {open === 'menu' && (
           <CardMenu
             film={film}
+            fixed={fixed}
             name={name}
             sub={shown.join('　')}
             target={target}
             inRoom={inRoom}
             live={live}
             upcoming={upcoming}
-            invalid={invalid}
             hasDetail={hasDetail}
             isAnime={isAnime}
             onClose={close}

@@ -19,15 +19,6 @@ import {
   testedAt,
 } from './source-speed';
 
-/** 整頁捲的是 body，有些瀏覽器是 documentElement */
-export const getPageScrollTop = () =>
-  document.body.scrollTop || document.documentElement.scrollTop || 0;
-
-export const scrollPageTo = (top: number) => {
-  document.body.scrollTop = top;
-  document.documentElement.scrollTop = top;
-};
-
 /** 還原位置要在畫出來之前做完，才不會先閃一下最上面 */
 export const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
@@ -205,7 +196,7 @@ export function ListEnd({
   }, [hasMore, loading, failed, onMore]);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(getPageScrollTop() > 300);
+    const onScroll = () => setScrolled(document.body.scrollTop > 300);
     onScroll();
     // body 捲動的事件不會冒泡，在捕捉階段接
     window.addEventListener('scroll', onScroll, {
@@ -231,10 +222,7 @@ export function ListEnd({
         <Btn
           kind='q'
           icon={ArrowUp}
-          onClick={() => {
-            document.body.scrollTo({ top: 0, behavior: 'smooth' });
-            document.documentElement.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
+          onClick={() => document.body.scrollTo({ top: 0, behavior: 'smooth' })}
         >
           回到最上面
         </Btn>

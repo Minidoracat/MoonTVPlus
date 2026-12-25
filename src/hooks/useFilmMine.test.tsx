@@ -14,9 +14,10 @@ jest.mock('@/lib/db.client', () => ({
   savePlayRecord: jest.fn(),
 }));
 let mockFavorites: object[] = [];
+let mockRecords: object[] = [];
 jest.mock('@/hooks/useMine', () => ({
   useFavorites: () => mockFavorites,
-  usePlayRecords: () => [],
+  usePlayRecords: () => mockRecords,
 }));
 jest.mock('@/components/ui', () => ({ toast: jest.fn() }));
 
@@ -28,6 +29,7 @@ const merged: FilmInfo = {
 
 afterEach(() => {
   mockFavorites = [];
+  mockRecords = [];
   jest.clearAllMocks();
   window.history.pushState(null, '', '/');
 });
@@ -57,6 +59,16 @@ it('特殊來源裡只有資料站編號的片不給收藏，才不會跑到一�
     false
   );
   expect(saveFavorite).not.toHaveBeenCalled();
+});
+
+it('換成正確的片之後，看到哪裡認換過的那部，收藏還是原本那張卡', () => {
+  const saved = (key: string, title: string) => ({ key, title, year: '' });
+  mockRecords = [saved('a+1', '星海'), saved('a+2', '星海二')];
+  mockFavorites = [saved('douban+5', '星海')];
+  const film = { title: '星海', doubanId: 5 };
+  const { result } = renderHook(() => useFilmMine(film, { title: '星海二' }));
+  expect(result.current.record?.key).toBe('a+2');
+  expect(result.current.favorited).toBe(true);
 });
 
 /** 按提示上的按鈕，等它說出結果 */

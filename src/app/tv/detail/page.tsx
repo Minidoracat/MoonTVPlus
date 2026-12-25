@@ -167,9 +167,9 @@ function TVDetail() {
   }, [smoothestKey]);
   const current =
     sources.find((item) => sourceKey(item) === picked) ??
-    sources.find((item) => savedKey(item) === record?.key) ??
-    // 影庫裡點的是某一個檔案，不能自己換成別的來源
+    // 影庫裡點的是某一個檔案，不能自己換成別的來源，看過別的來源也一樣
     (asked.fileName ? sources[0] : undefined) ??
+    sources.find((item) => savedKey(item) === record?.key) ??
     sources.find((item) => sourceKey(item) === best) ??
     sources[0];
   const currentKey = current && sourceKey(current);

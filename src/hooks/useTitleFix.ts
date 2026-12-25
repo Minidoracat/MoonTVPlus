@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { type Film, filmRef } from '@/lib/film';
+import type { FilmInfo } from '@/hooks/useFilmMine';
 
 /** 使用者自己換成正確的那部片，只存在這台裝置 */
 export interface TitleFix {
@@ -33,6 +34,23 @@ export const fixKey = (film: Film) => {
     ? `${ref.source}_${ref.id}`
     : ['title', title, type, year].filter(Boolean).join('_');
 };
+
+/** 還沒有來源、播放時要照片名去找的片 */
+export const isByTitle = ({ source, sample }: FilmInfo) => !source && !sample;
+
+/** 照片名去找的片，換過之後要播、要認紀錄的是換過的那部。有來源的還是原本那個檔案，不給 */
+export const fixedFilm = (
+  film: FilmInfo,
+  fix: TitleFix | null
+): Film | undefined =>
+  fix && isByTitle(film)
+    ? {
+        title: fix.title || film.title,
+        year: fix.releaseDate?.slice(0, 4) || film.year,
+        type: fix.mediaType || film.type,
+        season: fix.seasonNumber,
+      }
+    : undefined;
 
 export const saveTitleFix = (videoKey: string, fix: TitleFix | null) => {
   if (fix) {

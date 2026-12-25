@@ -29,6 +29,7 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { scrollBack } from '@/lib/layers';
 import {
   type PlayTarget,
   playHref,
@@ -761,8 +762,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     };
   }, []);
 
-  // 返回這一頁時要捲回的位置
-  const scrollBackRef = useRef(0);
   useEffect(() => {
     if (!searchParams.get('q')) focusInput();
 
@@ -770,28 +769,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const kept: KeptPage | undefined = window.history.state?.searchPage;
     setFilter(kept?.filter ?? NO_FILTER);
     setLoose(kept?.loose ?? false);
-    scrollBackRef.current = kept?.y ?? 0;
+    // 站內返回時 layers 本來就會捲；從外站回來、重新整理就靠這裡
+    if (kept?.y) scrollBack(kept.y);
   }, [searchParams]);
-
-  // 結果出來、頁面夠高了才捲得回去
-  useEffect(() => {
-    if (isLoading || !scrollBackRef.current) return undefined;
-    let frame = 0;
-    let tries = 0;
-    const scrollBack = () => {
-      const { body } = document;
-      const top = scrollBackRef.current;
-      tries += 1;
-      if (body.scrollHeight - body.clientHeight < top && tries < 60) {
-        frame = window.requestAnimationFrame(scrollBack);
-        return;
-      }
-      scrollBackRef.current = 0;
-      body.scrollTop = top;
-    };
-    scrollBack();
-    return () => window.cancelAnimationFrame(frame);
-  }, [isLoading, activeTab, searchParams]);
 
   // 按了東西就先記下捲到哪、選了什麼條件，換頁後才回得來
   useEffect(() => {

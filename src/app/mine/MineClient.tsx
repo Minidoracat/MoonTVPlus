@@ -384,7 +384,6 @@ function Favorites({
 } & PickProps) {
   const router = useRouter();
   const wanted = useSearchParams().get('kind');
-  const inRoom = Boolean(useWatchRoomContextSafe()?.currentRoom);
   const added = useAdded();
 
   const kinds = KINDS.map(
@@ -402,16 +401,10 @@ function Favorites({
 
   const card = (favorite: SavedFavorite) => {
     const { key, title, cover, total_episodes: total } = favorite;
-    // 還沒有來源的片只有資料站的編號，播放時照片名去找
     const film = savedFilm(key, favorite);
     const series = film.type === 'tv';
     const record = findSaved(records, film);
-    let href = playHref(
-      record
-        ? recordTarget(record.key, record)
-        : { ...film, query: favorite.search_title },
-      inRoom
-    );
+    const invalid = favorite.is_invalid;
     let meta = '電影';
     if (series) {
       if (record) meta = `看到第 ${record.index} 集`;
@@ -419,13 +412,7 @@ function Favorites({
         meta = `${favorite.is_completed ? '全' : '更新到第'} ${total} 集`;
       } else meta = '劇集';
     }
-    const more = record ? record.new_episodes : added[key];
-    let flag = more ? `多 ${more} 集` : undefined;
-    if (favorite.is_invalid) {
-      href = searchHref(favorite.search_title || title);
-      meta = picked ? '來源沒了' : '按一下重新找';
-      flag = '來源沒了';
-    }
+    if (invalid) meta = picked ? '來源沒了' : '按一下重新找';
     if (picked) {
       return (
         <label key={key} className='ui-pc ui-fb-p'>
@@ -439,14 +426,33 @@ function Favorites({
         </label>
       );
     }
+    if (invalid) {
+      return (
+        <Poster
+          key={key}
+          name={title}
+          src={cover}
+          href={searchHref(favorite.search_title || title)}
+          flag='來源沒了'
+          meta={meta}
+        />
+      );
+    }
     return (
-      <Poster
+      <VideoCard
         key={key}
-        name={title}
-        src={cover}
-        href={href}
-        flag={flag}
-        meta={<span className='ui-num'>{meta}</span>}
+        from='favorite'
+        {...splitKey(key)}
+        title={title}
+        poster={cover}
+        year={favorite.year}
+        type={film.type}
+        query={favorite.search_title}
+        source_name={favorite.source_name}
+        episodes={total}
+        currentEpisode={record?.index}
+        newEpisodes={record ? record.new_episodes : added[key]}
+        posterCaption={meta}
       />
     );
   };

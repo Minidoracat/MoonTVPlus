@@ -50,6 +50,8 @@ interface CorrectDialogProps {
   isOpen: boolean;
   onClose: () => void;
   videoKey: string;
+  /** 還沒有來源、播放時照片名去找的片，換了就改找換過的那部 */
+  byTitle?: boolean;
   currentTitle: string;
   currentVideo?: {
     tmdbId?: number;
@@ -498,6 +500,7 @@ export default function CorrectDialog({
   isOpen,
   onClose,
   videoKey,
+  byTitle,
   currentTitle,
   currentVideo,
   onCorrect,
@@ -559,9 +562,9 @@ export default function CorrectDialog({
     busy,
     onClose,
     onSave: save,
-    sub: `只改${
-      site ? '全站' : '這台裝置'
-    }看到的簡介、海報和集數名稱，影片不會變`,
+    sub: `只改${site ? '全站' : '這台裝置'}看到的簡介、海報和集數名稱，${
+      byTitle ? '播放也會改找換過的這部' : '影片不會變'
+    }`,
   };
   return manual ? (
     <Manual

@@ -1,5 +1,6 @@
 import type { PlayRecord } from './db.client';
 import {
+  landOn,
   playHref,
   recordProgress,
   recordTarget,
@@ -75,5 +76,28 @@ describe('看到哪裡', () => {
     expect(resumeSpot(record)).toEqual({ done: false, index: 7, at: 750 });
     expect(resumeSpot(ended, 24)).toEqual({ done: true, index: 8, at: 0 });
     expect(resumeSpot(ended, 8)).toEqual({ done: true, index: 7, at: 0 });
+  });
+
+  it('只播了幾十秒廣告就結束的不算看完，短劇一集本來就短才算', () => {
+    const ad = { ...record, play_time: 56, total_time: 60 };
+    expect(resumeSpot(ad)).toEqual({ done: false, index: 7, at: 0 });
+    expect(resumeSpot({ ...ad, is_duanju: true })).toEqual({
+      done: true,
+      index: 8,
+      at: 0,
+    });
+  });
+});
+
+describe('打開一條線路時從哪裡播', () => {
+  const spot = { index: 39, at: 600 };
+
+  it('有那一集就從原本的時間接著播', () => {
+    expect(landOn(65, spot)).toEqual({ index: 39, kept: null, startTime: 600 });
+  });
+
+  it('集數比較少時播最後一集的開頭，並記著原本看到哪裡', () => {
+    expect(landOn(3, spot)).toEqual({ index: 2, kept: spot, startTime: 0 });
+    expect(landOn(0, spot)).toEqual({ index: 0, kept: spot, startTime: 0 });
   });
 });

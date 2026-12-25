@@ -17,6 +17,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getBangumiSubjectUrl } from '@/lib/bangumi.client';
 import {
+  type Film,
   type TmdbHit,
   daysUntil,
   dayText,
@@ -37,7 +38,9 @@ import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import { type FilmInfo, removeRecord, useFilmMine } from '@/hooks/useFilmMine';
 import {
   type TitleFix,
+  fixedFilm,
   fixKey,
+  isByTitle,
   saveTitleFix,
   useTitleFix,
 } from '@/hooks/useTitleFix';
@@ -206,6 +209,7 @@ function People({ people, newTab }: { people: Crew[]; newTab: boolean }) {
 
 function Detail({
   film,
+  fixed,
   subject: given,
   fix,
   currentEpisode,
@@ -221,6 +225,8 @@ function Detail({
   onUnfix,
 }: {
   film: FilmInfo;
+  /** 照片名去找、又換過正確的片，才有 */
+  fixed?: Film;
   subject: Subject;
   fix: TitleFix | null;
   /** 查到這是電影還是劇集 */
@@ -354,7 +360,7 @@ function Detail({
   // 資料站寫的是全部會有幾集，不是來源現在有幾集
   const sourceEpisodes =
     film.episodes || (loaded?.site === 'cms' ? data?.episodesCount : undefined);
-  // 收藏和紀錄認的是原本那部片，不受換過的資料影響
+  // 收藏認的是原本那部片，不受換過的資料影響
   const mine = useMemo<FilmInfo>(
     () => ({
       ...film,
@@ -366,14 +372,18 @@ function Detail({
     }),
     [film, kind, tmdb, data, sourceEpisodes, hasSource]
   );
-  const { record, favorited, canFavorite, toggleFavorite } = useFilmMine(mine);
+  const { record, favorited, canFavorite, toggleFavorite } = useFilmMine(
+    mine,
+    fixed
+  );
   const opens = releaseDate || data?.releaseDate;
   const days = daysUntil(opens);
   const soon = !hasSource && !record && days !== null && days > 0;
   const playable = !!onPlay && !soon;
   const base: PlayTarget = record
     ? recordTarget(record.key, record)
-    : target ?? {
+    : fixed ??
+      target ?? {
         title: film.title,
         source: film.source,
         id: film.id,
@@ -386,8 +396,8 @@ function Detail({
     record?.total_episodes ||
     0;
   const play = () => {
-    // 還沒有來源的片，用上次看的那個來源接著看
-    if (record && !hasSource) {
+    // 還沒有來源的片，用上次看的那個來源接著看；換過片的找換過的那部
+    if ((record && !hasSource) || fixed) {
       onBeforePlay?.();
       goPlay(router, playHref(base, inRoom));
     } else {
@@ -887,6 +897,7 @@ export default function DetailPanel({
           {...rest}
           target={target}
           film={film}
+          fixed={fixedFilm(film, fix)}
           subject={subject}
           fix={fix}
           onKind={setFound}
@@ -909,6 +920,7 @@ export default function DetailPanel({
           isOpen
           onClose={() => setFixing(null)}
           videoKey={videoKey}
+          byTitle={isByTitle(film)}
           currentTitle={fix?.title || title}
           currentVideo={{
             // 換過片的只留換過的編號，原本那部的帶回來會把它蓋掉

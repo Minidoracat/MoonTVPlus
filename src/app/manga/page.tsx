@@ -19,6 +19,8 @@ import {
 } from 'react';
 
 import { getAllMangaReadRecords, getAllMangaShelf } from '@/lib/db.client';
+import { spaced } from '@/lib/film';
+import { scrollBack } from '@/lib/layers';
 import type {
   MangaFilterSelection,
   MangaReadRecord,
@@ -29,7 +31,6 @@ import type {
   MangaSourceFilterOption,
   MangaSourceProbeSummary,
 } from '@/lib/manga.types';
-import { spaced } from '@/lib/film';
 import {
   appendUniqueMangas,
   MANGA_BROWSE_STATE_KEY,
@@ -531,8 +532,6 @@ export default function MangaRecommendPage() {
       cached.mangas.some((item) => item.sourceId !== sourceId)
     ) {
       sessionStorage.removeItem(MANGA_BROWSE_STATE_KEY);
-      window.scrollTo(0, 0);
-      document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
       return;
     }
@@ -552,36 +551,14 @@ export default function MangaRecommendPage() {
     setLoadingMore(false);
     setError('');
 
-    /*
-     * 只寫 body.scrollTop：html 固定 100dvh、body 才是捲動容器，root 本來就捲不動。
-     * 對 root 寫非 0 的 window.scrollTo／documentElement.scrollTop，iOS 會把這個不可達
-     * 的位置原封送給原生捲動層；iOS 27 上從詳情返回後就整頁點不動（仍能捲、仍會載入
-     * 更多），只能重開 App。
-     *
-     * 存下的位置包含列表上方的「接著讀」和榜單切換，兩者都比清單晚到，先捲會整頁偏上。
-     * 等它們到齊（或約 1 秒）再捲。
-     */
-    let attempts = 0;
-    let rafId = 0;
-    const restoreScroll = () => {
-      attempts += 1;
-      const body = document.body;
-      if (
-        (aboveReadyRef.current &&
-          body.scrollHeight - body.clientHeight >= cached.scrollY) ||
-        attempts > 60
-      ) {
-        body.scrollTop = cached.scrollY;
-        sessionStorage.removeItem(MANGA_BROWSE_STATE_KEY);
-        return;
-      }
-      rafId = window.requestAnimationFrame(restoreScroll);
-    };
-    rafId = window.requestAnimationFrame(restoreScroll);
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
+    // 存下的位置包含列表上方的「接著讀」和榜單切換，兩者都比清單晚到，先捲會整頁偏上。
+    // 等它們到齊（或 1 秒）再捲。
+    sessionStorage.removeItem(MANGA_BROWSE_STATE_KEY);
+    const latest = Date.now() + 1000;
+    scrollBack(
+      cached.scrollY,
+      () => aboveReadyRef.current || Date.now() > latest
+    );
   }, [listHref, sourceId, sources]);
 
   useEffect(() => {

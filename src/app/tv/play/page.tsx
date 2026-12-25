@@ -31,8 +31,11 @@ import {
 import { isDuanjuTypeName } from '@/lib/duanju.client';
 import { spaced } from '@/lib/film';
 import { goBack, replaceUrl } from '@/lib/layers';
-import { resumeSpot } from '@/lib/play-link';
-import { shouldBlockSuspiciousAutoNext } from '@/lib/playback-auto-next';
+import { type Spot, fewerText, landOn, resumeSpot } from '@/lib/play-link';
+import {
+  isTooShort,
+  shouldBlockSuspiciousAutoNext,
+} from '@/lib/playback-auto-next';
 import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
 import {
   mergeTVBoxBridgePlaybackSources,
@@ -72,11 +75,9 @@ import {
 import { useTVVolume } from '@/components/tv/player/useTVVolume';
 import {
   type TVEpisodePlayback,
-  type TVSpot,
   formatTVTime,
   getTVEpisodeName,
   getTVErrorMessage,
-  landOn,
   resolveTVEpisodePlayback,
 } from '@/components/tv/player/utils';
 import TVLayout from '@/components/tv/TVLayout';
@@ -113,9 +114,6 @@ const readRecord = (source: string, id: string) =>
     () => undefined
   );
 
-const fewerText = (count: number, index: number) =>
-  `這裡只有 ${count} 集，先播第 ${index + 1} 集`;
-
 function TVPlayClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -135,7 +133,7 @@ function TVPlayClient() {
   const [reloadNonce, setReloadNonce] = useState(0);
   const [time, setTime] = useState({ current: 0, duration: 0 });
   /** 這個來源沒有原本那一集、先播別集時，記著原本看到哪裡 */
-  const [kept, setKept] = useState<TVSpot | null>(null);
+  const [kept, setKept] = useState<Spot | null>(null);
   /** 正要換過去、還沒換好的來源 */
   const [target, setTarget] = useState<SearchResult | null>(null);
   /** 換不過去的來源；現在用的還是 detail */
@@ -233,6 +231,8 @@ function TVPlayClient() {
   const bridgeLines = getTVBoxBridgeLines(detail || {});
   const activeBridgeLine = getActiveTVBoxBridgeLine(detail || {});
 
+  /** 短劇一集本來就短，不用防「只播了廣告」 */
+  const isDuanju = isDuanjuTypeName(detail?.type_name || detail?.class || '');
   const total = detail?.episodes.length ?? 0;
   const movie = total <= 1;
   const number = episodeIndex + 1;
@@ -514,7 +514,8 @@ function TVPlayClient() {
       // 真的播出來了：馬上寫一次，集數和線路才會記住
       playedRef.current = true;
       saveRef.current();
-      if (detail && carried && !kept) syncUrl(detail, null);
+      // 看到哪裡已經有紀錄了，網址不能還寫著一開始選的那一集
+      if (detail && explicitIndex && !kept) syncUrl(detail, null);
     }
     if (!skipConfig?.enable || !duration) return;
     const episodeKey = `${detail?.source || ''}-${detail?.id || ''}-${
@@ -538,6 +539,7 @@ function TVPlayClient() {
       outroRaw !== 0 &&
       outroStart > 0 &&
       current >= outroStart &&
+      (isDuanju || !isTooShort(current)) &&
       skippedOutroRef.current !== episodeKey
     ) {
       skippedOutroRef.current = episodeKey;
@@ -547,11 +549,8 @@ function TVPlayClient() {
 
   const onEnded = () => {
     const { current, duration } = timeRef.current;
-    // 只播了廣告就結束的不接；短劇一集本來就短，不用擋
-    if (
-      isDuanjuTypeName(detail?.type_name || detail?.class || '') ||
-      !shouldBlockSuspiciousAutoNext(current, duration)
-    ) {
+    // 只播了廣告就結束的不接
+    if (isDuanju || !shouldBlockSuspiciousAutoNext(current, duration)) {
       switchEpisode(episodeIndex + 1);
     }
   };
@@ -607,6 +606,7 @@ function TVPlayClient() {
         save_time: Date.now(),
         search_title: title || detail.title,
         is_anime: isAnimeCategoryText(detail.type_name, detail.class),
+        is_duanju: isDuanju || undefined,
         line,
       };
       // 旧线路的清理保存先完成，避免覆盖刚选中的线路记录。
@@ -622,7 +622,7 @@ function TVPlayClient() {
       saveProgress();
       saveRef.current = () => undefined;
     };
-  }, [detail, episodeIndex, title, loading, kept]);
+  }, [detail, episodeIndex, title, loading, kept, isDuanju]);
 
   const toggleFavorite = () => {
     if (!detail) return;
@@ -639,7 +639,7 @@ function TVPlayClient() {
   };
 
   /** spot 是 null：看到哪裡已經寫進紀錄，網址就不用再帶 */
-  const updatePlaybackUrl = (item: SearchResult, spot: TVSpot | null) => {
+  const updatePlaybackUrl = (item: SearchResult, spot: Spot | null) => {
     const nextUrl = new URL(window.location.href);
     const previousParams = nextUrl.searchParams.toString();
     if (
@@ -670,7 +670,7 @@ function TVPlayClient() {
   };
 
   /** 面板那筆瀏覽紀錄先退完再改網址，不然會改到要退掉的那一筆 */
-  const syncUrl = (item: SearchResult, spot: TVSpot | null) => {
+  const syncUrl = (item: SearchResult, spot: Spot | null) => {
     window.clearTimeout(urlTimerRef.current);
     urlTimerRef.current = window.setTimeout(() => {
       if (window.history.state?.uiLayer) syncUrl(item, spot);

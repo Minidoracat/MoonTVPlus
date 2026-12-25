@@ -1,6 +1,7 @@
-import { ExternalLink, Heart, Info, Play, Search, Trash2 } from 'lucide-react';
+import { ExternalLink, Heart, Info, Play, Trash2 } from 'lucide-react';
 
 import type { PlayRecord } from '@/lib/db.client';
+import type { Film } from '@/lib/film';
 import {
   type PlayTarget,
   playHref,
@@ -32,13 +33,13 @@ export const playedText = (record: PlayRecord) => {
 /** 長按、右鍵、「更多」打開的卡片選單 */
 export default function CardMenu({
   film,
+  fixed,
   name,
   sub,
   target,
   inRoom,
   live,
   upcoming,
-  invalid,
   hasDetail,
   isAnime,
   onClose,
@@ -49,6 +50,8 @@ export default function CardMenu({
   onBeforeNavigate,
 }: {
   film: FilmInfo;
+  /** fixedFilm() 給的 */
+  fixed?: Film;
   /** 畫面上的片名；換過片的和 film.title 不一樣 */
   name: string;
   sub?: string;
@@ -56,7 +59,6 @@ export default function CardMenu({
   inRoom: boolean;
   live: boolean;
   upcoming: boolean;
-  invalid: boolean;
   hasDetail: boolean;
   isAnime: boolean;
   onClose: () => void;
@@ -66,19 +68,15 @@ export default function CardMenu({
   onRemoved?: () => void;
   onBeforeNavigate?: () => void;
 }) {
-  const { record, favorited, canFavorite, toggleFavorite } = useFilmMine(film);
-  const resume = record && !live && !invalid ? record : undefined;
+  const { record, favorited, canFavorite, toggleFavorite } = useFilmMine(
+    film,
+    fixed
+  );
+  const resume = live ? undefined : record;
   const to = resume ? recordTarget(resume.key, resume) : target;
   let play = { icon: Play, name: playText(resume), sub: '' };
   if (resume) play.sub = playedText(resume);
   if (live) play = { icon: Play, name: '看直播', sub: '' };
-  if (invalid) {
-    play = {
-      icon: Search,
-      name: '重新找這部片',
-      sub: '原來的來源沒有這部片了',
-    };
-  }
   return (
     <Sheet open onClose={onClose} title={name} sub={sub}>
       <List>

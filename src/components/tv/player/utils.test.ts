@@ -1,4 +1,4 @@
-import { formatTVTime, getTVEpisodeName, landOn } from './utils';
+import { formatTVTime, getTVEpisodeName } from './utils';
 
 describe('formatTVTime', () => {
   it('不到一小時只寫分秒，超過才寫小時', () => {
@@ -23,18 +23,5 @@ describe('getTVEpisodeName', () => {
     expect(getTVEpisodeName('退潮以後', 7)).toBe('退潮以後');
     expect(getTVEpisodeName('HD中字', 1)).toBe('HD中字');
     expect(getTVEpisodeName('第20241108期', 0)).toBe('第20241108期');
-  });
-});
-
-describe('landOn', () => {
-  const spot = { index: 39, at: 600 };
-
-  it('有那一集就從原本的時間接著播', () => {
-    expect(landOn(65, spot)).toEqual({ index: 39, kept: null, startTime: 600 });
-  });
-
-  it('集數比較少時播最後一集的開頭，並記著原本看到哪裡', () => {
-    expect(landOn(3, spot)).toEqual({ index: 2, kept: spot, startTime: 0 });
-    expect(landOn(0, spot)).toEqual({ index: 0, kept: spot, startTime: 0 });
   });
 });

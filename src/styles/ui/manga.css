@@ -565,9 +565,9 @@ html[data-size='xl'] .ui-mg-tn .ui-ic {
   gap: 10px;
   margin-bottom: 10px;
 }
+/* 沒畫到的列靠最小高度撐著，另外給高度會多算內距 */
 .ui-mg-ch {
   content-visibility: auto;
-  contain-intrinsic-size: auto 54px;
 }
 /* 字放到最大：話名不切掉，頁數和日期放不下就換到下一行 */
 html[data-size='xl'] .ui-mg-chl .ui-ep {

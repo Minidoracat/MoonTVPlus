@@ -785,6 +785,10 @@ fieldset.ui-pa-off {
 .ui-pa-none {
   padding: 16px 16px 0;
 }
+/* 要靠片名認是不是同一部，整個寫出來，不截掉第幾季 */
+.ui-pa-none .ui-pc b {
+  white-space: normal;
+}
 .ui-pa-now,
 .ui-pa-facts {
   display: flex;

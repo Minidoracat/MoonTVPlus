@@ -297,7 +297,7 @@ function Searching({ site, set }: PartProps) {
         )}
         <Sw
           name='過濾成人內容'
-          sub='搜尋結果會拿掉成人影片。原名：禁用黃色過濾器'
+          sub='搜尋結果和動漫時刻表會拿掉成人影片。原名：禁用黃色過濾器'
           checked={!site.DisableYellowFilter}
           onChange={(on) => set({ DisableYellowFilter: !on })}
         />

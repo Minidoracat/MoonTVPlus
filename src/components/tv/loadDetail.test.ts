@@ -1,10 +1,13 @@
 import type { SearchResult } from '@/lib/types';
 
 import { loadTVDetail } from './loadDetail';
-import { fetchTVSourceDetail } from './player/utils';
+import { fetchSearchResults, fetchTVSourceDetail } from './player/utils';
 import { searchTV } from './searchStream';
 
-jest.mock('./player/utils', () => ({ fetchTVSourceDetail: jest.fn() }));
+jest.mock('./player/utils', () => ({
+  fetchSearchResults: jest.fn(),
+  fetchTVSourceDetail: jest.fn(),
+}));
 jest.mock('./searchStream', () => ({ searchTV: jest.fn() }));
 
 const film = (source: string) =>
@@ -79,6 +82,37 @@ it('等了很久還是壞的，會說不用再等了', async () => {
   fail(new Error('連不上'));
   await settle();
   expect(seen).toEqual(['other 還在等', 'other']);
+});
+
+it('每個來源都沒有同名的，用別的譯名找到就播；片型不同的不算', async () => {
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ names: ['上海往事'] }),
+  });
+  jest.mocked(searchTV).mockResolvedValue([]);
+  const renamed = { ...film('other'), title: '上海往事' };
+  jest
+    .mocked(fetchSearchResults)
+    .mockResolvedValue([
+      { ...renamed, source: 'movie', class: '电影' },
+      renamed,
+    ]);
+  const onFound = jest.fn();
+  await loadTVDetail(
+    {
+      source: null,
+      id: null,
+      title: '繁花',
+      fileName: null,
+      line: null,
+      year: '2023',
+      stype: 'tv',
+      searchQuery: null,
+    },
+    onFound,
+    new AbortController().signal
+  );
+  expect(onFound).toHaveBeenCalledWith([renamed], false);
 });
 
 it('別的來源也沒有時，等到原本的來源回話才算找不到', async () => {

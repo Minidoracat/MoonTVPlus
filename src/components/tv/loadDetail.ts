@@ -1,11 +1,13 @@
+import { searchAgain } from '@/lib/search-again';
 import {
   getTVSearchYear,
   inferTVSearchType,
   selectTVSearchSources,
+  uniqueTVSearchSources,
 } from '@/lib/tv-search';
 import type { SearchResult } from '@/lib/types';
 
-import { fetchTVSourceDetail } from './player/utils';
+import { fetchSearchResults, fetchTVSourceDetail } from './player/utils';
 import { searchTV } from './searchStream';
 
 export interface TVAsked {
@@ -115,5 +117,24 @@ export const loadTVDetail = async (
   await pointed;
   if (direct || signal.aborted) return;
   // 片單寫的年份常跟來源差一兩年，全部找完還是沒有就不管年份
-  if (!show({ ...asked, year: null })) throw problem;
+  if (show({ ...asked, year: null })) return;
+  // 每個來源都沒有同名的，換別的譯名再找一次
+  if (!source && asked.title) {
+    const { same } = await searchAgain(
+      { title: asked.title, year: asked.year },
+      fetchSearchResults
+    );
+    if (signal.aborted) return;
+    const sources = uniqueTVSearchSources(
+      same.filter((item) => {
+        const type = inferTVSearchType(item);
+        return !asked.stype || !type || type === asked.stype;
+      })
+    );
+    if (sources.length) {
+      onFound(sources, false);
+      return;
+    }
+  }
+  throw problem;
 };

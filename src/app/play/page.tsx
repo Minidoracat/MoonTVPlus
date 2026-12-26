@@ -139,6 +139,8 @@ import {
   recommendationCacheKeys,
   setRecommendationCache,
 } from '@/lib/recommendations/cache';
+import { adultBlockedNotice, searchCacheKey } from '@/lib/safe-mode.client';
+import { searchAgain } from '@/lib/search-again';
 import { appendSpecialSourceParam, isSpecialSourceContext, searchHref } from '@/lib/special-source.client';
 import {
   convertSubtitleFileToVttObjectUrl,
@@ -164,6 +166,7 @@ import {
 } from '@/lib/tvbox-bridge.shared';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
 import { base58Decode, getVideoResolutionFromM3u8, processImageUrl, SpeedTestError } from '@/lib/utils';
+import { isAdultType } from '@/lib/yellow';
 import { useEnableAIComments } from '@/hooks/useEnableAIComments';
 import { useEnableComments } from '@/hooks/useEnableComments';
 import {
@@ -255,6 +258,8 @@ interface PlayFallbackRecommendation {
   doubanId?: number;
   /** 像到可以問「是不是這部」 */
   near?: boolean;
+  /** 整部不分季，全放在這一筆 */
+  whole?: boolean;
 }
 
 interface SearchCachePayload {
@@ -398,7 +403,7 @@ function PlayPageClient() {
   // 初始阶段/文案按入口定：带 source+id 是「获取详情」，directplay 是「准备直链」，
   // 都不该在首帧闪一下「搜索」（详见 initAll 里对应的赋值点）。
   const [loadingStage, setLoadingStage] = useState<
-    'searching' | 'preferring' | 'fetching' | 'ready'
+    'searching' | 'renaming' | 'preferring' | 'fetching' | 'ready'
   >(() =>
     searchParams.get('source') && searchParams.get('id')
       ? 'fetching'
@@ -5373,6 +5378,7 @@ function PlayPageClient() {
         save_time: Date.now(),
         search_title: searchTitle,
         line,
+        is_adult: isAdultType(selected.type_name) || existing?.is_adult,
       });
     } catch (error) {
       console.warn('[Play] 保存选定线路失败:', error);
@@ -5386,6 +5392,11 @@ function PlayPageClient() {
 
   // 进入页面时直接获取全部源信息
   useEffect(() => {
+    /** 每個來源都問過之後搜到的；還沒問完或斷線是 null */
+    let searched: SearchResult[] | null = null;
+    /** 網址指定的是成人影片，這個帳號不能看 */
+    let adultBlocked = false;
+
     const fetchSourceDetail = async (
       source: string,
       id: string,
@@ -5400,6 +5411,8 @@ function PlayPageClient() {
         }
         const detailResponse = await fetch(url);
         if (!detailResponse.ok) {
+          const reason = await detailResponse.json().catch(() => null);
+          adultBlocked = reason?.code === 'adult';
           throw new Error('获取视频详情失败');
         }
         const detailData = (await detailResponse.json()) as SearchResult;
@@ -5452,7 +5465,11 @@ function PlayPageClient() {
     };
 
 
-    const buildFallbackRecommendations = (items: SearchResult[]): PlayFallbackRecommendation[] => {
+    const buildFallbackRecommendations = (
+      items: SearchResult[],
+      /** 這部片別的名字，像其中一個就算像 */
+      names: string[] = []
+    ): PlayFallbackRecommendation[] => {
       const typedItems = searchType ? items.filter((item) => getType(item) === searchType) : items;
       const preliminaryMap = new Map<string, SearchResult[]>();
 
@@ -5539,23 +5556,35 @@ function PlayPageClient() {
         }
       });
 
-      const wanted = {
-        title: videoTitleRef.current,
-        year: videoYearRef.current,
-      };
+      const nearestFirst = (
+        a: { near: boolean; score: number },
+        b: { near: boolean; score: number }
+      ) => Number(b.near) - Number(a.near) || b.score - a.score;
       return finalRecommendations
-        .map((film) => ({
-          ...film,
-          ...closeness({ title: film.item.title, year: film.year }, wanted),
-        }))
+        .map((film) => {
+          const found = {
+            title: film.item.title,
+            year: film.year,
+            episodes: film.episodes,
+          };
+          const [nearest] = [videoTitleRef.current, ...names]
+            .map((title) =>
+              closeness(found, { title, year: videoYearRef.current })
+            )
+            .sort(nearestFirst);
+          return { ...film, ...nearest };
+        })
         .sort(
           (a, b) =>
-            b.score - a.score ||
+            nearestFirst(a, b) ||
             b.sourceNames.length - a.sourceNames.length ||
             (b.item.weight ?? 0) - (a.item.weight ?? 0)
         )
         .slice(0, 12);
     };
+
+    const sourcesCacheKey = (query: string) =>
+      searchCacheKey(query, isSpecialSourceContext() ? '_special' : '');
 
     const readSearchCache = (query: string): SearchCachePayload | null => {
       if (typeof window === 'undefined' || !query.trim()) {
@@ -5563,8 +5592,7 @@ function PlayPageClient() {
       }
 
       try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
-        const cached = sessionStorage.getItem(cacheKey);
+        const cached = sessionStorage.getItem(sourcesCacheKey(query));
         if (!cached) return null;
 
         const parsed = JSON.parse(cached) as SearchCachePayload;
@@ -5584,14 +5612,13 @@ function PlayPageClient() {
       if (typeof window === 'undefined' || !query.trim()) return;
 
       try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
         const payload: SearchCachePayload = {
           status: 'complete',
           results,
           query: query.trim(),
           updatedAt: Date.now(),
         };
-        sessionStorage.setItem(cacheKey, JSON.stringify(payload));
+        sessionStorage.setItem(sourcesCacheKey(query), JSON.stringify(payload));
       } catch (error) {
         console.error('[Play] 写入缓存失败:', error);
       }
@@ -5609,6 +5636,36 @@ function PlayPageClient() {
         ),
         { title: videoTitleRef.current, year: videoYearRef.current }
       );
+
+    const searchSources = async (query: string): Promise<SearchResult[]> => {
+      const response = await fetch(
+        appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(query.trim())}`)
+      );
+      if (!response.ok) {
+        throw new Error('搜索失败');
+      }
+      const data = await response.json();
+      const results = (data.results || []) as SearchResult[];
+      writeCompleteSearchCache(query, results);
+      return results;
+    };
+
+    /** 每個來源都問過、都沒有同名的：換別的譯名再找一次 */
+    const searchOtherNames = async (first: SearchResult[]): Promise<SearchResult[]> => {
+      setLoadingStage('renaming');
+      const { same, found, names } = await searchAgain(
+        { title: videoTitleRef.current, year: videoYearRef.current },
+        searchSources
+      );
+      const sources = same.filter(
+        (item) => !searchType || getType(item) === searchType
+      );
+      setSearchedSources(applyCorrectionsToSources(sources));
+      setFallbackRecommendations(
+        buildFallbackRecommendations([...first, ...found], names)
+      );
+      return sources;
+    };
 
     const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {
       // 根据搜索词获取全部源信息
@@ -5638,16 +5695,8 @@ function PlayPageClient() {
         }
 
         // 没有缓存或只有 partial 缓存时，重新请求完整搜索结果
-        const response = await fetch(
-          appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(query.trim())}`)
-        );
-        if (!response.ok) {
-          throw new Error('搜索失败');
-        }
-        const data = await response.json();
-        const allResults = (data.results || []) as SearchResult[];
-
-        writeCompleteSearchCache(query, allResults);
+        const allResults = await searchSources(query);
+        searched = allResults;
         setHasCompletedSearchRequest(true);
         setFallbackRecommendations(buildFallbackRecommendations(allResults));
 
@@ -5834,11 +5883,17 @@ function PlayPageClient() {
       } else {
         // 没有source和id，正常搜索流程
         sourcesInfo = await fetchSourcesData(searchTitle || videoTitle);
+        // 斷線的不算問過
+        if (!sourcesInfo.length && searched) {
+          sourcesInfo = await searchOtherNames(searched);
+        }
       }
 
       if (!detailData && sourcesInfo.length === 0) {
         // 有指定來源時，其他來源還在背景找，不能說整部片都沒有
-        setError(currentSource && currentId ? 'source' : 'none');
+        let problem: typeof error = currentSource && currentId ? 'source' : 'none';
+        if (adultBlocked) problem = adultBlockedNotice();
+        setError(problem);
         setLoading(false);
         return;
       }
@@ -6536,6 +6591,7 @@ function PlayPageClient() {
             search_title: searchTitle,
             // 换到 tvbox 的某条线路时一起记下来（同集换源时原记录才会迁移）
             line: newDetail.activeLine || undefined,
+            is_adult: isAdultType(newDetail.type_name) || undefined,
           };
 
           if (previousSource && previousId) {
@@ -6735,6 +6791,7 @@ function PlayPageClient() {
           // 已有记录里可能是竖屏页打的动漫/短剧标记，换线路时保留
           is_anime: existing?.is_anime,
           is_duanju: existing?.is_duanju,
+          is_adult: isAdultType(target.type_name) || existing?.is_adult,
         });
       } catch (err) {
         console.warn('[Play] 保存线路到播放记录失败:', err);
@@ -7620,6 +7677,7 @@ function PlayPageClient() {
           isDuanjuTypeName(
             detailRef.current?.type_name || detailRef.current?.class || ''
           ) || undefined,
+        is_adult: isAdultType(detailRef.current?.type_name) || undefined,
         // 记住线路，下次续播还从这条线路进
         line: getActiveTVBoxBridgeLine(detailRef.current)?.name,
       });
@@ -7737,6 +7795,7 @@ function PlayPageClient() {
           search_title: searchTitle,
           is_completed: getSeriesStatus(detailRef.current) === 'completed',
           vod_remarks: detailRef.current?.vod_remarks,
+          is_adult: isAdultType(detailRef.current?.type_name) || undefined,
         });
         setFavorited(true);
       }
@@ -9766,6 +9825,10 @@ function PlayPageClient() {
         <PlayerNotice title='正在找哪裡有這部片'>
           每個來源都會問一遍，找到就開始播。
         </PlayerNotice>
+      ) : loadingStage === 'renaming' ? (
+        <PlayerNotice title='換別的譯名再找一次'>
+          沒有一模一樣的片名，各個來源的譯名常常不一樣。
+        </PlayerNotice>
       ) : (
         <PlayerNotice title='正在打開影片' />
       );
@@ -10321,15 +10384,9 @@ function PlayPageClient() {
                   films.length > 0 && (
                     <Sec key={heading} title={heading}>
                       <Rail>
-                        {films.map(({ key, item, year, type, sourceNames }) => {
+                        {films.map(({ key, item, year, type, sourceNames, episodes, whole }) => {
                           const href = playHref(
-                            {
-                              title: item.title,
-                              year,
-                              type,
-                              query: searchTitle || videoTitle,
-                              prefer: true,
-                            },
+                            { title: item.title, year, type, prefer: true },
                             inRoom
                           );
                           return (
@@ -10337,6 +10394,7 @@ function PlayPageClient() {
                               key={key}
                               name={item.title}
                               src={item.poster}
+                              flag={whole ? `整套 ${episodes} 集` : undefined}
                               meta={[year, `${sourceNames.length} 個來源`]
                                 .filter(Boolean)
                                 .join('　')}

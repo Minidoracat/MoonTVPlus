@@ -85,6 +85,32 @@ describe('名字很像', () => {
     expect(closeness({ title, year }, { title: asked, year }).near).toBe(false);
   });
 
+  it.each([
+    ['迪士尼 扭曲仙境 EPISODE of SAVANACLAW 第二季', '扭曲仙境第二季', true],
+    ['哆啦A梦', '哆啦A梦2005', true],
+    ['迪士尼 扭曲仙境 EPISODE of SAVANACLAW 第二季', '扭曲仙境第一季', false],
+    ['LoveLive! 虹咲学园学园偶像同好会', 'Love', false],
+  ])('《%s》整個包著《%s》：%s', (title, found, near) => {
+    const year = '2026';
+    expect(closeness({ title: found, year }, { title, year }).near).toBe(near);
+  });
+
+  it.each([
+    ['武神主宰 大威篇', '武神主宰', 720, true],
+    ['小哥斯拉的逆袭 第四季', '小哥斯拉的逆袭', 122, true],
+    ['光阴之外2', '光阴之外', 53, true],
+    ['侦探已经死了 第二季', '侦探已经死了', 12, false],
+    ['机动战士高达 水星的魔女', '机动战士高达', 43, false],
+    ['武神主宰 大威篇', '武神主宰 第一季', 60, false],
+  ])(
+    '找《%s》，來源有 2020 年的《%s》%i 集：%s',
+    (title, name, episodes, whole) => {
+      const found = { title: name, year: '2020', episodes };
+      const { near, ...rest } = closeness(found, { title, year: '2026' });
+      expect([near, rest.whole]).toEqual([whole, whole]);
+    }
+  );
+
   it('越像的排越前面，同一年的先', () => {
     const best = [
       { title: '机长小姐，请在我心上降落', year: '2026' },

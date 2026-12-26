@@ -1,0 +1,91 @@
+import { mainPart, searchAgain } from './search-again';
+import type { SearchResult } from './types';
+
+const film = (title: string, year = '2026', source = 'a') =>
+  ({ title, year, source, id: title } as SearchResult);
+
+/** 資料站給的別名，和每個字搜得到什麼 */
+const again = (
+  title: string,
+  names: string[] | null,
+  results: Record<string, SearchResult[]>,
+  year = '2026'
+) => {
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: names !== null,
+    json: async () => ({ names }),
+  });
+  const search = jest.fn(async (query: string) => results[query] ?? []);
+  return {
+    search,
+    done: searchAgain({ title, year }, search),
+    asked: () => search.mock.calls.map(([query]) => query),
+  };
+};
+
+it.each([
+  ['迪士尼 扭曲仙境 EPISODE of SAVANACLAW 第二季', '扭曲仙境'],
+  ['PSYREN -决战游戏-', '决战游戏'],
+  ['小哥斯拉的逆袭 第四季', '小哥斯拉的逆袭'],
+  ['光阴之外2', '光阴之外'],
+  ['哆啦A梦 新番', '哆啦A梦'],
+  ['Ghost Meets Gal!', ''],
+  ['ガールズ＆パンツァー もっとらぶらぶ作戦です！', ''],
+])('《%s》最好認的是「%s」', (title, part) => {
+  expect(mainPart(title)).toBe(part);
+});
+
+it('一個一個問別的名字，找到就停', async () => {
+  const mask = film('朱色的面具');
+  const { done, asked } = again(
+    '朱色假面',
+    ['朱红的假面', '朱色的面具', '朱面具传说'],
+    { 朱色的面具: [mask, film('朱色的面具', '2019'), film('红色的面具')] }
+  );
+  expect((await done).same).toEqual([mask]);
+  expect(asked()).toEqual(['朱红的假面', '朱色的面具']);
+});
+
+it('只差標點的，不用等別名也找得到；別名查不到照樣給', async () => {
+  const psyren = film('PSYREN决战游戏');
+  const { done } = again('PSYREN -决战游戏-', null, { 决战游戏: [psyren] });
+  expect((await done).same).toEqual([psyren]);
+});
+
+it('像的不直接播，留著給人挑', async () => {
+  const near = film('凡人修仙传年番4');
+  const { done } = again('凡人修仙传 第五季', [], { 凡人修仙传: [near] });
+  expect(await done).toMatchObject({ same: [], found: [near] });
+});
+
+it('不知道哪一年就不找，免得播錯', async () => {
+  const { done, search } = again('朱色假面', ['朱色的面具'], {}, '');
+  expect((await done).same).toEqual([]);
+  expect(search).not.toHaveBeenCalled();
+});
+
+it('來源一直不回話，時間到就用已經找到的，後面的名字不再問', async () => {
+  jest.useFakeTimers();
+  try {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ names: ['一念永恒之完结季', '永恒的完结篇'] }),
+    });
+    let answer: (list: SearchResult[]) => void = () => undefined;
+    const search = jest.fn(
+      () =>
+        new Promise<SearchResult[]>((resolve) => {
+          answer = resolve;
+        })
+    );
+    const done = searchAgain({ title: '一念永恒', year: '2026' }, search);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    jest.advanceTimersByTime(12_000);
+    expect(await done).toMatchObject({ same: [], found: [] });
+    answer([]);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(search).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});

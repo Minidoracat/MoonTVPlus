@@ -8,9 +8,11 @@
  * 扩展为多个关键词一并搜索资源站。解析失败或超时自动降级为仅用原词搜索。
  */
 
+import { fetchBangumiFromServer } from '@/lib/bangumi.server';
 import { ApiSite, getConfig } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
 import { searchFromApi } from '@/lib/downstream';
+import { seasonKey } from '@/lib/film-title-match';
 import { SearchResult } from '@/lib/types';
 
 interface DoubanSuggestItem {
@@ -468,6 +470,131 @@ export async function resolveTitleAliases(
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** 資料站上的一部片。正式的片名不管長短都認；別名太短的，同一年很可能有別部也這樣叫 */
+interface KnownFilm {
+  official: string[];
+  aliases: string[];
+}
+
+interface BangumiSubject {
+  name: string;
+  name_cn?: string;
+  infobox?: { key: string; value: string | { v?: string }[] }[];
+}
+
+async function filmsOnBangumi(
+  title: string,
+  year: number
+): Promise<KnownFilm[]> {
+  const { SiteConfig } = await getConfig();
+  const response = await fetchBangumiFromServer(
+    '/v0/search/subjects?limit=20',
+    {
+      baseUrl: SiteConfig.BangumiApiBaseUrl,
+      proxy: SiteConfig.BangumiProxy,
+      body: {
+        keyword: title,
+        filter: {
+          type: [2],
+          air_date: [`>=${year}-01-01`, `<${year + 1}-01-01`],
+        },
+      },
+    }
+  );
+  if (!response.ok) throw new Error(`Bangumi HTTP ${response.status}`);
+  const { data } = (await response.json()) as { data?: BangumiSubject[] };
+  return (data ?? []).map(({ name, name_cn = '', infobox }) => ({
+    official: [name_cn, name],
+    aliases: (infobox ?? [])
+      .filter(({ key }) => key === '别名')
+      .flatMap(({ value }) =>
+        typeof value === 'string' ? value : value.map(({ v = '' }) => v)
+      ),
+  }));
+}
+
+async function filmsOnDouban(
+  title: string,
+  year: number
+): Promise<KnownFilm[]> {
+  const suggests = await fetchDoubanData<DoubanSuggestItem[]>(
+    `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(title)}`
+  );
+  return Promise.all(
+    suggests
+      .filter((item) => item.year === String(year))
+      .slice(0, MAX_SUBJECT_CANDIDATES)
+      .map(async (item) => {
+        const detail = await fetchDoubanData<DoubanSubjectDetail>(
+          `https://m.douban.com/rexxar/api/v2/subject/${item.id}`
+        );
+        return {
+          official: [detail.title || item.title],
+          aliases: (detail.aka ?? []).map(cleanAliasName),
+        };
+      })
+  );
+}
+
+/**
+ * 這部片還有哪些中文名，給「每個來源都沒有同名的」時再找一次用。
+ * 找到的會直接播，所以比 resolveTitleAliases 嚴格：資料站上的名字要整個一樣、
+ * 同一年，而且只有一部；分不出是哪一部就不給。
+ */
+export async function findOtherNames(
+  title: string,
+  year: number
+): Promise<string[]> {
+  const cacheKey = `names:${year}:${title}`;
+  const cached = aliasCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) return cached.aliases;
+
+  const cc = await getScriptConverters();
+  const simplify = (name: string) => (cc ? cc.t2s(name) : name);
+  // AniList 會在片名後面寫年份：「ドラえもん (2005)」
+  const asked = title.replace(/\s*[（(]\d{4}[)）]\s*$/, '');
+  const key = seasonKey(simplify(asked));
+  const found = await Promise.all(
+    [filmsOnBangumi, filmsOnDouban].map(async (filmsOn) => {
+      const films = await withFallbackTimeout(
+        filmsOn(asked, year),
+        DOUBAN_TIMEOUT,
+        []
+      );
+      const [film, ...more] = films.filter(({ official, aliases }) =>
+        [...official, ...aliases].some(
+          (name) => seasonKey(simplify(name)) === key
+        )
+      );
+      if (!film || more.length) return [];
+      return [
+        ...film.official,
+        ...film.aliases.filter(
+          (name) => (name.match(/[一-鿿]/g) ?? []).length > 3
+        ),
+      ];
+    })
+  );
+
+  const names = new Map<string, string>();
+  // 片名是繁體時，自己的簡體也算一個：來源都是簡體的
+  [asked, ...found.flat()].map(simplify).forEach((name) => {
+    // 來源只有中文名，有假名的是原文
+    if (!CJK_REGEX.test(name) || /[\u3040-\u30ff]/.test(name)) return;
+    const nameKey = seasonKey(name);
+    if (nameKey !== seasonKey(title) && !names.has(nameKey)) {
+      names.set(nameKey, name);
+    }
+  });
+  const list = Array.from(names.values()).slice(0, 8);
+  setAliasCache(
+    cacheKey,
+    list,
+    list.length ? ALIAS_CACHE_TTL : ALIAS_NEGATIVE_TTL
+  );
+  return list;
 }
 
 /**

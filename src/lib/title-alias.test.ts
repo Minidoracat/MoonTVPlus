@@ -1,10 +1,16 @@
+import { fetchBangumiFromServer } from '@/lib/bangumi.server';
 import { getConfig } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
 import { searchFromApi } from '@/lib/downstream';
 import {
+  findOtherNames,
   resolveTitleAliases,
   searchFromApiWithQueries,
 } from '@/lib/title-alias';
+
+jest.mock('@/lib/bangumi.server', () => ({
+  fetchBangumiFromServer: jest.fn(),
+}));
 
 jest.mock('@/lib/config', () => ({
   getConfig: jest.fn(),
@@ -17,6 +23,59 @@ jest.mock('@/lib/douban', () => ({
 jest.mock('@/lib/downstream', () => ({
   searchFromApi: jest.fn(),
 }));
+
+describe('這部片別的中文名', () => {
+  const onBangumi = (...data: object[]) =>
+    jest.mocked(fetchBangumiFromServer).mockResolvedValue({
+      ok: true,
+      json: async () => ({ data }),
+    } as Response);
+  const mask = {
+    name: '朱色の仮面',
+    name_cn: '朱色假面',
+    infobox: [
+      { key: '话数', value: '12' },
+      {
+        key: '别名',
+        value: [{ v: '朱色的面具' }, { v: '朱面' }, { v: 'Shuiro no Kamen' }],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    (getConfig as jest.Mock).mockResolvedValue({ SiteConfig: {} });
+    (fetchDoubanData as jest.Mock).mockResolvedValue([]);
+  });
+
+  it('只給中文的；太短的別名容易撞到別部，不給', async () => {
+    onBangumi(mask, { name: 'もう一つ', name_cn: '朱色假面 外传' });
+    expect(await findOtherNames('朱色假面', 2026)).toEqual(['朱色的面具']);
+  });
+
+  it('同一年有兩部同名的，分不出是哪一部就不給', async () => {
+    onBangumi(mask, { name: 'B', name_cn: '朱色假面' });
+    expect(await findOtherNames('朱色 假面', 2026)).toEqual([]);
+  });
+
+  it('片名是繁體時，簡體的也算；豆瓣只認同一年的', async () => {
+    onBangumi();
+    (fetchDoubanData as jest.Mock).mockImplementation(async (url: string) => {
+      if (url.includes('subject_suggest')) {
+        return [
+          { id: '1', title: '夺命提示', year: '2025' },
+          { id: '2', title: '夺命提示', year: '1999' },
+        ];
+      }
+      return url.endsWith('/1')
+        ? { title: '夺命提示', aka: ['奪命提示(台)', '致命的提示'] }
+        : { title: '夺命提示', aka: ['另外一部电影'] };
+    });
+    expect(await findOtherNames('奪命提示', 2025)).toEqual([
+      '夺命提示',
+      '致命的提示',
+    ]);
+  });
+});
 
 describe('resolveTitleAliases', () => {
   const originalFetch = global.fetch;
@@ -286,7 +345,12 @@ describe('resolveTitleAliases', () => {
           ok: true,
           json: async () => ({
             cast: [
-              { id: 60, media_type: 'movie', title: '你的名字', popularity: 95 },
+              {
+                id: 60,
+                media_type: 'movie',
+                title: '你的名字',
+                popularity: 95,
+              },
             ],
           }),
         };
@@ -415,7 +479,11 @@ describe('searchFromApiWithQueries', () => {
     );
 
     const seen = new Set<string>();
-    const first = await searchFromApiWithQueries(site, ['功夫', '少林足球'], seen);
+    const first = await searchFromApiWithQueries(
+      site,
+      ['功夫', '少林足球'],
+      seen
+    );
     expect(first.map((r) => r.id)).toEqual(['1', '2']);
 
     (searchFromApi as jest.Mock).mockResolvedValue([
@@ -437,7 +505,11 @@ describe('searchFromApiWithQueries', () => {
     expect(first.map((r) => r.id)).toEqual(['9']);
 
     // 下一批命中同一条结果时应被 seen 过滤
-    const second = await searchFromApiWithQueries(site, ['九品芝麻官 国语'], seen);
+    const second = await searchFromApiWithQueries(
+      site,
+      ['九品芝麻官 国语'],
+      seen
+    );
     expect(second).toEqual([]);
   });
 });

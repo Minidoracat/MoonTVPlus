@@ -5,6 +5,10 @@ interface Named {
   year?: string;
 }
 
+interface Found extends Named {
+  episodes?: number;
+}
+
 /** 比片名用：全形半形、大小寫、空格和標點都不算，哪一國的字都留著。一個字都沒有時是空字串，不能拿來比 */
 export const titleKey = (title = '') =>
   title
@@ -25,7 +29,8 @@ export const sameSeasonStyle = (title = '') =>
     )
     .replace(/(^|[^a-z])part\.?\s*(\d{1,2})(?!\d)/gi, '$1第$2部分');
 
-const seasonKey = (title = '') => titleKey(sameSeasonStyle(title));
+/** 比片名用：第幾季的寫法不同也算一樣 */
+export const seasonKey = (title = '') => titleKey(sameSeasonStyle(title));
 
 /** 拿掉假名、諺文、泰文這些，只留中文和英數；沒有中文的整個留著 */
 const chineseOf = (key: string) => {
@@ -64,9 +69,11 @@ export const sameTitles = <T extends Named>(items: T[], wanted: Named): T[] => {
   return [];
 };
 
+const withoutSeason = (key: string) => key.replace(/第\d+(?:季|部分)/g, '');
+
 /** 相鄰兩個字一組，季數不算（不然每個「第二季」都有點像）；只有一個字的就是那個字 */
 const pairs = (key: string) => {
-  const name = key.replace(/第\d+(?:季|部分)/g, '');
+  const name = withoutSeason(key);
   return new Set(
     name.length > 1
       ? Array.from(name.slice(1), (char, at) => name[at] + char)
@@ -74,12 +81,45 @@ const pairs = (key: string) => {
   );
 };
 
+/** 一個片名整個包在另一個裡面：《扭曲仙境》和《迪士尼 扭曲仙境 EPISODE of …》。太短的容易碰巧，不算 */
+const isInside = (one: string, other: string) => {
+  const [short, long] = [one, other]
+    .map(withoutSeason)
+    .sort((a, b) => a.length - b.length);
+  return (
+    short.length > 3 &&
+    short.replace(/[^\u4e00-\u9fa5]/g, '').length > 2 &&
+    long.includes(short)
+  );
+};
+
+/** 片名後面只多寫了第幾季、第幾部、哪一篇 */
+const PART_ONLY = /^(?:第\d+(?:季|部分)|\d{1,2}|\D{1,8}篇)+$/;
+
+/** 來源把整部放在同一筆，不分季：要找《武神主宰 大威篇》，來源只有 720 集的《武神主宰》 */
+const isWhole = (
+  { title, year = '', episodes = 0 }: Found,
+  { title: asked, year: askedYear = '' }: Named
+) => {
+  const [one, other] = [title, asked].map(seasonKey);
+  return (
+    // 一季很少超過 26 集
+    episodes > 26 &&
+    /^\d{4}$/.test(year) &&
+    year < askedYear &&
+    one.length > 1 &&
+    other.startsWith(one) &&
+    PART_ONLY.test(other.slice(one.length))
+  );
+};
+
 /**
  * 沒有一模一樣的片名時，搜到的這部有多像要找的那部。score 拿來排先後；
- * near 是像到可以問「是不是這部」。真的是不是同一部要讓人自己看，不能直接播：
+ * near 是像到可以問「是不是這部」，whole 是整部不分季放在一筆的。
+ * 真的是不是同一部要讓人自己看，不能直接播：
  * 《侦探已经死了》和《侦探已死》是同一部，《龙珠超》和《龙珠GT》不是。
  */
-export const closeness = (found: Named, wanted: Named) => {
+export const closeness = (found: Found, wanted: Named) => {
   const [one, other] = [found, wanted].map(({ title }) => seasonKey(title));
   const [left, right] = [pairs(one), pairs(other)];
   let shared = 0;
@@ -96,9 +136,15 @@ export const closeness = (found: Named, wanted: Named) => {
   const sameYear = isSameYear(found, wanted);
   // 哪一邊沒寫年份，就不拿年份加減分
   const yearScore = found.year && wanted.year ? (sameYear ? 0.15 : -0.15) : 0;
+  const whole = isWhole(found, wanted);
   return {
     score: like + yearScore,
-    // 只有一組字一樣的太容易碰巧：《魂环》和《夺命魂环车》
-    near: shared > 1 && like >= 0.4 && sameYear && !apart,
+    near:
+      whole ||
+      (sameYear &&
+        !apart &&
+        // 只有一組字一樣的太容易碰巧：《魂环》和《夺命魂环车》
+        ((shared > 1 && like >= 0.4) || isInside(one, other))),
+    whole,
   };
 };

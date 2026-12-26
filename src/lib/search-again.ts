@@ -1,0 +1,100 @@
+import { seasonKey } from './film-title-match';
+import type { SearchResult } from './types';
+
+/** 最多多等這麼久，時間到就用已經找到的 */
+const LIMIT_MS = 12_000;
+
+/** 有假名的是日文原名，來源只有中文名，不算 */
+const chineseCount = (text: string) =>
+  /[\u3040-\u30ff]/.test(text)
+    ? 0
+    : (text.match(/[\u4e00-\u9fff]/g) ?? []).length;
+
+/**
+ * 片名裡最好認的那一段，就是中文字最多的：《迪士尼 扭曲仙境 EPISODE of SAVANACLAW 第二季》是「扭曲仙境」。
+ * 來源是逐字比對，多一個標點、季數寫法不同就找不到。
+ */
+export const mainPart = (title: string) =>
+  title
+    .normalize('NFKC')
+    .replace(/第\s*[\d一二三四五六七八九十]+\s*(?:季|部分)/g, ' ')
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .map((part) => part.replace(/\d+$/, ''))
+    .reduce(
+      (best, part) =>
+        chineseCount(part) > Math.max(1, chineseCount(best)) ? part : best,
+      ''
+    );
+
+const askNames = async (title: string, year: string): Promise<string[]> => {
+  const response = await fetch(
+    `/api/search/names?${new URLSearchParams({ title, year })}`
+  );
+  return response.ok ? (await response.json()).names : [];
+};
+
+interface FoundAgain {
+  /** 同一部，可以直接播：片名或它別的名字整個一樣，又寫明同一年 */
+  same: SearchResult[];
+  /** 這次搜到的全部，拿去挑「名字很像」的 */
+  found: SearchResult[];
+  /** 這部片別的中文名 */
+  names: string[];
+}
+
+/**
+ * 每個來源都問過、沒有同名的，換個寫法再找一次：
+ * 先問片名裡最好認的那一段，再一個一個問這部片別的名字，找到就停。
+ */
+export const searchAgain = async (
+  { title, year }: { title: string; year?: string | null },
+  search: (query: string) => Promise<SearchResult[]>
+): Promise<FoundAgain> => {
+  if (!title || !year || !/^\d{4}$/.test(year)) {
+    return { same: [], found: [], names: [] };
+  }
+  const found: SearchResult[] = [];
+  let names: string[] = [];
+  let timeUp = false;
+  const asked = new Set([title.trim()]);
+
+  const same = () => {
+    const keys = new Set([title, ...names].map(seasonKey));
+    return found.filter(
+      (item) => item.year === year && keys.has(seasonKey(item.title))
+    );
+  };
+  const ask = async (query: string) => {
+    if (!query || asked.has(query)) return;
+    asked.add(query);
+    // 這次沒問到就算了，還有別的名字可以問
+    found.push(...(await search(query).catch(() => [])));
+  };
+  const run = async () => {
+    await Promise.all([
+      ask(mainPart(title)),
+      askNames(title, year).then(
+        (list) => {
+          names = list;
+        },
+        () => undefined
+      ),
+    ]);
+    for (const name of names) {
+      // 別的名字最多問三個，問太多會被來源擋
+      if (timeUp || asked.size > 4 || same().length) return;
+      await ask(mainPart(name));
+    }
+  };
+
+  let timer: number | undefined;
+  await Promise.race([
+    run(),
+    new Promise<void>((done) => {
+      timer = window.setTimeout(done, LIMIT_MS);
+    }),
+  ]);
+  window.clearTimeout(timer);
+  timeUp = true;
+  return { same: same(), found: found.slice(), names };
+};

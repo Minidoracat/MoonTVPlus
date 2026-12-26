@@ -131,9 +131,10 @@ export async function fetchTVSourceDetail(params: {
   });
   if (!res.ok) {
     const reason = await res.json().catch(() => null);
+    const blocked = adultBlockedNotice();
     throw new Error(
       reason?.code === 'adult'
-        ? adultBlockedNotice().title
+        ? `${blocked.title}。${blocked.text}`
         : '這個來源現在連不上，再試一次或換來源'
     );
   }

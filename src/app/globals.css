@@ -56,6 +56,22 @@ html {
   height: 100dvh;
 }
 
+/* iPhone 從主畫面開啟時，100dvh 會少掉狀態列的高度，最下面空一條、什麼都畫不進去；
+   最外層用 100vh，iOS 18 會把畫面補滿。iOS 26 不一定會（WebKit 301994），
+   補不滿時 layout.tsx 的 fillScreenScript 會加上 data-short 退回 100dvh，不然頁尾會被切掉 */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html:not([data-short]) {
+      height: 100vh;
+    }
+  }
+}
+/* 補不滿的那一條是用網頁底色畫的，看影片時要和影片的黑邊同色 */
+html:has(> body > .art-fullscreen-web),
+html:has(.ui-dj-v) {
+  background: #000;
+}
+
 /* 自定义滚动条样式 */
 ::-webkit-scrollbar {
   width: 8px;
@@ -177,6 +193,22 @@ div[data-media-provider] video {
     box-sizing: border-box;
     padding-right: max(var(--art-padding), env(safe-area-inset-right));
     padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+
+  /* 直播用播放器自己的控制列：全螢幕時兩側要避開瀏海，自己轉橫時手機的上下變成左右 */
+  .art-video-player.art-mobile.art-fullscreen-web:not(.ui-pa-p) {
+    --art-padding: max(
+      10px,
+      env(safe-area-inset-left),
+      env(safe-area-inset-right)
+    );
+  }
+  .art-video-player.art-mobile.art-auto-orientation:not(.ui-pa-p) {
+    --art-padding: max(
+      10px,
+      env(safe-area-inset-top),
+      env(safe-area-inset-bottom)
+    );
   }
 
   .art-video-player.art-mobile .art-controls {

@@ -10,6 +10,7 @@ import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-sour
 import { appearanceBootScript, paletteAttributes } from '@/lib/appearance-boot';
 import { parseAuthInfo } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { fillScreenScript } from '@/lib/ios-pwa';
 import type { MangaAdultView } from '@/lib/manga.types';
 import { getMangaAdultView, getUserFeatureAccess } from '@/lib/permissions';
 import { listEnabledSourceScripts } from '@/lib/source-script';
@@ -449,6 +450,7 @@ export default async function RootLayout({
         )}
         {/* 第一次繪製前換成這個人選的顏色和字的大小，才不會閃 */}
         <script dangerouslySetInnerHTML={{ __html: appearanceBootScript }} />
+        <script dangerouslySetInnerHTML={{ __html: fillScreenScript }} />
         {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
         <script

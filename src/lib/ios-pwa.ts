@@ -45,6 +45,9 @@ export function isIOSStandaloneWebApp(): boolean {
   return isIOSDevice() && isStandaloneWebApp();
 }
 
+/** 從主畫面開啟、直拿的 iPhone：兩秒後畫面還是沒補滿，就讓 globals.css 退回 100dvh */
+export const fillScreenScript = `if(navigator.standalone&&innerHeight>innerWidth)setTimeout(function(){if(innerHeight<screen.height)document.documentElement.dataset.short=''},2000)`;
+
 export function supportsProgrammaticPictureInPicture(): boolean {
   return (
     typeof document !== 'undefined' &&

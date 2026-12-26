@@ -656,20 +656,15 @@ fieldset.ui-pa-off {
 }
 /* 全螢幕：上面返回、兩側按鈕、下面控制列，跟著控制列一起收起來 */
 .ui-pa-p.ui-pa-p:is(.art-fullscreen, .art-fullscreen-web) {
-  --art-padding: max(
-    16px,
-    env(safe-area-inset-left),
-    env(safe-area-inset-right)
-  );
+  /* 兩側瀏海、狀態列佔掉的寬度 */
+  --pa-side: max(env(safe-area-inset-left), env(safe-area-inset-right));
+  --art-padding: max(16px, var(--pa-side));
   --pa-low: env(safe-area-inset-bottom);
   --pa-top: env(safe-area-inset-top);
 }
+/* 自己轉成橫的時，手機的上下變成播放器的左右 */
 .ui-pa-p.ui-pa-p.art-auto-orientation {
-  --art-padding: max(
-    16px,
-    env(safe-area-inset-top),
-    env(safe-area-inset-bottom)
-  );
+  --pa-side: max(env(safe-area-inset-top), env(safe-area-inset-bottom));
   --pa-low: 0px;
   --pa-top: 0px;
 }
@@ -753,6 +748,7 @@ fieldset.ui-pa-off {
     translate: none;
     width: var(--w);
     max-height: none;
+    padding-right: env(safe-area-inset-right);
     border-radius: var(--r-sheet) 0 0 var(--r-sheet);
   }
 }
@@ -777,6 +773,7 @@ fieldset.ui-pa-off {
     width: var(--w);
     height: calc(100dvw / var(--z, 1));
     max-height: none;
+    padding-right: env(safe-area-inset-bottom);
     border-radius: var(--r-sheet) 0 0 var(--r-sheet);
     translate: -50% -50%;
     rotate: 90deg;
@@ -821,7 +818,7 @@ fieldset.ui-pa-off {
   inset: 0 0 auto;
   display: flex;
   align-items: center;
-  padding: 4px 10px 26px;
+  padding: calc(4px + var(--pa-top, 0px)) max(10px, var(--pa-side, 0px)) 26px;
   background: linear-gradient(rgb(0 0 0/0.75), transparent);
 }
 .ui-pa-fn {
@@ -846,10 +843,10 @@ fieldset.ui-pa-off {
   gap: 12px;
 }
 .ui-pa-fs.ui-l {
-  left: 14px;
+  left: max(14px, var(--pa-side, 0px));
 }
 .ui-pa-fs.ui-r {
-  right: 14px;
+  right: max(14px, var(--pa-side, 0px));
 }
 .ui-pa-fs :is(a, button),
 .ui-dj-r :is(a, button) {
@@ -919,6 +916,8 @@ fieldset.ui-pa-off {
   padding: 0;
 }
 .ui-dj-v {
+  --pa-top: var(--safe-top);
+  --pa-side: max(env(safe-area-inset-left), env(safe-area-inset-right));
   position: fixed;
   inset: 0;
   background: #000;
@@ -960,7 +959,7 @@ fieldset.ui-pa-off {
 }
 .ui-dj-x {
   place-items: start center;
-  padding: 64px 84px 0 14px;
+  padding: calc(64px + var(--pa-top)) 84px 0 14px;
 }
 .ui-dj-x .ui-pa-m {
   aspect-ratio: auto;
@@ -972,7 +971,7 @@ fieldset.ui-pa-off {
 }
 .ui-dj-r {
   position: absolute;
-  right: 10px;
+  right: max(10px, var(--pa-side));
   bottom: 190px;
   /* 下面那一塊漸層的空白會蓋到最後一顆，按不到 */
   z-index: 1;
@@ -980,7 +979,8 @@ fieldset.ui-pa-off {
   gap: 10px;
 }
 .ui-dj-b {
-  padding: 120px 14px calc(8px + env(safe-area-inset-bottom));
+  padding: 120px max(14px, var(--pa-side))
+    calc(8px + env(safe-area-inset-bottom));
   background: linear-gradient(transparent, rgb(0 0 0/0.78) 50%, rgb(0 0 0/0.9));
 }
 .ui-dj-r .ui-on .ui-ic {
@@ -1206,13 +1206,13 @@ fieldset.ui-pa-off {
     font-size: 0.9375rem;
   }
   .ui-pl-c.ui-pa-ft {
-    padding-inline: 28px;
+    padding-inline: max(28px, var(--pa-side, 0px));
   }
   .ui-pa-fs.ui-l {
-    left: 28px;
+    left: max(28px, var(--pa-side, 0px));
   }
   .ui-pa-fs.ui-r {
-    right: 28px;
+    right: max(28px, var(--pa-side, 0px));
   }
   .ui-pa-bt {
     font-size: 0.9375rem;

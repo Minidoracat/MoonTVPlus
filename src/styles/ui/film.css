@@ -126,9 +126,13 @@
   padding: 10px;
   min-height: 84px;
 }
+/* 每欄的第一格上面也要有線 */
 .ui-li.ui-fa-w::before {
   content: '';
+  position: absolute;
   inset: 0 10px auto;
+  height: 1px;
+  background: var(--line);
 }
 /* 剛好放得下 00:00；「時間不定」排成兩行兩個字 */
 .ui-fa-tm {

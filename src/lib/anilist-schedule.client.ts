@@ -218,14 +218,20 @@ async function fetchAniListWeek(
         slot = { time, items: [] };
         day.slots.push(slot);
       }
-      // 同一個時間一次上好幾集的，合成一筆
-      const same = slot.items.find((item) => item.name === name);
+      const airDate = media.startDate?.year
+        ? String(media.startDate.year)
+        : undefined;
+      // 同一個時間一次上好幾集的，合成一筆；換頁時同一集也可能給兩次
+      const same = slot.items.find(
+        (item) => item.name === name && item.air_date === airDate
+      );
       if (same) {
         const episodes = [same.episode, same.lastEpisode, episode].filter(
           (no): no is number => no !== undefined
         );
         same.episode = Math.min(...episodes);
-        same.lastEpisode = Math.max(...episodes);
+        const last = Math.max(...episodes);
+        if (last > same.episode) same.lastEpisode = last;
         continue;
       }
       slot.items.push({
@@ -241,9 +247,7 @@ async function fetchAniListWeek(
           media.averageScore == null
             ? undefined
             : (media.averageScore / 10).toFixed(1),
-        air_date: media.startDate?.year
-          ? String(media.startDate.year)
-          : undefined,
+        air_date: airDate,
         images: {
           large: media.coverImage?.large ?? undefined,
           medium: media.coverImage?.medium ?? undefined,

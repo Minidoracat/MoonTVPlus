@@ -124,11 +124,13 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - Netflix 官方週榜（`src/lib/netflix.client.ts` 的 `fetchNetflixTop10`）的卡片走 TMDB 路徑、帶名次 `rank`；榜單還在準備（`pending`）時自動再問，不當成失敗
 - 時刻表：`src/components/film/AnimeWeek.tsx`、`src/lib/anilist-schedule.client.ts`、`src/lib/anime-schedule-source.ts`
   - AniList 只有日文名。先對 Bangumi 本季番組表，對不到的才問 `POST /api/bangumi/names`（`src/lib/bangumi-names.server.ts`），只問正在看的那一天，結果只放記憶體。
-    配對要同一年、名字對得上、只有一部；只有別季對得上時借中文名補「第 N 季」、不給編號。編號會拿去開介紹和認收藏，寧可留日文也不要配錯
+    要同一年、名字整個一樣、只有一部才給編號（會拿去開介紹和認收藏）；只差副標的、只有別季對得上的，只借中文名（別季補「第 N 季」），不給編號
+  - 時間由上往下排，排完一欄才換下一欄（CSS `columns`）；橫著排時直著看也由早到晚，會漏看旁邊那幾欄
   - 成人動畫（AniList `isAdult`）跟著 `DISABLE_YELLOW_FILTER` 走：找來源時會濾掉，時刻表就不列
   - 寫「已播出／還沒播」，不寫「已更新」：時間是電視台的，不代表來源有了
-- 找來源認片名（`src/lib/film-title-match.ts`）：一模一樣的優先，一個都沒有才認季數寫法（第7季＝第七季、Part 2＝第2部分、第一季沒寫）。
-  片名後面只寫一個 2 的不當第二季。譯名不同的不自動播，放在「名字很像，是這部嗎？」讓人選
+- 找來源認片名（`src/lib/film-title-match.ts`）：一模一樣的優先（中文名後面多寫原文的也算），一個都沒有才認季數寫法（第7季＝第七季、Part 2＝第2部分），
+  再沒有才認「第一季」有寫沒寫的，這種要兩邊都寫明同一年。片名後面只寫一個 2 的不當第二季。譯名不同的不自動播，放在「名字很像，是這部嗎？」讓人選。
+  搜尋結果裡沒有對得上的不算找過，按「重新整理」要真的重找。電視版（`src/lib/tv-search.ts`）的配對是另一套，只共用季數寫法
 - `src/lib/tmdb.client.ts` — 保留 `getTMDBHotList` / `fetchTMDBHot`，接受上游 `safeFetch` 與可設定圖片域名
 
 ## 6. 播放器客製
@@ -572,7 +574,7 @@ pnpm test -- src/lib/layers.test.tsx src/lib/layers.reload.test.ts src/app/books
 # 後台存檔、看到哪一集、下載
 pnpm test -- src/app/api/admin/config/route.test.ts src/lib/config-save.test.ts src/lib/play-link.test.ts src/lib/film.test.ts src/lib/downloads.test.ts src/lib/sql.db.test.ts src/app/tv/play/play.test.tsx --runInBand
 # 時刻表與找來源認片名
-pnpm test -- src/lib/film-title-match.test.ts src/lib/bangumi-names.server.test.ts src/lib/anilist-schedule.client.test.ts src/components/film/AnimeWeek.test.tsx src/app/api/bangumi/names/route.test.ts --runInBand
+pnpm test -- src/lib/film-title-match.test.ts src/lib/tv-search.test.ts src/lib/bangumi-names.server.test.ts src/lib/anilist-schedule.client.test.ts src/components/film/AnimeWeek.test.tsx src/app/api/bangumi/names/route.test.ts --runInBand
 ```
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，

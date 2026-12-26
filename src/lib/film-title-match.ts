@@ -1,5 +1,10 @@
 import { chineseNumberToInt } from './season-parser';
 
+interface Named {
+  title: string;
+  year?: string;
+}
+
 /** 比片名用：全形半形、大小寫、空格和標點都不算，哪一國的字都留著。一個字都沒有時是空字串，不能拿來比 */
 export const titleKey = (title = '') =>
   title
@@ -8,29 +13,52 @@ export const titleKey = (title = '') =>
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 
 /**
- * 寫明第幾季、第幾部分的，換成同一種寫法：第7季＝第七季、Part 2＝第2部分。
+ * 寫明第幾季、第幾部分的，換成同一種寫法：第七季＝第7季、Part 2＝第2部分。
  * 片名後面只寫一個 2 的不算，可能是電影第二集。
  */
-const seasonKey = (title = '') =>
-  titleKey(
-    title
-      .normalize('NFKC')
-      .replace(
-        /第\s*([\d一二三四五六七八九十]{1,3})\s*(季|部分)/g,
-        (_, no: string, unit: string) => `第${chineseNumberToInt(no)}${unit}`
-      )
-      .replace(/(^|[^a-z])part\.?\s*(\d{1,2})(?!\d)/gi, '$1第$2部分')
-  );
+export const sameSeasonStyle = (title = '') =>
+  title
+    .normalize('NFKC')
+    .replace(
+      /第\s*([\d一二三四五六七八九十]{1,3})\s*(季|部分)/g,
+      (_, no: string, unit: string) => `第${chineseNumberToInt(no)}${unit}`
+    )
+    .replace(/(^|[^a-z])part\.?\s*(\d{1,2})(?!\d)/gi, '$1第$2部分');
 
-/** 從搜到的挑出同一部：片名一樣的優先，一個都沒有才認季數寫法不同的（第一季常常不寫） */
-export const sameTitles = <T extends { title: string }>(
-  items: T[],
-  title: string
-): T[] => {
-  const loose = (name: string) => seasonKey(name).replace('第1季', '');
-  for (const key of [titleKey, loose]) {
-    const wanted = key(title);
-    const same = items.filter((item) => wanted && key(item.title) === wanted);
+const seasonKey = (title = '') => titleKey(sameSeasonStyle(title));
+
+/** 拿掉假名、諺文、泰文這些，只留中文和英數；沒有中文的整個留著 */
+const chineseOf = (key: string) => {
+  const rest = key.replace(/[^\w\u4e00-\u9fa5]/g, '');
+  return /[\u4e00-\u9fa5]/.test(rest) ? rest : key;
+};
+
+/**
+ * 來源會在中文名後面加原文：「对比的我和你 コントラスト」就是「对比的我和你」。
+ * 兩邊都有原文時要整個一樣，不然《名探偵プリキュア》和《名探偵コナン》會變成同一部。
+ */
+const isSame = (one: string, other: string) =>
+  one === other || chineseOf(one) === other || one === chineseOf(other);
+
+const isSameYear = (one: Named, other: Named) =>
+  /^\d{4}$/.test(one.year ?? '') && one.year === other.year;
+
+/**
+ * 從搜到的挑出同一部：片名一樣的優先；沒有才認季數寫法不同的；再沒有才認「第一季」有寫沒寫的。
+ * 最後這種要兩邊都寫明同一年：《小小世界》和《小小世界 第一季》真的是兩部。
+ */
+export const sameTitles = <T extends Named>(items: T[], wanted: Named): T[] => {
+  const rounds: [(title: string) => string, T[]][] = [
+    [titleKey, items],
+    [seasonKey, items],
+    [
+      (title) => seasonKey(title).replace(/第1季$/, ''),
+      items.filter((item) => isSameYear(item, wanted)),
+    ],
+  ];
+  for (const [keyOf, from] of rounds) {
+    const key = keyOf(wanted.title);
+    const same = from.filter((item) => key && isSame(keyOf(item.title), key));
     if (same.length) return same;
   }
   return [];
@@ -46,15 +74,10 @@ const pairs = (key: string) => {
   );
 };
 
-interface Named {
-  title: string;
-  year?: string;
-}
-
 /**
  * 沒有一模一樣的片名時，搜到的這部有多像要找的那部。score 拿來排先後；
  * near 是像到可以問「是不是這部」。真的是不是同一部要讓人自己看，不能直接播：
- * 《魂环》和《夺命魂环车》是兩部，《侦探已经死了》和《侦探已死》是同一部。
+ * 《侦探已经死了》和《侦探已死》是同一部，《龙珠超》和《龙珠GT》不是。
  */
 export const closeness = (found: Named, wanted: Named) => {
   const [one, other] = [found, wanted].map(({ title }) => seasonKey(title));
@@ -65,14 +88,17 @@ export const closeness = (found: Named, wanted: Named) => {
   });
   const like = (2 * shared) / (left.size + right.size);
 
-  const [season, wantedSeason] = [one, other].map(
-    (key) => key.match(/第(\d+)季/)?.[1]
-  );
-  const otherSeason = season && wantedSeason && season !== wantedSeason;
+  // 兩邊都寫了第幾季或第幾部分，又不一樣
+  const apart = [/第(\d+)季/, /第(\d+)部分/].some((part) => {
+    const [no, wantedNo] = [one, other].map((key) => key.match(part)?.[1]);
+    return no && wantedNo && no !== wantedNo;
+  });
+  const sameYear = isSameYear(found, wanted);
   // 哪一邊沒寫年份，就不拿年份加減分
-  const year = found.year && wanted.year ? found.year === wanted.year : null;
+  const yearScore = found.year && wanted.year ? (sameYear ? 0.15 : -0.15) : 0;
   return {
-    score: like + (year === null ? 0 : year ? 0.15 : -0.15),
-    near: like >= 0.4 && !otherSeason && (year ?? !wanted.year),
+    score: like + yearScore,
+    // 只有一組字一樣的太容易碰巧：《魂环》和《夺命魂环车》
+    near: shared > 1 && like >= 0.4 && sameYear && !apart,
   };
 };

@@ -1,3 +1,4 @@
+import { sameSeasonStyle } from './film-title-match';
 import { parseTVBoxBridgeEpisodeCount } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
 
@@ -8,7 +9,7 @@ type TVSearchSelector = {
 };
 
 function normalizeTVSearchTitle(title: string) {
-  return title
+  return sameSeasonStyle(title)
     .trim()
     .toLowerCase()
     .replace(/[第\s._\-:：]+/g, '')

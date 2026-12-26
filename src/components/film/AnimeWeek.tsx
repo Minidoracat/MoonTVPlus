@@ -4,7 +4,7 @@
 import { CloudOff, RefreshCw } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { AnimeScheduleDataSource } from '@/lib/admin.types';
 import {
@@ -135,6 +135,10 @@ const rowsOf = ({ days, unknown }: BangumiScheduleData, day: number) => {
 const isForeign = (name: string) =>
   /[\u3040-\u30ff]/.test(name) || !/[\u4e00-\u9fff]/.test(name);
 
+/** 同名但不同年的是兩部 */
+const filmKey = ({ name, air_date }: BangumiScheduleItem) =>
+  `${name}|${air_date ?? ''}`;
+
 /** 播了沒。只知道哪天、不知道幾點的，當天不寫 */
 const airedText = (
   item: BangumiScheduleItem,
@@ -167,7 +171,9 @@ export function AnimeWeek({
 }) {
   const router = useRouter();
   const { week, titles, failed, retry } = useWeek();
-  const [names, setNames] = useState<Record<string, BangumiName | null>>({});
+  const [names, setNames] = useState<Record<string, BangumiName>>({});
+  // 正在問和問到了的，不再問
+  const asked = useRef(new Set<string>());
   // 打開時就定下來；之後才查到中文名，不能把看到一半的詳情重開
   const [opened, setOpened] = useState<{
     title: string;
@@ -185,25 +191,31 @@ export function AnimeWeek({
         (item) =>
           isForeign(item.name_cn || item.name) &&
           !findBangumiTitleMatch(item, titles)?.name_cn &&
-          !(item.name in names)
+          !asked.current.has(filmKey(item))
       );
     if (!films.length) return;
+    films.forEach((film) => asked.current.add(filmKey(film)));
     GetBangumiNames(
       films.map(({ name, air_date }) => ({
         title: name,
         year: Number(air_date?.slice(0, 4)) || undefined,
       }))
-    ).then(
-      (found) =>
-        setNames((old) => ({
-          ...old,
-          ...Object.fromEntries(
-            films.map(({ name }, index) => [name, found[index]])
-          ),
-        })),
-      (error) => console.warn('查不到中文片名:', error)
-    );
-  }, [day, names, titles, week]);
+    )
+      .catch((error): (BangumiName | null)[] => {
+        console.warn('查不到中文片名:', error);
+        return [];
+      })
+      .then((found) => {
+        const got: Record<string, BangumiName> = {};
+        films.forEach((film, index) => {
+          const name = found[index];
+          if (name) got[filmKey(film)] = name;
+          // 沒問到的，下次看這一天再問；真的沒有中文名的，站上記得，不會一直去煩 Bangumi
+          else asked.current.delete(filmKey(film));
+        });
+        setNames((old) => ({ ...old, ...got }));
+      });
+  }, [day, titles, week]);
 
   if (failed) {
     return (
@@ -225,10 +237,10 @@ export function AnimeWeek({
   const { source, data } = week;
   const known = (item: BangumiScheduleItem) => {
     const match = titles && findBangumiTitleMatch(item, titles);
-    const asked = names[item.name];
+    const found = names[filmKey(item)];
     return {
-      title: item.name_cn || match?.name_cn || asked?.name_cn || item.name,
-      id: source === 'bangumi' ? Number(item.id) : match?.id ?? asked?.id,
+      title: item.name_cn || match?.name_cn || found?.name_cn || item.name,
+      id: source === 'bangumi' ? Number(item.id) : match?.id ?? found?.id,
     };
   };
   const cover = ({ images }: BangumiScheduleItem) =>
@@ -294,7 +306,7 @@ export function AnimeWeek({
         </h2>
         <p className='ui-dim'>
           {rows.length
-            ? '時間是播出的台灣時間，來源通常要再晚一點才會放上來。'
+            ? '時間是台灣時間，播完通常要晚一點才看得到。'
             : '這天沒有'}
         </p>
         <div className='ui-fa-ws'>

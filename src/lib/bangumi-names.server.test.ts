@@ -26,14 +26,31 @@ describe('搜到的裡面哪一部是它', () => {
     ).toEqual({ id: 2, name_cn: '哆啦A梦 新版' });
   });
 
+  it('不知道哪一年就不給編號；片尾有寫年份的可以用', () => {
+    const old = hit(1, 'ドラえもん', '哆啦A梦', 1979);
+    const now = hit(2, 'ドラえもん', '哆啦A梦', 2005);
+    expect(pickBangumiName({ title: 'ドラえもん' }, [old])).toEqual({
+      name_cn: '哆啦A梦',
+    });
+    expect(pickBangumiName({ title: 'ドラえもん (2005)' }, [old, now])).toEqual(
+      { id: 2, name_cn: '哆啦A梦' }
+    );
+  });
+
   it('只有別季對得上：借中文名補上第幾季，不給編號', () => {
     const hits = [
       hit(1, 'ちびゴジラの逆襲', '小哥斯拉的逆袭', 2023),
       hit(2, 'ちびゴジラの逆襲 第2期', '小哥斯拉的逆袭 第二季', 2024),
+      hit(3, 'ちびゴジラの逆襲 第11期', '小哥斯拉的逆袭 第十一季', 2025),
     ];
     expect(
       pickBangumiName({ title: 'ちびゴジラの逆襲 シーズン4', year: 2026 }, hits)
     ).toEqual({ name_cn: '小哥斯拉的逆袭 第四季' });
+    expect(
+      pickBangumiName({ title: 'ちびゴジラの逆襲 シーズン4', year: 2026 }, [
+        hit(2, 'ちびゴジラの逆襲 第2期', '小哥斯拉的逆袭 S2', 2024),
+      ])
+    ).toBeNull();
   });
 
   it('同一年有好幾幕，分不出是哪一幕就留原名', () => {
@@ -73,10 +90,10 @@ describe('搜到的裡面哪一部是它', () => {
       '凶乱令嬢ニア・リストン 病弱令嬢に転生した神殺しの武人',
     ],
     ['付与魔術師は謳歌する。　～俺は武器だけじゃない～', '付与魔術師は謳歌する。'],
-  ])('只差有沒有寫副標的是同一部：%s', (title, name) => {
+  ])('只差有沒有寫副標的，只借中文名：%s', (title, name) => {
     expect(
       pickBangumiName({ title, year: 2026 }, [hit(7, name, '中文名', 2026)])
-    ).toEqual({ id: 7, name_cn: '中文名' });
+    ).toEqual({ name_cn: '中文名' });
   });
 });
 
@@ -98,6 +115,26 @@ describe('問 Bangumi', () => {
     expect(await findBangumiNames([film, film])).toEqual([name, name]);
     expect(await findBangumiNames([film])).toEqual([name]);
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('好幾個人同時問，加起來一次也只問三部', async () => {
+    let waiting: (() => void)[] = [];
+    mockFetch.mockImplementation(
+      () =>
+        new Promise((resolve) => waiting.push(() => resolve(reply([]))))
+    );
+    const ask = (who: string) =>
+      findBangumiNames([1, 2, 3, 4].map((no) => ({ title: `${who}${no}` })));
+    const all = Promise.all([ask('甲'), ask('乙')]);
+    const asked = [];
+    while (mockFetch.mock.calls.length < 8) {
+      for (let step = 0; step < 20; step += 1) await Promise.resolve();
+      asked.push(waiting.length);
+      waiting.forEach((go) => go());
+      waiting = [];
+    }
+    await all;
+    expect(asked).toEqual([3, 3, 2]);
   });
 
   it('一部連不上不影響其他部，也不會記成沒有', async () => {

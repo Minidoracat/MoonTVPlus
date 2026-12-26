@@ -20,13 +20,17 @@ export interface BangumiHit {
   date?: string;
 }
 
-/** 日文片名拆成本名、第幾季、是不是迷你動畫。AniList 會在片尾加 (2005) 這種年份 */
+/** 日文片名拆成本名、第幾季、是不是迷你動畫、片尾的年份（AniList 會寫成「ドラえもん (2005)」） */
 const parse = (title: string) => {
   let season: number | undefined;
   let mini = false;
+  let made: number | undefined;
   const name = title
     .normalize('NFKC')
-    .replace(/\s*\(\d{4}\)\s*$/, '')
+    .replace(/\s*\((\d{4})\)\s*$/, (_, year: string) => {
+      made = Number(year);
+      return '';
+    })
     .replace(
       /(?:シーズン|season)\s*(\d+)|第?(\d+)\s*期/i,
       (_, one?: string, other?: string) => {
@@ -41,8 +45,11 @@ const parse = (title: string) => {
     // 「第2クール」和「2クール」一樣
     .replace(/第(?=\d)/g, '')
     .trim();
-  return { name, key: titleKey(name), season, mini };
+  return { name, key: titleKey(name), season, mini, made };
 };
+
+/** 中文名後面的第幾季 */
+const SEASON_END = /\s*第[\d一二三四五六七八九十]+季\s*$/;
 
 /** 多出來的這段是第幾集、第幾幕或別的版本，就不是同一部的副標 */
 const OTHER_PART =
@@ -67,9 +74,10 @@ const onlySubtitle = (bangumi: string, anilist: string) => {
 };
 
 /**
- * 搜到的裡面哪一部是它。寧可留著日文也不要配錯：編號會拿去開介紹、認收藏，
- * 所以要同一年、名字對得上，而且只有一部。
- * 只有別季或本篇對得上時，借它的中文名再補上第幾季，不給編號。
+ * 搜到的裡面哪一部是它。編號會拿去開介紹、認收藏，寧可不給也不能給錯：
+ * 要同一年、名字整個一樣，而且只有一部。
+ * 只差副標的可能是另一版（「… 完全版」），只借中文名；
+ * 只有別季或本篇對得上時，借它的中文名再補上第幾季。
  */
 export const pickBangumiName = (
   { title, year }: NamedFilm,
@@ -82,22 +90,28 @@ export const pickBangumiName = (
     (row) =>
       row.season === film.season &&
       row.mini === film.mini &&
-      (!year || Number(row.date?.slice(0, 4)) === year)
+      Number(row.date?.slice(0, 4)) === (year ?? film.made)
   );
   const same = now.filter(({ key }) => key === film.key);
   const [found, ...more] = same.length
     ? same
     : now.filter(({ name }) => onlySubtitle(name, film.name));
+  if (more.length) return null;
   if (found) {
-    return more.length
-      ? null
-      : { id: found.id, name_cn: found.name_cn?.trim() ?? '' };
+    const name_cn = found.name_cn?.trim() ?? '';
+    return same.length ? { id: found.id, name_cn } : { name_cn };
   }
 
   const bases = new Set(
     rows
-      .filter(({ key, name_cn }) => key === film.key && name_cn)
-      .map(({ name_cn = '' }) => name_cn.replace(/\s*第.季\s*$/, '').trim())
+      .filter(
+        ({ key, name_cn = '', season }) =>
+          key === film.key &&
+          name_cn &&
+          // 別季的中文名看不出哪一段是季數，就借不了
+          (season === undefined || SEASON_END.test(name_cn))
+      )
+      .map(({ name_cn = '' }) => name_cn.replace(SEASON_END, '').trim())
   );
   if (bases.size !== 1) return null;
   const [base] = Array.from(bases);
@@ -131,13 +145,26 @@ const ask = async (film: NamedFilm) => {
   return pickBangumiName(film, data);
 };
 
+/** 整個網站加起來一次最多問三部，免得被 Bangumi 擋；其他的分三排等 */
+const lanes = Array.from({ length: 3 }, (): Promise<unknown> =>
+  Promise.resolve()
+);
+let turn = 0;
+const inLine = <T>(run: () => Promise<T>) => {
+  turn = (turn + 1) % lanes.length;
+  const result = lanes[turn].then(run);
+  lanes[turn] = result.catch(() => undefined);
+  return result;
+};
+
 const lookUp = async (film: NamedFilm): Promise<BangumiName | null> => {
   const key = `${film.title}|${film.year ?? ''}`;
   const known = saved.get(key);
   if (known && known.until > Date.now()) return known.name;
 
   const pending =
-    asking.get(key) ?? ask(film).finally(() => asking.delete(key));
+    asking.get(key) ??
+    inLine(() => ask(film)).finally(() => asking.delete(key));
   asking.set(key, pending);
   const name = await pending;
   // 中文名常常是開播後才有人補上，沒有的過幾天再問
@@ -149,21 +176,12 @@ const lookUp = async (film: NamedFilm): Promise<BangumiName | null> => {
 };
 
 /** 照給的順序回；查不到或連不上的是 null。連不上的不記，下次再問 */
-export const findBangumiNames = async (films: NamedFilm[]) => {
-  const names: (BangumiName | null)[] = films.map(() => null);
-  let next = 0;
-  const worker = async () => {
-    while (next < films.length) {
-      const at = next;
-      next += 1;
-      try {
-        names[at] = await lookUp(films[at]);
-      } catch (error) {
-        console.warn('查 Bangumi 中文名失敗:', films[at].title, error);
-      }
-    }
-  };
-  // 一次最多問三個，免得被 Bangumi 擋
-  await Promise.all([worker(), worker(), worker()]);
-  return names;
-};
+export const findBangumiNames = (films: NamedFilm[]) =>
+  Promise.all(
+    films.map((film) =>
+      lookUp(film).catch((error) => {
+        console.warn('查 Bangumi 中文名失敗:', film.title, error);
+        return null;
+      })
+    )
+  );

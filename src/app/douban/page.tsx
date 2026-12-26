@@ -286,9 +286,13 @@ function Category() {
         custom: window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES ?? [],
       });
     look();
-    // 放到隔天再看，「今天」要跟著換
+    // 放到隔天再看，「今天」要跟著換；時刻表的「已播出」也是
+    const timer = window.setInterval(look, 60_000);
     document.addEventListener('visibilitychange', look);
-    return () => document.removeEventListener('visibilitychange', look);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', look);
+    };
   }, []);
   const [filtering, setFiltering] = useState(false);
   const [chart, setChart] = useState<Partial<NetflixTop10Result>>({});

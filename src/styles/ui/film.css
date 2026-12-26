@@ -115,19 +115,20 @@
 .ui-fa-wk > p {
   margin-bottom: 12px;
 }
-/* 時刻表：每部一格，放得下幾欄就幾欄 */
+/* 時刻表：放得下幾欄就幾欄。時間由上往下排，排完一欄才換下一欄；橫著排的話，直著看也由早到晚，會漏看旁邊 */
 .ui-fa-ws {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 0 24px;
+  columns: 320px;
+  column-gap: 4px;
+  margin: 0 -10px;
 }
 .ui-li.ui-fa-w {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
+  break-inside: avoid;
+  padding: 10px;
   min-height: 84px;
 }
 .ui-li.ui-fa-w::before {
-  content: none;
+  content: '';
+  inset: 0 10px auto;
 }
 /* 剛好放得下 00:00；「時間不定」排成兩行兩個字 */
 .ui-fa-tm {

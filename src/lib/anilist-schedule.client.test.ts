@@ -6,7 +6,8 @@ const airing = (
   id: number,
   native: string,
   episode: number,
-  isAdult = false
+  isAdult = false,
+  year = 2026
 ) => ({
   id,
   episode,
@@ -17,7 +18,7 @@ const airing = (
     coverImage: null,
     averageScore: null,
     isAdult,
-    startDate: { year: 2026 },
+    startDate: { year },
   },
 });
 
@@ -38,6 +39,8 @@ beforeEach(() => {
             airing(3, '魂环', 1),
             airing(4, '魂环', 3),
             airing(5, '镇魂街', 8),
+            airing(5, '镇魂街', 8),
+            airing(6, '镇魂街', 1, false, 2016),
           ],
         },
       },
@@ -56,10 +59,11 @@ const wednesday = async () => {
   );
 };
 
-it('同一時間一次上好幾集的合成一筆，成人動畫不列', async () => {
+it('同一時間一次上好幾集的合成一筆，同名不同年的不合；成人動畫不列', async () => {
   expect(await wednesday()).toEqual([
     ['魂环', 1, 3],
     ['镇魂街', 8, undefined],
+    ['镇魂街', 1, undefined],
   ]);
 });
 
@@ -73,5 +77,5 @@ it('站長改了過濾開關，不會拿到舊的那一份', async () => {
   expect(mockFetch).toHaveBeenCalledTimes(2);
 
   delete window.RUNTIME_CONFIG;
-  expect(await wednesday()).toHaveLength(2);
+  expect(await wednesday()).toHaveLength(3);
 });

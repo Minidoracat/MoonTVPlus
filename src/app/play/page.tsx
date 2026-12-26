@@ -5607,7 +5607,7 @@ function PlayPageClient() {
               result.year === videoYearRef.current) &&
             (!searchType || getType(result) === searchType)
         ),
-        videoTitleRef.current
+        { title: videoTitleRef.current, year: videoYearRef.current }
       );
 
     const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {
@@ -5629,7 +5629,8 @@ function PlayPageClient() {
           fallbackCachedResults = cachedResults;
           setSearchedSources(applyCorrectionsToSources(cachedResults));
 
-          if (cachedPayload.status === 'complete') {
+          // 沒有對得上的不算找過：多半是來源一時沒回應，按「重新整理」要真的重找
+          if (cachedPayload.status === 'complete' && cachedResults.length > 0) {
             setHasCompletedSearchRequest(true);
             setSourceSearchLoading(false);
             return cachedResults;
@@ -9703,6 +9704,7 @@ function PlayPageClient() {
       !backgroundSourcesLoading &&
       availableSources.length === 0);
   const nearFilms = fallbackRecommendations.filter(({ near }) => near);
+  const otherFilms = fallbackRecommendations.filter(({ near }) => !near);
   const blank = nothing || (error !== null && error !== 'source');
   const broken =
     !loading &&
@@ -10311,47 +10313,44 @@ function PlayPageClient() {
             )}
             {nothing &&
               hasCompletedSearchRequest &&
-              fallbackRecommendations.length > 0 && (
-                <Sec
-                  title={
-                    nearFilms.length ? '名字很像，是這部嗎？' : '也許你想看'
-                  }
-                >
-                  <Rail>
-                    {(nearFilms.length
-                      ? nearFilms
-                      : fallbackRecommendations
-                    ).map(
-                      ({ key, item, year, type, sourceNames }) => {
-                        const href = playHref(
-                          {
-                            title: item.title,
-                            year,
-                            type,
-                            query: searchTitle || videoTitle,
-                            prefer: true,
-                          },
-                          inRoom
-                        );
-                        return (
-                          <Poster
-                            key={key}
-                            name={item.title}
-                            src={item.poster}
-                            meta={[year, `${sourceNames.length} 個來源`]
-                              .filter(Boolean)
-                              .join('　')}
-                            href={href}
-                            onClick={(event) => {
-                              event.preventDefault();
-                              goPlay(router, href);
-                            }}
-                          />
-                        );
-                      }
-                    )}
-                  </Rail>
-                </Sec>
+              [
+                { title: '名字很像，是這部嗎？', films: nearFilms },
+                { title: '也許你想看', films: otherFilms },
+              ].map(
+                ({ title: heading, films }) =>
+                  films.length > 0 && (
+                    <Sec key={heading} title={heading}>
+                      <Rail>
+                        {films.map(({ key, item, year, type, sourceNames }) => {
+                          const href = playHref(
+                            {
+                              title: item.title,
+                              year,
+                              type,
+                              query: searchTitle || videoTitle,
+                              prefer: true,
+                            },
+                            inRoom
+                          );
+                          return (
+                            <Poster
+                              key={key}
+                              name={item.title}
+                              src={item.poster}
+                              meta={[year, `${sourceNames.length} 個來源`]
+                                .filter(Boolean)
+                                .join('　')}
+                              href={href}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                goPlay(router, href);
+                              }}
+                            />
+                          );
+                        })}
+                      </Rail>
+                    </Sec>
+                  )
               )}
           </div>
         )}

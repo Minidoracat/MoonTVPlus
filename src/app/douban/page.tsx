@@ -275,8 +275,9 @@ const loadDay = async (day: string): Promise<FilmPage> => {
 };
 
 /** 來源的里番分類。伺服器會再認一次帳號 */
-const loadAdult = async (page: number): Promise<FilmPage> => {
-  const response = await fetch(`/api/anime/adult?page=${page + 1}`);
+const loadAdult = async (page: number, picks: Picks): Promise<FilmPage> => {
+  const asked = new URLSearchParams({ ...picks, page: String(page + 1) });
+  const response = await fetch(`/api/anime/adult?${asked}`);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const { results }: { results: SearchResult[] } = await response.json();
   return {
@@ -401,7 +402,7 @@ function Category() {
   ): Promise<FilmPage> => {
     const paging = { pageLimit: SIZE, pageStart: page * SIZE };
     if (view === 'day') return loadDay(DAYS[day]);
-    if (view === 'adult') return loadAdult(page);
+    if (view === 'adult') return loadAdult(page, picks);
     if (view === 'tmdb') {
       return fetchTMDBHot({ kind: shape, window: span, ...paging });
     }

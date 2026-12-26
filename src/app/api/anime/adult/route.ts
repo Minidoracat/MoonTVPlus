@@ -8,7 +8,7 @@ import { canSeeAdultVideo } from '@/lib/permissions';
 
 export const runtime = 'nodejs';
 
-/** 動漫頁「里番」分頁的清單。看不到成人內容的帳號和安全模式直接擋 */
+/** 動漫頁「里番」分頁的清單，可以篩選和排序。看不到成人內容的帳號和安全模式直接擋 */
 export async function GET(request: NextRequest) {
   const headers = { 'Cache-Control': 'private, no-store' };
   const username = getAuthInfoFromCookie(request)?.username;
@@ -21,14 +21,22 @@ export async function GET(request: NextRequest) {
       { status: 403, headers }
     );
   }
-  const page = Number(new URL(request.url).searchParams.get('page') ?? 1);
+  const params = new URL(request.url).searchParams;
+  const page = Number(params.get('page') ?? 1);
   if (!Number.isInteger(page) || page < 1) {
     return NextResponse.json({ error: '頁碼格式錯誤' }, { status: 400 });
   }
   try {
     const sites = await getAvailableApiSites(username);
     return NextResponse.json(
-      { results: await listAdultShelf(sites, page) },
+      {
+        results: await listAdultShelf(sites, page, {
+          genre: params.get('genre')?.trim(),
+          year: params.get('year') ?? undefined,
+          episodes: params.get('episodes') ?? undefined,
+          sort: params.get('sort') ?? undefined,
+        }),
+      },
       { headers }
     );
   } catch (error) {

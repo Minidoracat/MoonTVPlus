@@ -19,6 +19,7 @@ export type PickKey =
   | 'region'
   | 'year'
   | 'platform'
+  | 'episodes'
   | 'sort';
 
 /** 選了哪些條件；沒選的不放。值是資料站認得的字，不能改 */
@@ -132,7 +133,60 @@ const only = (name: string, list: Option<string>[]): Group => ({
   first: list.length,
 });
 
-/** 每一類能選的不一樣，照豆瓣有的 */
+/** 來源的分類幾乎都只寫「动画」，類型看片名和標籤裡有沒有這些詞 */
+const ADULT: FilterSet = {
+  name: '里番',
+  groups: [
+    {
+      key: 'genre',
+      name: '類型',
+      first: 10,
+      options: [
+        { value: '人妻 熟女 妻子 主妇 太太 寡妇', label: '人妻' },
+        { value: 'NTR 寝取 绿帽 出轨 偷情', label: 'NTR' },
+        { value: '巨乳 爆乳', label: '巨乳' },
+        { value: '纯爱 恋爱 恋人 爱情', label: '純愛' },
+        {
+          value: '奇幻 魔法 魔物 魔王 异世界 精灵 勇者 恶魔 骑士 公主 女神',
+          label: '奇幻',
+        },
+        { value: '后宫', label: '後宮' },
+        { value: '百合 女同', label: '百合' },
+        { value: '女仆 管家', label: '女僕' },
+        { value: '职场 公司 上司 秘书 护士 医院', label: '職場' },
+        { value: '巫女 忍者 女忍 修女', label: '巫女、忍者' },
+      ],
+    },
+    {
+      key: 'year',
+      name: '年代',
+      options: YEARS.filter(({ value }) => parseInt(value) >= 2000),
+      first: 5,
+    },
+    {
+      key: 'episodes',
+      name: '集數',
+      options: [
+        { value: '1', label: '只有 1 集' },
+        { value: '2', label: '2 集' },
+        { value: '3', label: '3 集以上' },
+      ],
+      first: 3,
+    },
+    {
+      key: 'sort',
+      name: '排序',
+      options: [
+        { value: 'hits', label: '最多人看' },
+        { value: 'year', label: '年份新到舊' },
+      ],
+      first: 2,
+      none: '最近更新',
+    },
+  ],
+};
+
+/** 每一類能選的不一樣，照豆瓣有的；里番照來源有的 */
 export const FILTERS: Record<string, FilterSet> = {
   movie: {
     name: '電影',
@@ -189,6 +243,7 @@ export const FILTERS: Record<string, FilterSet> = {
       REGIONS
     ),
   },
+  adult: ADULT,
 };
 
 /** 選了的條件，連名稱一起列出來 */

@@ -123,7 +123,8 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 新增：`src/app/api/netflix/top10/route.ts`、`src/lib/netflix-top10.ts`、`src/app/api/tmdb/hot/route.ts`
 - `src/app/douban/page.tsx` 的 `KINDS`：電影、劇集各有 `netflix`、`tmdb` 分頁（`view=`），動漫是 `day`（單日）、`week`（時刻表）、`series`、`film`、`adult`（里番）；沒有 TMDB 金鑰時不顯示 `tmdb`
 - 動漫的「里番」分頁：看得到成人內容、沒開安全模式的帳號才有（`SiteProvider` 的 `features.adult`），清單由 `GET /api/anime/adult` 給，伺服器會再認一次帳號。
-  列的是一般來源的「里番动漫」分類（`src/lib/adult-shelf.ts` 的 `listAdultShelf`），好幾個來源都有就用片子最新的那個；點了直接播那個來源的片
+  列的是一般來源的「里番动漫」分類（`src/lib/adult-shelf.ts` 的 `listAdultShelf`），好幾個來源都有就用片子最新的那個；點了直接播那個來源的片。
+  整份清單抓回來記一小時，篩選（類型、年代、集數）和排序（最近更新、點閱數、年份）都在伺服器做：來源自己不能照點閱數排，分類也幾乎都只寫「动画」，類型是看片名有沒有那些詞（`filters.tsx` 的 `ADULT`）。來源的評分是系統亂填的，不能用
 - Netflix 官方週榜（`src/lib/netflix.client.ts` 的 `fetchNetflixTop10`）的卡片走 TMDB 路徑、帶名次 `rank`；榜單還在準備（`pending`）時自動再問，不當成失敗
 - 時刻表：`src/components/film/AnimeWeek.tsx`、`src/lib/anilist-schedule.client.ts`、`src/lib/anime-schedule-source.ts`
   - AniList 只有日文名。先對 Bangumi 本季番組表，對不到的才問 `POST /api/bangumi/names`（`src/lib/bangumi-names.server.ts`），只問正在看的那一天，結果只放記憶體。

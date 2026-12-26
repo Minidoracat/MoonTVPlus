@@ -18,6 +18,7 @@ interface ApiSearchItem {
   vod_douban_id?: number;
   type_name?: string;
   vod_total?: number;
+  vod_hits?: string | number;
 }
 
 /**
@@ -118,6 +119,7 @@ async function searchWithCache(
         douban_id: item.vod_douban_id,
         vod_remarks: item.vod_remarks,
         vod_total: item.vod_total,
+        vod_hits: Number(item.vod_hits) || undefined,
         proxyMode: apiSite.proxyMode || false,
       };
     });
@@ -140,7 +142,10 @@ async function searchWithCache(
   }
 }
 
-/** 來源某個分類的其中一頁，新的在前面；和搜尋共用快取，總頁數也只有第 1 頁給 */
+/**
+ * 來源某個分類的其中一頁，新的在前面；和搜尋共用快取，總頁數也只有第 1 頁給。
+ * 一頁要 100 筆；不認得 pagesize 的來源照樣給 20 筆，總頁數會跟著變多
+ */
 export const listCategoryPage = (
   apiSite: ApiSite,
   categoryId: string,
@@ -150,8 +155,9 @@ export const listCategoryPage = (
     apiSite,
     `分類:${categoryId}`,
     page,
-    `${apiSite.api}?ac=videolist&t=${encodeURIComponent(categoryId)}&pg=${page}`,
-    4000
+    `${apiSite.api}?ac=videolist&t=${encodeURIComponent(
+      categoryId
+    )}&pg=${page}&pagesize=100`
   );
 
 export async function searchFromApi(

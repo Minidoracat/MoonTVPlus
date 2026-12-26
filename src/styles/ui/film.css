@@ -129,8 +129,9 @@
 .ui-li.ui-fa-w::before {
   content: none;
 }
+/* 剛好放得下 00:00；「時間不定」排成兩行兩個字 */
 .ui-fa-tm {
-  width: 64px;
+  width: 2.75rem;
   flex: none;
   font-size: 0.9375rem;
 }

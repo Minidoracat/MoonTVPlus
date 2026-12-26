@@ -276,7 +276,8 @@ export function AnimeWeek({
         setOpened({
           ...known(item),
           year: item.air_date?.split('-')[0],
-          poster: cover(item),
+          // 清單的小圖放大會糊
+          poster: item.images?.large || cover(item),
         })
       }
     />

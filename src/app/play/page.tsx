@@ -5651,16 +5651,18 @@ function PlayPageClient() {
         },
         searchSources
       );
-      setSearchedSources(applyCorrectionsToSources(same));
       setFallbackRecommendations(buildFallbackRecommendations(found, names));
-      if (same.length) {
+      // 只有一個來源就沒得挑，剛好連不上就播不了：等其他的補齊再開始
+      const sources = same.length === 1 ? await more : same;
+      setSearchedSources(applyCorrectionsToSources(sources));
+      if (sources.length) {
         setBackgroundSourcesLoading(true);
-        more.then((sources) => {
-          setSearchedSources(applyCorrectionsToSources(sources));
+        more.then((all) => {
+          setSearchedSources(applyCorrectionsToSources(all));
           setBackgroundSourcesLoading(false);
         });
       }
-      return same;
+      return sources;
     };
 
     const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {

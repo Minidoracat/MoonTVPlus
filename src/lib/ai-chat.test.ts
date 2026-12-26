@@ -116,8 +116,21 @@ describe('AI 回答', () => {
       expect(from(gone).title).toBe('AI 的模型不能用了');
       expect(from(gone).text).toContain('請站長');
     }
-    const busy = from('429 {"error":{"message":"Rate limit reached","type":"x"}}');
+    const busy = from(
+      '429 {"error":{"message":"Rate limit reached","type":"x"}}'
+    );
     expect(busy.text).toMatch(/服務回的訊息：Rate limit reached$/);
+    for (const down of [
+      '502 Bad Gateway <!DOCTYPE html>\n<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]-->',
+      '502 Bad Gateway error code: 502',
+    ]) {
+      expect(from(down).title).toBe('AI 的服務現在連不上');
+      expect(from(down).text).not.toMatch(/<|502/);
+    }
+    // 有說原因的就照樣給看
+    expect(from('503 {"error":{"message":"No capacity"}}').text).toMatch(
+      /服務回的訊息：No capacity$/
+    );
     // 伺服器只留前 200 字，JSON 可能斷在句子中間
     expect(from('500 {"error":{"message":"Something bro').text).toMatch(
       /服務回的訊息：Something bro$/

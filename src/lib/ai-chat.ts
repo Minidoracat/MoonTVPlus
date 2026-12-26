@@ -155,6 +155,18 @@ export const chatProblem = (reason = ''): ChatProblem => {
       retry: true,
     };
   }
+  // 服務沒開時，回的是中間那層的錯誤網頁，印出來沒人看得懂
+  if (
+    /<(!doctype|html)|fetch failed|API error: 50[234](?![\s\S]*"message")/i.test(
+      reason
+    )
+  ) {
+    return {
+      title: 'AI 的服務現在連不上',
+      text: '你的問題還在，過幾分鐘再問一次。一直這樣的話，請站長看看 AI 的服務有沒有開著。',
+      retry: true,
+    };
+  }
   return {
     title: '這次沒有答完',
     text: reason

@@ -99,6 +99,7 @@ import {
   getEpisodeTitleCorrection,
 } from '@/lib/episode-title-correction';
 import { findSaved, spaced, splitKey } from '@/lib/film';
+import { closeness, sameTitles, titleKey } from '@/lib/film-title-match';
 import { dropHidden } from '@/lib/hide-rules';
 import {
   createAdFilteringHlsLoader,
@@ -247,9 +248,13 @@ interface WakeLockSentinel {
 interface PlayFallbackRecommendation {
   key: string;
   item: SearchResult;
+  year?: string;
+  type: 'movie' | 'tv';
   episodes?: number;
   sourceNames: string[];
   doubanId?: number;
+  /** 像到可以問「是不是這部」 */
+  near?: boolean;
 }
 
 interface SearchCachePayload {
@@ -5411,14 +5416,6 @@ function PlayPageClient() {
       }
     };
 
-    // 规范化标题用于聚合（去除特殊符号、括号、空格和全角空格）
-    const normalizeTitle = (title: string) => {
-      return title
-        .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
-        .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
-        .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
-    };
-
     // 辅助函数：获取视频类型
     const getType = (item: SearchResult): 'movie' | 'tv' => {
       // 1. Emby 和 OpenList 源：使用 type_name（基于 TMDB，最可靠）
@@ -5455,12 +5452,12 @@ function PlayPageClient() {
     };
 
 
-    const buildFallbackRecommendations = (items: SearchResult[], query: string): PlayFallbackRecommendation[] => {
+    const buildFallbackRecommendations = (items: SearchResult[]): PlayFallbackRecommendation[] => {
       const typedItems = searchType ? items.filter((item) => getType(item) === searchType) : items;
       const preliminaryMap = new Map<string, SearchResult[]>();
 
       typedItems.forEach((item) => {
-        const preliminaryKey = `${normalizeTitle(item.title).toLowerCase()}-${getType(item)}`;
+        const preliminaryKey = `${titleKey(item.title) || item.title}-${getType(item)}`;
         const group = preliminaryMap.get(preliminaryKey) || [];
         group.push(item);
         preliminaryMap.set(preliminaryKey, group);
@@ -5482,7 +5479,7 @@ function PlayPageClient() {
           }
         });
 
-        const emitGroup = (groupKey: string, mergedGroup: SearchResult[]) => {
+        const emitGroup = (mergedGroup: SearchResult[], year?: string) => {
           const sourceNames = Array.from(new Set(mergedGroup.map((item) => item.source_name).filter(Boolean)));
           const episodeCountMap = new Map<number, number>();
           const doubanCountMap = new Map<number, number>();
@@ -5523,8 +5520,10 @@ function PlayPageClient() {
           })[0];
 
           finalRecommendations.push({
-            key: groupKey,
+            key: `${preliminaryKey}-${year ?? 'unknown'}`,
             item: representative,
+            year,
+            type: getType(representative),
             episodes: episodes || undefined,
             sourceNames,
             doubanId,
@@ -5533,23 +5532,28 @@ function PlayPageClient() {
 
         if (withYear.size > 0) {
           withYear.forEach((yearGroup, year) => {
-            emitGroup(`${preliminaryKey}-${year}`, [...yearGroup, ...withoutYear]);
+            emitGroup([...yearGroup, ...withoutYear], year);
           });
         } else if (withoutYear.length > 0) {
-          emitGroup(`${preliminaryKey}-unknown`, withoutYear);
+          emitGroup(withoutYear);
         }
       });
 
-      const normalizedQuery = normalizeTitle(query).toLowerCase();
-
+      const wanted = {
+        title: videoTitleRef.current,
+        year: videoYearRef.current,
+      };
       return finalRecommendations
-        .sort((a, b) => {
-          const aContains = normalizeTitle(a.item.title).toLowerCase().includes(normalizedQuery) ? 1 : 0;
-          const bContains = normalizeTitle(b.item.title).toLowerCase().includes(normalizedQuery) ? 1 : 0;
-          if (bContains !== aContains) return bContains - aContains;
-          if (b.sourceNames.length !== a.sourceNames.length) return b.sourceNames.length - a.sourceNames.length;
-          return (b.item.weight ?? 0) - (a.item.weight ?? 0);
-        })
+        .map((film) => ({
+          ...film,
+          ...closeness({ title: film.item.title, year: film.year }, wanted),
+        }))
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            b.sourceNames.length - a.sourceNames.length ||
+            (b.item.weight ?? 0) - (a.item.weight ?? 0)
+        )
         .slice(0, 12);
     };
 
@@ -5593,23 +5597,18 @@ function PlayPageClient() {
       }
     };
 
-    const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] => {
-      return items.filter(
-        (result: SearchResult) =>
-          normalizeTitle(result.title).toLowerCase() ===
-          normalizeTitle(videoTitleRef.current).toLowerCase() &&
-          (videoYearRef.current
-            ? result.year.toLowerCase() === videoYearRef.current.toLowerCase() ||
-              !result.year ||
-              result.year.trim() === '' ||
-              result.year === 'unknown' ||
-              !/^\d{4}$/.test(result.year)
-            : true) &&
-          (searchType
-            ? getType(result) === searchType
-            : true)
+    const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] =>
+      sameTitles(
+        items.filter(
+          (result) =>
+            // 沒寫哪一年的來源也留著
+            (!videoYearRef.current ||
+              !/^\d{4}$/.test(result.year ?? '') ||
+              result.year === videoYearRef.current) &&
+            (!searchType || getType(result) === searchType)
+        ),
+        videoTitleRef.current
       );
-    };
 
     const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {
       // 根据搜索词获取全部源信息
@@ -5624,7 +5623,7 @@ function PlayPageClient() {
         const cachedPayload = readSearchCache(query);
         if (cachedPayload) {
           console.log(`[Play] 使用 sessionStorage ${cachedPayload.status === 'partial' ? '临时' : '完整'}缓存的搜索结果`);
-          setFallbackRecommendations(buildFallbackRecommendations(cachedPayload.results, query));
+          setFallbackRecommendations(buildFallbackRecommendations(cachedPayload.results));
 
           const cachedResults = filterSourcesForCurrentVideo(cachedPayload.results);
           fallbackCachedResults = cachedResults;
@@ -5649,7 +5648,7 @@ function PlayPageClient() {
 
         writeCompleteSearchCache(query, allResults);
         setHasCompletedSearchRequest(true);
-        setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
+        setFallbackRecommendations(buildFallbackRecommendations(allResults));
 
         const results = filterSourcesForCurrentVideo(allResults);
         setSearchedSources(applyCorrectionsToSources(results));
@@ -9703,6 +9702,7 @@ function PlayPageClient() {
     (error === 'source' &&
       !backgroundSourcesLoading &&
       availableSources.length === 0);
+  const nearFilms = fallbackRecommendations.filter(({ near }) => near);
   const blank = nothing || (error !== null && error !== 'source');
   const broken =
     !loading &&
@@ -10244,6 +10244,8 @@ function PlayPageClient() {
                 title={
                   sourceSearchError
                     ? '找來源的時候斷線了'
+                    : nearFilms.length
+                    ? '沒有一模一樣的片名'
                     : '找不到可以播的來源'
                 }
                 acts={
@@ -10278,7 +10280,9 @@ function PlayPageClient() {
               >
                 {sourceSearchError
                   ? '檢查一下網路，再按「重新整理」。'
-                  : '每個來源都問過了，都沒有這部片。換個片名寫法再找一次試試。'}
+                  : nearFilms.length
+                  ? '各個來源的譯名常常不一樣，看看下面有沒有你要找的。'
+                  : '來源現在都沒有這個片名。可能是譯名不同，換個寫法再找一次試試；也可能還沒有人放上來。'}
               </Empty>
             ) : (
               typeof error === 'object' &&
@@ -10308,15 +10312,22 @@ function PlayPageClient() {
             {nothing &&
               hasCompletedSearchRequest &&
               fallbackRecommendations.length > 0 && (
-                <Sec title='也許你想看'>
+                <Sec
+                  title={
+                    nearFilms.length ? '名字很像，是這部嗎？' : '也許你想看'
+                  }
+                >
                   <Rail>
-                    {fallbackRecommendations.map(
-                      ({ key, item, episodes, sourceNames }) => {
+                    {(nearFilms.length
+                      ? nearFilms
+                      : fallbackRecommendations
+                    ).map(
+                      ({ key, item, year, type, sourceNames }) => {
                         const href = playHref(
                           {
                             title: item.title,
-                            year: item.year,
-                            type: (episodes ?? 0) > 1 ? 'tv' : 'movie',
+                            year,
+                            type,
                             query: searchTitle || videoTitle,
                             prefer: true,
                           },
@@ -10327,7 +10338,7 @@ function PlayPageClient() {
                             key={key}
                             name={item.title}
                             src={item.poster}
-                            meta={[item.year, `${sourceNames.length} 個來源`]
+                            meta={[year, `${sourceNames.length} 個來源`]
                               .filter(Boolean)
                               .join('　')}
                             href={href}

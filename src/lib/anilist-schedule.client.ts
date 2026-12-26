@@ -40,6 +40,7 @@ const QUERY = `
           synonyms
           coverImage { large medium }
           averageScore
+          isAdult
           startDate { year }
         }
       }
@@ -60,6 +61,7 @@ interface AiringSchedule {
     synonyms: (string | null)[] | null;
     coverImage: { large: string | null; medium: string | null } | null;
     averageScore: number | null;
+    isAdult: boolean | null;
     startDate: { year: number | null } | null;
   } | null;
 }
@@ -77,6 +79,8 @@ interface AniListResponse {
 interface ScheduleCache {
   data: BangumiScheduleData;
   expiresAt: number;
+  /** 有沒有包含成人動畫；站長改了過濾開關就要重抓 */
+  adult: boolean;
 }
 
 type BangumiTitleMatch = Pick<
@@ -156,7 +160,8 @@ function toBeijingDate(timestamp: number): Date {
 
 async function fetchAniListWeek(
   now: number,
-  weekStart: number
+  weekStart: number,
+  adult: boolean
 ): Promise<BangumiScheduleData> {
   const days: BangumiScheduleDay[] = WEEKDAYS.map((day, index) => ({
     ...day,
@@ -193,7 +198,7 @@ async function fetchAniListWeek(
     }
 
     for (const airing of pageData.airingSchedules) {
-      if (!airing?.media) continue;
+      if (!airing?.media || (airing.media.isAdult && !adult)) continue;
       const { id, airingAt, episode, media } = airing;
       const [name, ...alternateTitles] = [
         media.title?.native,
@@ -212,6 +217,16 @@ async function fetchAniListWeek(
       if (!slot) {
         slot = { time, items: [] };
         day.slots.push(slot);
+      }
+      // 同一個時間一次上好幾集的，合成一筆
+      const same = slot.items.find((item) => item.name === name);
+      if (same) {
+        const episodes = [same.episode, same.lastEpisode, episode].filter(
+          (no): no is number => no !== undefined
+        );
+        same.episode = Math.min(...episodes);
+        same.lastEpisode = Math.max(...episodes);
+        continue;
       }
       slot.items.push({
         id: String(id),
@@ -252,6 +267,8 @@ async function fetchAniListWeek(
 }
 
 export async function GetAniListScheduleData(): Promise<ScheduleCache> {
+  // 找來源時會濾掉成人內容，時刻表就不列點了也播不了的
+  const adult = window.RUNTIME_CONFIG?.DISABLE_YELLOW_FILTER === true;
   const now = Date.now();
   const dayStart =
     Math.floor((now + BEIJING_OFFSET_MS) / DAY_MS) * DAY_MS - BEIJING_OFFSET_MS;
@@ -269,6 +286,7 @@ export async function GetAniListScheduleData(): Promise<ScheduleCache> {
   }
   if (
     cached?.data &&
+    cached.adult === adult &&
     cached.data.generatedAt * 1000 >= dayStart &&
     cached.expiresAt > now &&
     cached.expiresAt <= dayEnd
@@ -276,10 +294,14 @@ export async function GetAniListScheduleData(): Promise<ScheduleCache> {
     return cached;
   }
 
-  const data = await fetchAniListWeek(now, weekStart);
+  const data = await fetchAniListWeek(now, weekStart, adult);
   if (Date.now() >= dayEnd) return GetAniListScheduleData();
 
-  const entry = { data, expiresAt: Math.min(now + 12 * HOUR_MS, dayEnd) };
+  const entry = {
+    data,
+    expiresAt: Math.min(now + 12 * HOUR_MS, dayEnd),
+    adult,
+  };
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(entry));
   } catch {

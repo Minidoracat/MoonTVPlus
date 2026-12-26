@@ -15,11 +15,12 @@ import {
 } from '@/lib/anilist-schedule.client';
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import {
+  type BangumiName,
   type BangumiScheduleData,
-  type BangumiScheduleDay,
   type BangumiScheduleItem,
   bangumiNow,
   GetBangumiCalendarData,
+  GetBangumiNames,
   GetBangumiScheduleData,
 } from '@/lib/bangumi.client';
 import { goPlay, playHref } from '@/lib/play-link';
@@ -54,10 +55,9 @@ const useWeek = () => {
 
     if (setting !== 'bangumi') {
       // 其他來源沒有中文片名和 Bangumi 編號，用片名對
-      GetBangumiCalendarData().then(
-        (calendar) => alive && setTitles(indexBangumiTitles(calendar)),
-        () => undefined
-      );
+      GetBangumiCalendarData()
+        .then(indexBangumiTitles, (): BangumiTitleIndex => new Map())
+        .then((index) => alive && setTitles(index));
     }
 
     const load = async () => {
@@ -120,6 +120,21 @@ const shortDate = (date = '') => {
   return day ? `${Number(month)} 月 ${Number(day)} 日` : '';
 };
 
+/** 一天的時刻表，照時間排；沒有時間的放最後 */
+const rowsOf = ({ days, unknown }: BangumiScheduleData, day: number) => {
+  const { slots, unknown: untimed } = days[day];
+  // 舊版回應沒有照天分好
+  const rest = untimed ?? unknown.filter(({ weekday }) => weekday === day);
+  const timed: { time?: string; items: BangumiScheduleItem[] }[] = slots;
+  return [...timed, { items: rest }].flatMap(({ time, items }) =>
+    items.map((item) => ({ item, time }))
+  );
+};
+
+/** 有假名、或一個漢字都沒有的，才要另外找中文名 */
+const isForeign = (name: string) =>
+  /[\u3040-\u30ff]/.test(name) || !/[\u4e00-\u9fff]/.test(name);
+
 /** 播了沒。只知道哪天、不知道幾點的，當天不寫 */
 const airedText = (
   item: BangumiScheduleItem,
@@ -138,10 +153,10 @@ const airedText = (
         hour * 60 + minute <= now.getUTCHours() * 60 + now.getUTCMinutes();
     }
   }
-  return { aired, text: { true: '已更新', false: '還沒更新' }[String(aired)] };
+  return { aired, text: { true: '已播出', false: '還沒播' }[String(aired)] };
 };
 
-/** 動漫時刻表：手機看選的那一天，電腦一次看七天 */
+/** 動漫時刻表：選哪一天就看那一天 */
 export function AnimeWeek({
   day,
   today,
@@ -152,7 +167,43 @@ export function AnimeWeek({
 }) {
   const router = useRouter();
   const { week, titles, failed, retry } = useWeek();
-  const [opened, setOpened] = useState<BangumiScheduleItem | null>(null);
+  const [names, setNames] = useState<Record<string, BangumiName | null>>({});
+  // 打開時就定下來；之後才查到中文名，不能把看到一半的詳情重開
+  const [opened, setOpened] = useState<{
+    title: string;
+    id?: number;
+    year?: string;
+    poster?: string;
+  } | null>(null);
+
+  // 本季番組表對不到的日文片名，只問正在看的這一天；問不到就留原名
+  useEffect(() => {
+    if (!week || !titles) return;
+    const films = rowsOf(week.data, day)
+      .map(({ item }) => item)
+      .filter(
+        (item) =>
+          isForeign(item.name_cn || item.name) &&
+          !findBangumiTitleMatch(item, titles)?.name_cn &&
+          !(item.name in names)
+      );
+    if (!films.length) return;
+    GetBangumiNames(
+      films.map(({ name, air_date }) => ({
+        title: name,
+        year: Number(air_date?.slice(0, 4)) || undefined,
+      }))
+    ).then(
+      (found) =>
+        setNames((old) => ({
+          ...old,
+          ...Object.fromEntries(
+            films.map(({ name }, index) => [name, found[index]])
+          ),
+        })),
+      (error) => console.warn('查不到中文片名:', error)
+    );
+  }, [day, names, titles, week]);
 
   if (failed) {
     return (
@@ -174,9 +225,10 @@ export function AnimeWeek({
   const { source, data } = week;
   const known = (item: BangumiScheduleItem) => {
     const match = titles && findBangumiTitleMatch(item, titles);
+    const asked = names[item.name];
     return {
-      title: item.name_cn || match?.name_cn || item.name,
-      id: source === 'bangumi' ? Number(item.id) : match?.id,
+      title: item.name_cn || match?.name_cn || asked?.name_cn || item.name,
+      id: source === 'bangumi' ? Number(item.id) : match?.id ?? asked?.id,
     };
   };
   const cover = ({ images }: BangumiScheduleItem) =>
@@ -186,92 +238,97 @@ export function AnimeWeek({
     images?.grid ||
     images?.large;
 
-  const row = (item: BangumiScheduleItem, index?: number, time?: string) => {
-    const { aired, text } =
-      index === undefined
-        ? { aired: false, text: undefined }
-        : airedText(item, index, today, time);
-    return (
-      <Li
-        key={item.id}
-        className='ui-fa-w'
-        thumb={<Pic src={cover(item)} />}
-        name={known(item).title}
-        sub={
-          <span className={aired ? 'ui-ok' : undefined}>
-            {item.episode !== undefined ? (
-              <span className='ui-fa-nw'>
-                第 <span className='ui-num'>{item.episode}</span> 集
-              </span>
-            ) : (
-              item.scheduleLabel && <span>{item.scheduleLabel}</span>
-            )}{' '}
-            {text && <span className='ui-fa-nw'>{text}</span>}
-          </span>
-        }
-        right={false}
-        onClick={() => setOpened(item)}
-      />
-    );
-  };
+  const row = (
+    item: BangumiScheduleItem,
+    /** 網路播出、沒有固定哪一天的不給 */
+    onAir?: { time: string; aired?: boolean; text?: string }
+  ) => (
+    <Li
+      key={item.id}
+      className='ui-fa-w'
+      thumb={
+        <>
+          {onAir && <b className='ui-num ui-fa-tm'>{onAir.time}</b>}
+          <Pic src={cover(item)} />
+        </>
+      }
+      name={known(item).title}
+      sub={
+        <span className={onAir?.aired ? 'ui-ok' : undefined}>
+          {item.episode !== undefined ? (
+            <span className='ui-fa-nw'>
+              第{' '}
+              <span className='ui-num'>
+                {[item.episode, item.lastEpisode]
+                  .filter((no) => no !== undefined)
+                  .join('–')}
+              </span>{' '}
+              集
+            </span>
+          ) : (
+            item.scheduleLabel && <span>{item.scheduleLabel}</span>
+          )}{' '}
+          {onAir?.text && <span className='ui-fa-nw'>{onAir.text}</span>}
+        </span>
+      }
+      right={false}
+      onClick={() =>
+        setOpened({
+          ...known(item),
+          year: item.air_date?.split('-')[0],
+          poster: cover(item),
+        })
+      }
+    />
+  );
 
-  const column = (entry: BangumiScheduleDay, index: number) => {
-    // 舊版回應沒有照天分好
-    const unknown =
-      entry.unknown ?? data.unknown.filter(({ weekday }) => weekday === index);
-    const slots: { time?: string; items: BangumiScheduleItem[] }[] = [
-      ...entry.slots,
-      ...(unknown.length ? [{ items: unknown }] : []),
-    ];
-    const total = slots.reduce((sum, { items }) => sum + items.length, 0);
-    return (
-      <section
-        key={entry.en}
-        className={index === day ? 'ui-fa-col ui-on' : 'ui-fa-col'}
-      >
-        <h2>
-          {dayName(index, today)}
-          <small className='ui-num'>{shortDate(entry.date)}</small>
-          <small className='ui-num ui-only-m'>{total} 部</small>
-        </h2>
-        {total === 0 && <p className='ui-dim'>這天沒有</p>}
-        {slots.map(({ time, items }) => (
-          <div key={time ?? ''} className='ui-fa-slot'>
-            <b className='ui-num'>{time ?? '時間不定'}</b>
-            <div>{items.map((item) => row(item, index, time))}</div>
-          </div>
-        ))}
-      </section>
-    );
-  };
-
-  const film = opened && {
-    title: known(opened).title,
-    year: opened.air_date?.split('-')[0],
-  };
+  const rows = rowsOf(data, day);
   return (
     <>
-      <div className='ui-fa-week'>{data.days.map(column)}</div>
+      <section className='ui-fa-wk'>
+        <h2>
+          {dayName(day, today)}
+          <small className='ui-num'>{shortDate(data.days[day].date)}</small>
+          <small className='ui-num'>{rows.length} 部</small>
+        </h2>
+        <p className='ui-dim'>
+          {rows.length
+            ? '時間是播出的台灣時間，來源通常要再晚一點才會放上來。'
+            : '這天沒有'}
+        </p>
+        <div className='ui-fa-ws'>
+          {rows.map(({ item, time }) =>
+            row(item, {
+              ...airedText(item, day, today, time),
+              time: time ?? '時間不定',
+            })
+          )}
+        </div>
+      </section>
       {data.online && data.online.length > 0 && (
         <Sec title='網路播出，沒有固定哪一天'>
-          <div className='ui-fa-net'>
-            {data.online.map((item) => row(item))}
-          </div>
+          <div className='ui-fa-ws'>{data.online.map((item) => row(item))}</div>
         </Sec>
       )}
-      {opened && film && (
+      {opened && (
         <LazyPanelBoundary>
           <DetailPanel
             isOpen
             onClose={() => setOpened(null)}
-            {...film}
-            poster={cover(opened)}
-            doubanId={known(opened).id}
-            bangumiId={known(opened).id}
-            isBangumi={Boolean(known(opened).id)}
+            title={opened.title}
+            year={opened.year}
+            poster={opened.poster}
+            doubanId={opened.id}
+            bangumiId={opened.id}
+            isBangumi={Boolean(opened.id)}
             isAnime
             type='tv'
-            onPlay={() => goPlay(router, playHref(film))}
+            onPlay={() =>
+              goPlay(
+                router,
+                playHref({ title: opened.title, year: opened.year })
+              )
+            }
           />
         </LazyPanelBoundary>
       )}

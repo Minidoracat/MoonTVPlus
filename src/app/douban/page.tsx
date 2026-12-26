@@ -686,7 +686,7 @@ function Category() {
         </ScrollRow>
       )}
       {(view === 'day' || view === 'week') && client && (
-        <div className={view === 'week' ? 'ui-fa-day ui-only-m' : 'ui-fa-day'}>
+        <div className='ui-fa-day'>
           <Tabs
             label='星期'
             value={DAYS[day]}

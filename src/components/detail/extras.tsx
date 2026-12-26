@@ -58,7 +58,7 @@ function Trailers({ film, onClose }: { film: FilmInfo; onClose: () => void }) {
       title={film.title}
       videos={videos ?? []}
       loading={!videos}
-      error={failed ? '資料站現在連不上，影片還是可以播。' : null}
+      error={failed ? '資料站現在連不上，不影響播放。' : null}
       onClose={onClose}
       onRetry={retry}
       onSelect={(video) =>

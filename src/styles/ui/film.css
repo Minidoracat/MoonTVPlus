@@ -102,42 +102,40 @@
   justify-content: center;
   padding: 0;
 }
-.ui-fa-col {
-  display: none;
-}
-.ui-fa-col.ui-on {
-  display: block;
-}
-.ui-fa-col h2 {
+.ui-fa-wk h2 {
   font-size: 1.0625rem;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
-.ui-fa-col h2 small {
+.ui-fa-wk h2 small {
   color: var(--ink2);
   font-weight: 400;
   font-size: 0.875rem;
   margin-left: 8px;
 }
-.ui-fa-slot {
-  display: grid;
-  grid-template-columns: 64px 1fr;
-  gap: 8px;
-  border-top: 1px solid var(--line);
-  padding: 6px 0;
+.ui-fa-wk > p {
+  margin-bottom: 12px;
 }
-.ui-fa-slot > b {
-  padding-top: 16px;
-  font-size: 0.9375rem;
+/* 時刻表：每部一格，放得下幾欄就幾欄 */
+.ui-fa-ws {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 0 24px;
 }
 .ui-li.ui-fa-w {
-  padding: 8px 0;
-  border: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
   min-height: 84px;
-  background: none;
 }
-.ui-fa-w .ui-im {
-  width: 48px;
+.ui-li.ui-fa-w::before {
+  content: none;
+}
+.ui-fa-tm {
+  width: 64px;
   flex: none;
+  font-size: 0.9375rem;
+}
+.ui-fa-w .ui-li-t b {
+  overflow-wrap: anywhere;
 }
 .ui-fa-w small > span {
   display: flex;
@@ -929,47 +927,6 @@
   }
   .ui-fa-day .ui-tabs {
     max-width: 620px;
-  }
-  .ui-fa-week {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 14px;
-  }
-  .ui-fa-col {
-    display: block;
-  }
-  .ui-fa-col h2 {
-    border-bottom: 2px solid var(--line);
-    padding-bottom: 8px;
-  }
-  .ui-fa-col.ui-on h2 {
-    border-color: var(--accentText);
-    color: var(--accentText);
-  }
-  .ui-fa-slot {
-    grid-template-columns: 1fr;
-    gap: 0;
-    border-top: 0;
-    padding: 4px 0;
-  }
-  .ui-fa-slot > b {
-    padding-top: 4px;
-    color: var(--ink2);
-  }
-  .ui-fa-net {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 14px;
-  }
-  .ui-li.ui-fa-w {
-    gap: 10px;
-    min-height: 0;
-  }
-  .ui-fa-w .ui-li-t b {
-    font-size: 0.9375rem;
-  }
-  .ui-fa-w .ui-li-t small {
-    font-size: 0.8125rem;
   }
   .ui-fa-rc {
     display: grid;

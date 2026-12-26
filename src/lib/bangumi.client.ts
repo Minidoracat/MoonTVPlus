@@ -78,6 +78,8 @@ export interface BangumiScheduleItem {
   scheduleLabel?: string;
   airingAt?: number;
   episode?: number;
+  /** 一次上好幾集時的最後一集 */
+  lastEpisode?: number;
   /** 评分文本（一位小数），如 "8.1" */
   rating?: string;
   air_date?: string;
@@ -88,6 +90,12 @@ export interface BangumiScheduleItem {
     small?: string;
     grid?: string;
   };
+}
+
+/** 查到的中文名；只借到別季的名字時沒有編號 */
+export interface BangumiName {
+  id?: number;
+  name_cn: string;
 }
 
 export interface BangumiScheduleSlot {
@@ -285,6 +293,19 @@ export async function GetBangumiCalendarData(): Promise<BangumiCalendarData[]> {
   const data = await requestWithFallback<BangumiCalendarData[]>('/calendar');
   writeBangumiCalendarCache(data);
   return data;
+}
+
+/** 用片名查中文名，照給的順序回；查不到的是 null */
+export async function GetBangumiNames(
+  films: { title: string; year?: number }[]
+): Promise<(BangumiName | null)[]> {
+  const response = await fetch('/api/bangumi/names', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ films }),
+  });
+  if (!response.ok) throw new Error(`查中文名失敗: ${response.status}`);
+  return (await response.json()).names;
 }
 
 /**

@@ -132,7 +132,7 @@ export function parseSeasonFromTitle(title: string): SeasonInfo {
 /**
  * 将中文数字转换为阿拉伯数字
  */
-function chineseNumberToInt(str: string): number {
+export function chineseNumberToInt(str: string): number {
   // 如果已经是数字，直接返回
   if (/^\d+$/.test(str)) {
     return parseInt(str, 10);

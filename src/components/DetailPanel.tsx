@@ -645,7 +645,7 @@ function Detail({
               }
             >
               {spaced(site)}現在連不上，
-              {playable ? '影片還是可以播。' : '過一下再試。'}
+              {playable ? '不影響播放。' : '過一下再試。'}
             </Note>
           )}
           {!loaded && problem === 'none' && (
@@ -658,7 +658,7 @@ function Detail({
               }
             >
               可能是片名和資料站寫的不一樣
-              {playable ? '，影片還是可以播。' : '。'}
+              {playable ? '，可以直接按播放看看。' : '。'}
             </Note>
           )}
         </div>

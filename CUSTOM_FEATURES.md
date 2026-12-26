@@ -16,7 +16,7 @@
 
 | 檔案 | 必留客製 |
 |---|---|
-| `src/app/play/page.tsx` | iOS PWA PiP／`disablePictureInPicture`、PWA 全螢幕走 `fullscreenWeb = true`（第 6 節）、廣告誤跳集（短劇例外見第 6 節，v227 起不能只看 `duanju=1`）、豆瓣失敗 TMDB 補資料；同時留鴻蒙 HLS、`crossOrigin`。這個檔是上游的播放邏輯配新畫面：播放邏輯照常合併，按鈕與面板只留本 fork 的（`src/components/play/`） |
+| `src/app/play/page.tsx` | iOS PWA PiP／`disablePictureInPicture`、PWA 全螢幕走 `fullscreenWeb = true`（第 6 節）、廣告誤跳集（短劇例外見第 6 節，v227 起不能只看 `duanju=1`）、豆瓣失敗 TMDB 補資料；哪些來源算同一部與找不到時的推薦走 `src/lib/film-title-match.ts`（第 5 節），不可換回上游的 `normalizeTitle`；同時留鴻蒙 HLS、`crossOrigin`。這個檔是上游的播放邏輯配新畫面：播放邏輯照常合併，按鈕與面板只留本 fork 的（`src/components/play/`） |
 | `src/app/web-live/page.tsx`、`src/app/live/shared.tsx` | `disablePictureInPicture: !supportsProgrammaticPiP`；`<PwaSafariPrompt />` 掛在 `shared.tsx`，電視直播與網路直播共用 |
 | `src/app/globals.css` | PWA／mobile 控制列 safe-area、`--safe-top`、評分徽章 `.mtv-rate`、`.mtv-load`。新介面的樣式都在 `src/styles/ui/`，不要寫回這裡 |
 | `src/lib/ios-pwa.ts` | 整檔本地 |
@@ -29,7 +29,7 @@
 | `src/components/PageLayout.tsx`、`src/components/shell/` | 全站唯一的外框與導覽。上游在側欄、頂欄、底部導覽加的入口，一律改成在 `src/components/shell/nav.ts` 的 `ITEMS` 加一筆 |
 | `src/components/VideoCard.tsx` | 點擊先開詳情（第 4 節）；`LazyPanelBoundary` 包住 `DetailPanel`；播放網址一律走 `src/lib/play-link.ts` 的 `playHref`／`goPlay`，上游加在卡片網址上的參數（例：TVBox 線路 `line`）放那裡；`isInvalid`、`isUpcoming` 只影響點了做什麼；榜單名次 `rank` 寫在圖上，評分改寫在字那行，沒有名次才用站長選的評分徽章（`RATE_BADGE_STYLE`：flag／medal／default） |
 | `src/components/ui/overlay.tsx` | 取代上游的 Toast、ConfirmDialog、Drawer（第 15、25 節）。上游新程式若引入它們，改用 `toast`、`confirmBox`、`Sheet` |
-| `src/components/film/AnimeWeek.tsx`、`src/app/douban/page.tsx` 的 `loadDay` | 動漫時刻表與單日清單；海報先取 `common`，`large` 最後（兩處順序要一樣） |
+| `src/components/film/AnimeWeek.tsx`、`src/app/douban/page.tsx` 的 `loadDay` | 動漫時刻表與單日清單；海報先取 `common`，`large` 最後（兩處順序要一樣）。時刻表一次只畫選的那一天，補中文名與成人過濾見第 5 節 |
 | `src/components/DetailPanel.tsx`、`src/components/detail/load.ts` | `type` 不設預設值；`tmdbId && type` 時直接 `applyTmdbResult` 查詳情，其餘才走搜尋＋`pickBestTmdbResult`；`applyTmdbResult` 的 `mediaType` 退回 `'movie'`；TMDB 失敗改用豆瓣片名查（`fetchDoubanDataByTitle`）；播放鈕不等資料，查不到詳情時也在（`DetailPanel.test.tsx` 守著）；沒給 `onPlay` 就不放播放鈕 |
 | `getTMDBImageUrl` | 本 fork 從 `src/lib/tmdb-image-base.ts` 匯出；上游新檔若從 `@/lib/tmdb.search` 引入要改路徑 |
 | `src/app/douban/page.tsx`、`src/components/film/filters.tsx` | Netflix／TMDB 榜與時刻表是分頁（第 5 節）；篩選條件的值是豆瓣認得的簡體字，只能改畫面上的字 |
@@ -123,6 +123,12 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - `src/app/douban/page.tsx` 的 `KINDS`：電影、劇集各有 `netflix`、`tmdb` 分頁（`view=`），動漫是 `day`（單日）、`week`（時刻表）、`series`、`film`；沒有 TMDB 金鑰時不顯示 `tmdb`
 - Netflix 官方週榜（`src/lib/netflix.client.ts` 的 `fetchNetflixTop10`）的卡片走 TMDB 路徑、帶名次 `rank`；榜單還在準備（`pending`）時自動再問，不當成失敗
 - 時刻表：`src/components/film/AnimeWeek.tsx`、`src/lib/anilist-schedule.client.ts`、`src/lib/anime-schedule-source.ts`
+  - AniList 只有日文名。先對 Bangumi 本季番組表，對不到的才問 `POST /api/bangumi/names`（`src/lib/bangumi-names.server.ts`），只問正在看的那一天，結果只放記憶體。
+    配對要同一年、名字對得上、只有一部；只有別季對得上時借中文名補「第 N 季」、不給編號。編號會拿去開介紹和認收藏，寧可留日文也不要配錯
+  - 成人動畫（AniList `isAdult`）跟著 `DISABLE_YELLOW_FILTER` 走：找來源時會濾掉，時刻表就不列
+  - 寫「已播出／還沒播」，不寫「已更新」：時間是電視台的，不代表來源有了
+- 找來源認片名（`src/lib/film-title-match.ts`）：一模一樣的優先，一個都沒有才認季數寫法（第7季＝第七季、Part 2＝第2部分、第一季沒寫）。
+  片名後面只寫一個 2 的不當第二季。譯名不同的不自動播，放在「名字很像，是這部嗎？」讓人選
 - `src/lib/tmdb.client.ts` — 保留 `getTMDBHotList` / `fetchTMDBHot`，接受上游 `safeFetch` 與可設定圖片域名
 
 ## 6. 播放器客製
@@ -565,6 +571,8 @@ pnpm typecheck && pnpm test -- src/lib/title-alias.test.ts src/lib/search-title-
 pnpm test -- src/lib/layers.test.tsx src/lib/layers.reload.test.ts src/app/books/read/chapter-html.test.ts src/worker/watch-room-hub.test.ts src/styles/palettes.test.ts src/components/DetailPanel.test.tsx src/app/api/books/sources/route.test.ts src/lib/server/book-fetch.test.ts src/components/admin/find-index.test.ts src/components/TraditionalChineseProvider.test.tsx --runInBand
 # 後台存檔、看到哪一集、下載
 pnpm test -- src/app/api/admin/config/route.test.ts src/lib/config-save.test.ts src/lib/play-link.test.ts src/lib/film.test.ts src/lib/downloads.test.ts src/lib/sql.db.test.ts src/app/tv/play/play.test.tsx --runInBand
+# 時刻表與找來源認片名
+pnpm test -- src/lib/film-title-match.test.ts src/lib/bangumi-names.server.test.ts src/lib/anilist-schedule.client.test.ts src/components/film/AnimeWeek.test.tsx src/app/api/bangumi/names/route.test.ts --runInBand
 ```
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，

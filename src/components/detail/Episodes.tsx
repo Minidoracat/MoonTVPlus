@@ -179,7 +179,7 @@ export default function Episodes({
           </Btn>
         }
       >
-        TMDB 現在連不上，影片還是可以播。
+        TMDB 現在連不上，不影響播放。
       </Note>
     );
   } else if (episodes && !episodes.length) {

@@ -27,31 +27,35 @@ export function normalizeBangumiBaseUrl(baseUrl?: string): string {
 
 export async function fetchBangumiFromServer(
   path: string,
-  options?: { baseUrl?: string; proxy?: string }
+  options?: {
+    baseUrl?: string;
+    proxy?: string;
+    /** 有給就用 POST 送這份 JSON */
+    body?: unknown;
+  }
 ): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${normalizeBangumiBaseUrl(options?.baseUrl)}${normalizedPath}`;
   const proxy = options?.proxy?.trim();
-
-  if (isCloudflareEnvironment()) {
-    return fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'Accept-Encoding': 'identity',
-        'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
-      },
-      signal: AbortSignal.timeout(15000),
-    }) as Promise<Response>;
-  }
-
+  const sending = options?.body !== undefined;
   const fetchOptions: any = {
     headers: {
       Accept: 'application/json',
       'Accept-Encoding': 'identity',
       'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
+      ...(sending && { 'Content-Type': 'application/json' }),
     },
-    signal: AbortSignal.timeout(proxy ? 30000 : 15000),
+    ...(sending && { method: 'POST', body: JSON.stringify(options?.body) }),
   };
+
+  if (isCloudflareEnvironment()) {
+    return fetch(url, {
+      ...fetchOptions,
+      signal: AbortSignal.timeout(15000),
+    }) as Promise<Response>;
+  }
+
+  fetchOptions.signal = AbortSignal.timeout(proxy ? 30000 : 15000);
 
   if (proxy) {
     fetchOptions.agent = new HttpsProxyAgent(proxy, {

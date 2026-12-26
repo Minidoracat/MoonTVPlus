@@ -14,6 +14,7 @@ import {
 } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 import { normalizeApiBaseUrl } from '@/lib/url';
+import { adultViewOf } from '@/lib/yellow';
 
 /**
  * tvbox-bridge 服务端客户端。
@@ -701,6 +702,7 @@ export async function resolveTVBoxBridgeSites(
   if (user && storageType !== 'localstorage') {
     try {
       const userInfoV2 = await db.getUserInfoV2(user);
+      if (specialOnly && adultViewOf(user, userInfoV2) !== 'shown') return [];
       if (userInfoV2?.enabledApis && userInfoV2.enabledApis.length > 0) {
         allowedKeys = new Set(userInfoV2.enabledApis);
       } else if (
@@ -719,6 +721,7 @@ export async function resolveTVBoxBridgeSites(
       }
     } catch (error) {
       console.warn('[TVBoxBridge] 读取用户源权限失败:', error);
+      if (specialOnly) return [];
     }
   }
 

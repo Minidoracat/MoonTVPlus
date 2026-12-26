@@ -8,8 +8,9 @@ import {
   ALL_FEATURE_PERMISSION_KEYS,
   sanitizeFeaturePermissions,
 } from '@/lib/feature-permissions';
+import { splitKey } from '@/lib/film';
 import type { MangaAdultView } from '@/lib/manga.types';
-import { isAdultType } from '@/lib/yellow';
+import { adultViewOf } from '@/lib/yellow';
 
 export type FeatureAccessMap = Record<FeaturePermissionKey, boolean>;
 
@@ -81,10 +82,7 @@ export async function getUserFeatureAccess(username?: string | null): Promise<Fe
   }
 }
 
-/**
- * 這位使用者看不看得到成人內容，以及有沒有開安全模式。漫畫和影片共用這一個開關。
- * 站長一律開放；其他人（含管理員）要管理員在使用者列表逐一開放，沒開就是 none。
- */
+/** 這位使用者看不看得到成人內容，規則見 adultViewOf */
 export async function getMangaAdultView(
   username?: string | null
 ): Promise<MangaAdultView> {
@@ -94,12 +92,7 @@ export async function getMangaAdultView(
     return 'shown';
   }
   try {
-    const info = await db.getUserInfoV2(username);
-    const isOwner = username === process.env.USERNAME;
-    if (!isOwner && (!info || info.banned || info.mangaAdult !== true)) {
-      return 'none';
-    }
-    return info?.mangaSafeMode ? 'hidden' : 'shown';
+    return adultViewOf(username, await db.getUserInfoV2(username));
   } catch (error) {
     // 讀不到就當沒開放：DB 故障時寧可藏起來，也不能露出
     console.error('[Permissions] Failed to load manga adult view:', error);
@@ -117,27 +110,28 @@ export async function canSeeAdultVideo(
   return (await getMangaAdultView(username)) === 'shown';
 }
 
-/** 播放紀錄和收藏只在讀取時略過成人影片，不刪資料：看得到之後原樣回來 */
+/**
+ * 播放紀錄和收藏只在讀取時略過成人影片，不刪資料：看得到之後原樣回來。
+ * 特殊來源整站都是成人片，分類名多半認不出來，直接看來源
+ */
 export async function hideAdultVideos<T extends { is_adult?: boolean }>(
   username: string,
   saved: Record<string, T>
 ): Promise<Record<string, T>> {
+  const special = new Set((await getConfig()).SpecialSourceApis);
+  const isAdult = ([key, row]: [string, T]) =>
+    row.is_adult || special.has(splitKey(key).source);
   const rows = Object.entries(saved);
-  if (
-    !rows.some(([, row]) => row.is_adult) ||
-    (await canSeeAdultVideo(username))
-  ) {
-    return saved;
-  }
-  return Object.fromEntries(rows.filter(([, row]) => !row.is_adult));
+  if (!rows.some(isAdult) || (await canSeeAdultVideo(username))) return saved;
+  return Object.fromEntries(rows.filter((row) => !isAdult(row)));
 }
 
 /** 詳情帶著播放網址，看不到的人拿著連結也不能打開。可以看就回 null */
 export async function rejectAdultVideo(
   username: string,
-  typeName?: string
+  adult: boolean
 ): Promise<NextResponse | null> {
-  if (!isAdultType(typeName) || (await canSeeAdultVideo(username))) return null;
+  if (!adult || (await canSeeAdultVideo(username))) return null;
   return NextResponse.json(
     { error: '没有权限观看该影片', code: 'adult' },
     { status: 403, headers: { 'Cache-Control': 'private, no-store' } }

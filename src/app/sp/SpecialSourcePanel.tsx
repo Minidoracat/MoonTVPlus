@@ -16,7 +16,7 @@ import { EntryFrame } from '../login/frame';
 
 /**
  * 特殊來源的開關（/sp）。
- * 只寫這台裝置的 cookie，誰都能自己切換，不影響別人。
+ * 只寫這台裝置的 cookie，不影響別人。誰進得來由 page.tsx 決定。
  */
 export default function SpecialSourcePanel({
   initialEnabled,

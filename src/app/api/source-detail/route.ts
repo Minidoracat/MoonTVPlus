@@ -165,7 +165,7 @@ export async function GET(request: NextRequest) {
 
       const hidden = await rejectAdultVideo(
         authInfo.username,
-        normalized.type_name
+        isAdultType(normalized.type_name)
       );
       return hidden ?? NextResponse.json(normalized);
     } catch (error) {
@@ -189,9 +189,13 @@ export async function GET(request: NextRequest) {
       );
       const site = sites.find((item) => item.siteKey === bridgeSiteKey);
       if (!site) {
-        return NextResponse.json(
-          { error: '该 TVBox 源不可用或已被停用' },
-          { status: 403 }
+        const hidden = await rejectAdultVideo(authInfo.username, specialOnly);
+        return (
+          hidden ??
+          NextResponse.json(
+            { error: '该 TVBox 源不可用或已被停用' },
+            { status: 403 }
+          )
         );
       }
 
@@ -226,7 +230,7 @@ export async function GET(request: NextRequest) {
 
       const hidden = await rejectAdultVideo(
         authInfo.username,
-        normalized.type_name
+        isAdultType(normalized.type_name)
       );
       return hidden ?? NextResponse.json(normalized);
     } catch (error) {
@@ -1282,11 +1286,15 @@ export async function GET(request: NextRequest) {
     const apiSite = apiSites.find((site) => site.key === sourceCode);
 
     if (!apiSite) {
-      return NextResponse.json({ error: '无效的API来源' }, { status: 400 });
+      const hidden = await rejectAdultVideo(authInfo.username, specialOnly);
+      return (
+        hidden ?? NextResponse.json({ error: '无效的API来源' }, { status: 400 })
+      );
     }
 
     const result = await getDetailFromApiV2(apiSite, id);
-    const hidden = await rejectAdultVideo(authInfo.username, result.type_name);
+    const isAdult = isAdultType(result.type_name);
+    const hidden = await rejectAdultVideo(authInfo.username, isAdult);
     if (hidden) return hidden;
 
     // 添加 proxyMode 到返回结果
@@ -1296,7 +1304,7 @@ export async function GET(request: NextRequest) {
     };
 
     // 不是每個人都看得到，不能留在瀏覽器或中間的快取
-    if (isAdultType(result.type_name)) {
+    if (isAdult || specialOnly) {
       return NextResponse.json(resultWithProxy, {
         headers: { 'Cache-Control': 'private, no-store' },
       });

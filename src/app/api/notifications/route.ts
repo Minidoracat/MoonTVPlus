@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { getConfig } from '@/lib/config';
 import { getStorage } from '@/lib/db';
 import { isAdultSourceName } from '@/lib/manga.types';
 import { getMangaAdultView } from '@/lib/permissions';
 import { suwayomiClient } from '@/lib/suwayomi.client';
+import type { Notification } from '@/lib/types';
 
 export const runtime = 'nodejs';
 
@@ -24,8 +26,11 @@ export async function GET(request: NextRequest) {
     // 成人源 id 取不到時略過全部漫畫更新，而不是讓整個通知列表失敗。
     // 這支會被輪詢，沒有這兩種通知就不查權限與來源。
     const hasManga = notifications.some((item) => item.type === 'manga_update');
+    const special = new Set((await getConfig()).SpecialSourceApis);
+    const isAdultVideo = ({ metadata }: Notification) =>
+      metadata?.is_adult || special.has(metadata?.source);
     if (
-      (hasManga || notifications.some((item) => item.metadata?.is_adult)) &&
+      (hasManga || notifications.some(isAdultVideo)) &&
       (await getMangaAdultView(authInfo.username)) !== 'shown'
     ) {
       const adultIds = hasManga
@@ -37,7 +42,7 @@ export async function GET(request: NextRequest) {
       const hidden = new Set(
         notifications.filter(
           (item) =>
-            item.metadata?.is_adult ||
+            isAdultVideo(item) ||
             (item.type === 'manga_update' &&
               (!adultIds ||
                 adultIds.has(String(item.metadata?.sourceId)) ||

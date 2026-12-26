@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
-import { getDetailFromApi } from '@/lib/downstream';
+import { getDetailFromApiV2 } from '@/lib/downstream';
 import { rejectAdultVideo } from '@/lib/permissions';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import {
@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
 
       const hidden = await rejectAdultVideo(
         authInfo.username,
-        normalized.type_name
+        isAdultType(normalized.type_name)
       );
       return hidden ?? NextResponse.json(normalized);
     } catch (error) {
@@ -267,8 +267,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '无效的API来源' }, { status: 400 });
     }
 
-    const result = await getDetailFromApi(apiSite, id);
-    const hidden = await rejectAdultVideo(authInfo.username, result.type_name);
+    const result = await getDetailFromApiV2(apiSite, id);
+    const isAdult = isAdultType(result.type_name);
+    const hidden = await rejectAdultVideo(authInfo.username, isAdult);
     if (hidden) return hidden;
 
     // 添加 proxyMode 到返回结果
@@ -278,7 +279,7 @@ export async function GET(request: NextRequest) {
     };
 
     // 不是每個人都看得到，不能留在瀏覽器或中間的快取
-    if (isAdultType(result.type_name)) {
+    if (isAdult || specialOnly) {
       return NextResponse.json(resultWithProxy, {
         headers: { 'Cache-Control': 'private, no-store' },
       });

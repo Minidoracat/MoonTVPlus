@@ -371,7 +371,7 @@ const hostOf = (source: VideoSource): ReactNode => {
   }
 };
 
-/** 不出現在一般搜尋的來源 */
+/** 不出現在一般搜尋的來源，當成整站都是成人片 */
 export function SpecialSheet({
   sources,
   value,
@@ -423,8 +423,9 @@ export function SpecialSheet({
       }
     >
       <p className='ui-dim'>
-        選起來的來源不會出現在一般搜尋，也不會給 TVBox、OrionTV
-        和電視。只有打開特殊模式的人，在「特殊」頁找得到。
+        整站都是成人片的來源放這裡。選起來的不會出現在一般搜尋，也不會給
+        TVBox、OrionTV 和電視。只有可以看成人內容的帳號找得到：在網址後面加
+        /sp，打開那台裝置的開關。
       </p>
       <div className='ui-aa-gap'>
         <div className='ui-row ui-aa-pre'>

@@ -1,3 +1,5 @@
+import type { MangaAdultView } from './manga.types';
+
 export const yellowWords = [
   '伦理片',
   '福利',
@@ -38,3 +40,22 @@ export const isAdultType = (typeName?: string) =>
 /** 搜尋和分類清單列不列：電影解說誰都不列，成人內容看帳號 */
 export const isListed = (typeName: string | undefined, seesAdult: boolean) =>
   !typeName?.includes(RECAP) && (seesAdult || !isAdultType(typeName));
+
+/**
+ * 這個帳號看不看得到成人內容，以及有沒有開安全模式。漫畫和影片共用這一個開關。
+ * 站長一律開放；其他人（含管理員）要管理員在使用者列表逐一開放，沒開就是 none。
+ */
+export const adultViewOf = (
+  username: string,
+  info: {
+    banned?: boolean;
+    mangaAdult?: boolean;
+    mangaSafeMode?: boolean;
+  } | null
+): MangaAdultView => {
+  const isOwner = username === process.env.USERNAME;
+  if (!isOwner && (!info || info.banned || info.mangaAdult !== true)) {
+    return 'none';
+  }
+  return info?.mangaSafeMode ? 'hidden' : 'shown';
+};

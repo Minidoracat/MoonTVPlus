@@ -1,6 +1,11 @@
 /** @jest-environment node */
 import type { AdminConfig } from './admin.types';
-import { clearConfigCache, getConfig, setCachedConfig } from './config';
+import {
+  clearConfigCache,
+  getAvailableApiSites,
+  getConfig,
+  setCachedConfig,
+} from './config';
 import { db } from './db';
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -49,6 +54,35 @@ it('讀不到資料庫時給的預設值，改過、複製過也存不進去', a
     db.saveAdminConfig({ ...config, LiveConfig: [] })
   ).rejects.toThrow();
   expect(setAdminConfig).not.toHaveBeenCalled();
+});
+
+it('特殊來源只給看得到成人內容的帳號，一般來源照舊', async () => {
+  const source = (key: string) => ({ key, name: key, api: `https://${key}` });
+  saved = {
+    ...saved,
+    SourceConfig: [source('normal'), source('special')],
+    SpecialSourceApis: ['special'],
+  } as unknown as AdminConfig;
+  const users: Record<string, object> = {
+    opened: { mangaAdult: true },
+    safe: { mangaAdult: true, mangaSafeMode: true },
+    closed: {},
+  };
+  const getUserInfoV2 = async (user: string) => users[user] ?? null;
+  Object.assign(db, {
+    storage: { getAdminConfig, setAdminConfig, getUserInfoV2 },
+  });
+  process.env.USERNAME = 'owner';
+  const keys = async (user?: string, special?: boolean) =>
+    (await getAvailableApiSites(user, special)).map(({ key }) => key);
+
+  expect(await keys('owner', true)).toEqual(['special']);
+  expect(await keys('opened', true)).toEqual(['special']);
+  expect(await keys('safe', true)).toEqual([]);
+  expect(await keys('closed', true)).toEqual([]);
+  expect(await keys('closed')).toEqual(['normal']);
+  // 排程不帶帳號，全部都要查得到
+  expect(await keys(undefined, true)).toEqual(['special']);
 });
 
 it('說了沒存成功的改動，之後存別的設定時不會一起存進去', async () => {

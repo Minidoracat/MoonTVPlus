@@ -10,7 +10,7 @@ jest.mock('@/lib/db', () => ({
   db: { getUserInfoV2: jest.fn() },
 }));
 jest.mock('@/lib/config', () => ({
-  getConfig: jest.fn(),
+  getConfig: jest.fn(async () => ({ SpecialSourceApis: ['special'] })),
 }));
 // permissions.ts 頂層 import next/server；jest 的 node 環境沒有 Request，這裡只需要 NextResponse
 jest.mock('next/server', () => ({
@@ -24,7 +24,7 @@ import {
   hideAdultVideos,
   rejectAdultVideo,
 } from '@/lib/permissions';
-import { isListed } from '@/lib/yellow';
+import { isAdultType, isListed } from '@/lib/yellow';
 
 const getUserInfoV2 = db.getUserInfoV2 as jest.Mock;
 const originalEnv = { ...process.env };
@@ -44,32 +44,34 @@ afterEach(() => {
 describe('成人影片', () => {
   const allowed = { role: 'user', banned: false, mangaAdult: true };
   const saved: Record<string, { title: string; is_adult?: boolean }> = {
-    a: { title: '繁花' },
-    b: { title: '乙', is_adult: true },
+    'a+1': { title: '繁花' },
+    'b+2': { title: '乙', is_adult: true },
+    'special+3': { title: '特殊來源的，分類名認不出來' },
   };
 
   it('詳情帶著播放網址：沒開放和開著安全模式的都不給，站長直接給', async () => {
     getUserInfoV2.mockResolvedValue({ role: 'admin', banned: false });
-    expect(await rejectAdultVideo('bob', '伦理片')).toMatchObject({
+    expect(await rejectAdultVideo('bob', true)).toMatchObject({
       status: 403,
       body: { code: 'adult' },
       headers: { 'Cache-Control': 'private, no-store' },
     });
-    expect(await rejectAdultVideo('owner', '伦理片')).toBeNull();
+    expect(await rejectAdultVideo('owner', true)).toBeNull();
     getUserInfoV2.mockResolvedValue({ ...allowed, mangaSafeMode: true });
-    expect(await rejectAdultVideo('alice', '伦理片')).not.toBeNull();
+    expect(await rejectAdultVideo('alice', true)).not.toBeNull();
   });
 
   it('不是成人分類的不查帳號；電影解說只是不列，不算成人', async () => {
-    expect(await rejectAdultVideo('bob', '动漫')).toBeNull();
-    expect(await rejectAdultVideo('bob', '电影解说')).toBeNull();
+    expect(await rejectAdultVideo('bob', false)).toBeNull();
     expect(getUserInfoV2).not.toHaveBeenCalled();
+    expect(isAdultType('韩国伦理')).toBe(true);
+    expect(isAdultType('电影解说')).toBe(false);
     expect(isListed('电影解说', true)).toBe(false);
   });
 
   it('紀錄和收藏開著安全模式時藏起來，關掉就原樣回來', async () => {
     getUserInfoV2.mockResolvedValue({ ...allowed, mangaSafeMode: true });
-    expect(await hideAdultVideos('alice', saved)).toEqual({ a: saved.a });
+    expect(Object.keys(await hideAdultVideos('alice', saved))).toEqual(['a+1']);
     getUserInfoV2.mockResolvedValue(allowed);
     expect(await hideAdultVideos('alice', saved)).toEqual(saved);
   });

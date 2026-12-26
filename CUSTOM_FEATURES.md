@@ -58,7 +58,7 @@
 | `src/lib/d1.db.ts`、`src/lib/postgres.db.ts`、`migrations/006_manga.sql`、`migrations/postgres/006_manga.sql` | 漫畫書架 `update_time`／`favorite` 欄位（`d8def654`）。上游 v227 拿掉啟動時的 `ensureMangaShelfColumns`、改由 migration 補欄位，本 fork 的兩欄搬到 `migrations/015_custom_manga_shelf_columns.sql` 與 `migrations/postgres/015_custom_manga_shelf_columns.sql`（獨立成檔，上游之後的 015 檔名不同、不衝突） |
 | 頂部安全區 `--safe-top`（`src/app/globals.css`） | 上游 v227 的寫法：只在 standalone 才留空。全站頂欄、漫畫與電子書都用 `var(--safe-top)`，新畫面不要直接寫 `env(safe-area-inset-top)`（一般瀏覽器會多一條空白）；播放頁全螢幕用自己的 `--pa-top` |
 | `src/lib/suwayomi.client.ts`、`src/app/api/manga/**`、`src/app/api/cron/[password]/route.ts`、`src/app/api/notifications/route.ts`、`src/app/api/admin/user/route.ts`、`src/components/admin/users.tsx`、`src/app/layout.tsx`、使用者存儲（`types.ts`、`db.ts`、`user-cache.ts`、`redis-base.db.ts`、`d1.db.ts`、`postgres.db.ts`） | 成人內容權限與安全模式（第 19 節）：Suwayomi 每個對外方法都帶 `adult`，`assertSourceAllowed` 是唯一關卡；路由一律 `getMangaViewer`；使用者欄位 `mangaAdult`／`mangaSafeMode`；`setMangaAdult` 動作與「成人內容」開關；`RUNTIME_CONFIG` 的 `ADULT_VIEW` |
-| `src/app/api/search/**`、`src/app/api/source-search/**`、`src/app/api/source-detail/route.ts`、`src/app/api/detail/route.ts`、`src/app/api/duanju/categories/route.ts`、`src/lib/source-search-tvbox.server.ts`、`src/lib/yellow.ts` | 影片的成人內容看帳號，不看整站設定（第 19 節）。上游的 `DisableYellowFilter` 已拿掉：上游新程式若寫 `config.SiteConfig.DisableYellowFilter`＋`yellowWords`，改成 `isListed(type_name, await canSeeAdultVideo(username))` |
+| `src/app/api/search/**`、`src/app/api/source-search/**`、`src/app/api/source-detail/route.ts`、`src/app/api/detail/route.ts`、`src/app/api/duanju/categories/route.ts`、`src/lib/source-search-tvbox.server.ts`、`src/lib/yellow.ts`、`src/lib/config.ts`（`getAvailableApiSites`）、`src/lib/tvbox-bridge.server.ts`（`resolveTVBoxBridgeSites`）、`src/lib/downstream.ts` | 影片的成人內容看帳號，不看整站設定（第 19 節）。上游的 `DisableYellowFilter` 已拿掉：上游新程式若寫 `config.SiteConfig.DisableYellowFilter`＋`yellowWords`，改成 `isListed(type_name, await canSeeAdultVideo(username))`。`getDetailFromApi`（讀來源網頁的舊寫法，拿不到分類名）已刪，一律用 `getDetailFromApiV2` |
 
 ## 1. 全站繁體中文介面
 
@@ -135,7 +135,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - 每個來源都問過還是沒有同名的，才換別的譯名再找一次（`src/lib/search-again.ts`，播放頁和電視版共用，最多多等 12 秒）：先問片名裡最好認的那一段，
   再一個一個問 `GET /api/search/names`（`title-alias.ts` 的 `findOtherNames`，Bangumi＋豆瓣）給的名字，找到就停。
   找到的會直接播，所以資料站上的名字要整個一樣、同一年、只有一部，太短的別名不用；這支不能和搜尋頁寬鬆的 `resolveTitleAliases` 合併。指定了來源的不跑
-- 「名字很像」（`closeness`）：同一年、片名夠像或整個包在裡面的；來源把整部放在同一筆的（年份較早、超過 26 集、要找的只多寫第幾季或哪一篇）也列，圖上寫「整套 N 集」
+- 「名字很像」（`closeness`）：同一年、片名夠像或整個包在裡面的；來源把整部放在同一筆的（年份較早、超過 26 集、要找的只多寫第幾季或哪一篇）也列，圖上寫「整套 N 集」，點了開集數最多的那個來源
 - `src/lib/tmdb.client.ts` — 保留 `getTMDBHotList` / `fetchTMDBHot`，接受上游 `safeFetch` 與可設定圖片域名
 
 ## 6. 播放器客製
@@ -367,8 +367,11 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   寫入成人源回 403。成人源 id 從沒取到過時書架／歷史回 503、通知藏起全部漫畫更新（寧可讀不到也不露出）
 - 排程：沒開放或開著安全模式的人，成人源的書架項目和成人影片的收藏整個略過，不抓詳情、不發通知、不寄信
 - 影片：分類名對上 `yellow.ts` 的字就算成人（`isAdultType`）；「电影解说」也在那份字裡，但它只是雜項，誰都不列（`isListed`）、不算成人。
-  搜尋、按來源逛片、短劇分類照帳號濾掉（`canSeeAdultVideo`），回應都是 `private, no-store`；看不到的人拿著連結打開詳情回 403 `code: 'adult'`（`rejectAdultVideo`）。
+  搜尋、按來源逛片、短劇分類照帳號濾掉（`canSeeAdultVideo`），搜尋和短劇分類的回應是 `private, no-store`；看不到的人拿著連結打開詳情回 403 `code: 'adult'`（`rejectAdultVideo`）。
   播放紀錄和收藏存一個可省略的 `is_adult`，讀清單時略過（`hideAdultVideos`）、不刪資料；瀏覽器裡的搜尋暫存用 `searchCacheKey`，換帳號或切換安全模式後不會讀到舊的
+- 特殊來源（`SpecialSourceApis`，`/sp` 打開、`/under` 搜尋）整站都是成人片，分類名多半不在那份字裡，所以看來源、不看分類：
+  看不到成人內容的帳號拿不到這些來源（`getAvailableApiSites`、`resolveTVBoxBridgeSites` 帶 `specialOnly` 時回空的），`/sp`、`/under` 和帶 `special=1` 的頁面回 404（`special-source.server.ts`），
+  它們的紀錄、收藏、更新通知也一起藏。每台裝置自己的開關照舊，兩個都要開。localstorage 模式沒有帳號，只看裝置開關
 - 影片的已知限制：`is_adult` 是 2026-12-26 才開始記的，更早的紀錄要再播一次才藏得起來；來源沒有寫分類名就認不出來；觀影室清單會寫出片名；已經下載到裝置的不藏；
   TVBox 訂閱和 `cms-proxy` 照自己的 `yellowFilter`，不看帳號
 - 安全模式：開關在書架與紀錄頁標題右邊（`MangaSafeModeButton`）、推薦頁的來源面板、帳號頁（`SafeModeRow.tsx`）。開是按一下就生效，先在 `<html>` 標 `mgHide` 把內容藏起來、不等伺服器；關要先問一次。記在帳號（`mangaSafeMode`），所有裝置與排程一起生效；

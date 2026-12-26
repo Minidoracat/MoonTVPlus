@@ -4,6 +4,7 @@ import { getAdminVideoSourceKeys } from '@/lib/admin-video-sources';
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import { db } from '@/lib/db';
 import { normalizeApiBaseUrl } from '@/lib/url';
+import { adultViewOf } from '@/lib/yellow';
 
 import { AdminConfig } from './admin.types';
 import { fetchConfigSubscription } from './config-subscription';
@@ -1384,6 +1385,8 @@ export async function getAvailableApiSites(
 
   // 从V2存储中获取用户信息
   const userInfoV2 = await db.getUserInfoV2(user);
+  // 特殊來源整站都是成人片：看不到成人內容的帳號，當作沒有這些來源
+  if (specialOnly && adultViewOf(user, userInfoV2) !== 'shown') return [];
   if (!userInfoV2) {
     return allApiSites;
   }

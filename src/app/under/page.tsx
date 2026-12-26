@@ -1,10 +1,9 @@
-import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 
 import '@/styles/ui/sys.css';
 
-import { SPECIAL_SOURCE_COOKIE } from '@/lib/special-source.client';
+import { isSpecialSourceOpen } from '@/lib/special-source.server';
 
 import { SearchPageClient } from '@/components/SearchPageClient';
 
@@ -15,11 +14,9 @@ export const dynamic = 'force-dynamic';
  * 复用搜索页，仅把 searchBase 换成 /under；源的双向隔离由
  * getAvailableApiSites(user, specialOnly) 在服务端完成。
  */
-export default function UnderPage() {
-  // 本机开关（在 /sp 切换）没开时，这个入口等于不存在
-  if (cookies().get(SPECIAL_SOURCE_COOKIE)?.value !== '1') {
-    notFound();
-  }
+export default async function UnderPage() {
+  // 本机开关（在 /sp 切换）没开、或帳號看不到成人內容時，这个入口等于不存在
+  if (!(await isSpecialSourceOpen())) notFound();
 
   return (
     <Suspense>

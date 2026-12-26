@@ -57,6 +57,15 @@ describe('這部片別的中文名', () => {
     expect(await findOtherNames('朱色 假面', 2026)).toEqual([]);
   });
 
+  it('資料站這次沒回應的不記下來，下次再問', async () => {
+    onBangumi(mask);
+    jest
+      .mocked(fetchBangumiFromServer)
+      .mockRejectedValueOnce(new Error('timeout'));
+    expect(await findOtherNames('朱色假面！', 2026)).toEqual([]);
+    expect(await findOtherNames('朱色假面！', 2026)).toEqual(['朱色的面具']);
+  });
+
   it('片名是繁體時，簡體的也算；豆瓣只認同一年的', async () => {
     onBangumi();
     (fetchDoubanData as jest.Mock).mockImplementation(async (url: string) => {

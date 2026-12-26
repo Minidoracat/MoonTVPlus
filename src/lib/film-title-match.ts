@@ -93,15 +93,22 @@ const isInside = (one: string, other: string) => {
   );
 };
 
-/** 片名後面只多寫了第幾季、第幾部、哪一篇 */
-const PART_ONLY = /^(?:第\d+(?:季|部分)|\d{1,2}|\D{1,8}篇)+$/;
+/** 標點都換成一個空格，看得出字從哪裡斷開 */
+const spaced = (title: string) =>
+  sameSeasonStyle(title)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
+
+/** 片名後面只多寫了第幾季、第幾部、哪一篇。「篇」前面要斷開：《武神》不是《武神主宰 大威篇》的整套 */
+const PART_ONLY = /^(?: ?第\d+(?:季|部分)| ?\d{1,2}| \S{1,8}篇)+$/;
 
 /** 來源把整部放在同一筆，不分季：要找《武神主宰 大威篇》，來源只有 720 集的《武神主宰》 */
 const isWhole = (
   { title, year = '', episodes = 0 }: Found,
   { title: asked, year: askedYear = '' }: Named
 ) => {
-  const [one, other] = [title, asked].map(seasonKey);
+  const [one, other] = [title, asked].map(spaced);
   return (
     // 一季很少超過 26 集
     episodes > 26 &&

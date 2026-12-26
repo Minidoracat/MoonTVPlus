@@ -253,7 +253,8 @@ interface PlayFallbackRecommendation {
   item: SearchResult;
   year?: string;
   type: 'movie' | 'tv';
-  episodes?: number;
+  /** 集數最多的那一筆：各來源切法不同，有的只放一季 */
+  fullest: SearchResult;
   sourceNames: string[];
   doubanId?: number;
   /** 像到可以問「是不是這部」 */
@@ -5498,25 +5499,11 @@ function PlayPageClient() {
 
         const emitGroup = (mergedGroup: SearchResult[], year?: string) => {
           const sourceNames = Array.from(new Set(mergedGroup.map((item) => item.source_name).filter(Boolean)));
-          const episodeCountMap = new Map<number, number>();
           const doubanCountMap = new Map<number, number>();
 
           mergedGroup.forEach((item) => {
-            const episodeCount = item.episodes?.length || 0;
-            if (episodeCount > 0) {
-              episodeCountMap.set(episodeCount, (episodeCountMap.get(episodeCount) || 0) + 1);
-            }
             if (item.douban_id && item.douban_id > 0) {
               doubanCountMap.set(item.douban_id, (doubanCountMap.get(item.douban_id) || 0) + 1);
-            }
-          });
-
-          let episodes = 0;
-          let episodeVotes = 0;
-          episodeCountMap.forEach((votes, count) => {
-            if (votes > episodeVotes) {
-              episodeVotes = votes;
-              episodes = count;
             }
           });
 
@@ -5541,7 +5528,9 @@ function PlayPageClient() {
             item: representative,
             year,
             type: getType(representative),
-            episodes: episodes || undefined,
+            fullest: mergedGroup.reduce((most, item) =>
+              (item.episodes?.length ?? 0) > (most.episodes?.length ?? 0) ? item : most
+            ),
             sourceNames,
             doubanId,
           });
@@ -5565,7 +5554,7 @@ function PlayPageClient() {
           const found = {
             title: film.item.title,
             year: film.year,
-            episodes: film.episodes,
+            episodes: film.fullest.episodes?.length,
           };
           const [nearest] = [videoTitleRef.current, ...names]
             .map((title) =>
@@ -10384,9 +10373,17 @@ function PlayPageClient() {
                   films.length > 0 && (
                     <Sec key={heading} title={heading}>
                       <Rail>
-                        {films.map(({ key, item, year, type, sourceNames, episodes, whole }) => {
+                        {films.map(({ key, item, year, type, sourceNames, fullest, whole }) => {
                           const href = playHref(
-                            { title: item.title, year, type, prefer: true },
+                            {
+                              title: item.title,
+                              year,
+                              type,
+                              // 寫了整套幾集，就要開到有那麼多集的那個來源
+                              ...(whole
+                                ? { source: fullest.source, id: fullest.id }
+                                : { prefer: true }),
+                            },
                             inRoom
                           );
                           return (
@@ -10394,7 +10391,7 @@ function PlayPageClient() {
                               key={key}
                               name={item.title}
                               src={item.poster}
-                              flag={whole ? `整套 ${episodes} 集` : undefined}
+                              flag={whole ? `整套 ${fullest.episodes.length} 集` : undefined}
                               meta={[year, `${sourceNames.length} 個來源`]
                                 .filter(Boolean)
                                 .join('　')}

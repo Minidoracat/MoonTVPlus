@@ -68,6 +68,8 @@ const MAX_SUBJECT_CANDIDATES = 6;
 const RESOLVE_TIMEOUT = 4500;
 const DOUBAN_TIMEOUT = 3500;
 const TMDB_TIMEOUT = 2500;
+// 找別的譯名用：Bangumi 平常 0.3 秒，偶爾要 4 秒多
+const NAMES_TIMEOUT = 6000;
 // 人物解析需要 search + combined_credits 两次串行请求（各受 TMDB_TIMEOUT=2.5s 上限）
 // 加上简繁变体扇出的尾延迟，最坏超过 5s；4s 预算必然偶发静默超时并被负缓存放大。
 // 人物模式没有别名就搜不到任何东西，宁可多等一点
@@ -556,13 +558,18 @@ export async function findOtherNames(
   // AniList 會在片名後面寫年份：「ドラえもん (2005)」
   const asked = title.replace(/\s*[（(]\d{4}[)）]\s*$/, '');
   const key = seasonKey(simplify(asked));
+  let missed = false;
   const found = await Promise.all(
     [filmsOnBangumi, filmsOnDouban].map(async (filmsOn) => {
-      const films = await withFallbackTimeout(
+      const films = await withFallbackTimeout<KnownFilm[] | null>(
         filmsOn(asked, year),
-        DOUBAN_TIMEOUT,
-        []
+        NAMES_TIMEOUT,
+        null
       );
+      if (!films) {
+        missed = true;
+        return [];
+      }
       const [film, ...more] = films.filter(({ official, aliases }) =>
         [...official, ...aliases].some(
           (name) => seasonKey(simplify(name)) === key
@@ -589,11 +596,14 @@ export async function findOtherNames(
     }
   });
   const list = Array.from(names.values()).slice(0, 8);
-  setAliasCache(
-    cacheKey,
-    list,
-    list.length ? ALIAS_CACHE_TTL : ALIAS_NEGATIVE_TTL
-  );
+  // 有資料站沒回應的先不記，按「重新整理」會再問一次
+  if (!missed) {
+    setAliasCache(
+      cacheKey,
+      list,
+      list.length ? ALIAS_CACHE_TTL : ALIAS_NEGATIVE_TTL
+    );
+  }
   return list;
 }
 

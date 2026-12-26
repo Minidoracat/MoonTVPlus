@@ -2,10 +2,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { API_CONFIG, getCacheTime, getConfig } from '@/lib/config';
+import { getAuthInfoFromCookie } from '@/lib/auth';
+import { API_CONFIG } from '@/lib/config';
 import { getDuanjuSources, isDuanjuTypeName } from '@/lib/duanju';
 import { parseJsonLosslessIntegers } from '@/lib/json';
-import { yellowWords } from '@/lib/yellow';
+import { canSeeAdultVideo } from '@/lib/permissions';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -51,7 +53,9 @@ export async function GET(request: NextRequest) {
     const data = parseJsonLosslessIntegers<CmsClassResponse>(
       await response.text()
     );
-    const config = await getConfig();
+    const seesAdult = await canSeeAdultVideo(
+      getAuthInfoFromCookie(request)?.username
+    );
 
     const allClasses = data.class || [];
     const duanjuIds = new Set(
@@ -62,15 +66,11 @@ export async function GET(request: NextRequest) {
 
     const categories = allClasses
       .filter((item) => {
-        const typeName = item.type_name || '';
         const id = item.type_id.toString();
         const pid = (item.type_pid ?? 0).toString();
         // 命中短剧关键词的分类本身，或其直接子分类（子分类名称可能不含关键词）
         if (!duanjuIds.has(id) && !duanjuIds.has(pid)) return false;
-        if (!config.SiteConfig.DisableYellowFilter) {
-          return !yellowWords.some((word: string) => typeName.includes(word));
-        }
-        return true;
+        return isListed(item.type_name, seesAdult);
       })
       .map((item) => ({
         id: item.type_id.toString(),
@@ -81,14 +81,9 @@ export async function GET(request: NextRequest) {
 
     const defaultCategory = categories[0] || null;
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       { code: 200, message: '获取成功', data: categories, defaultCategory },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        },
-      }
+      { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (error) {
     console.error('获取短剧分类失败:', error);

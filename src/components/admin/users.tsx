@@ -571,7 +571,7 @@ function UserSheet({
   const scope = role === 'user' ? '來源和功能' : '來源';
   const sub = [
     role === 'user' ? '一般使用者' : ROLES[role],
-    role === 'owner' && '一定看得到成人漫畫',
+    role === 'owner' && '一定看得到成人內容',
     user.oidcSub && `用${oidcName}登入`,
   ]
     .filter(Boolean)
@@ -621,8 +621,8 @@ function UserSheet({
           />
           {role !== 'owner' && (
             <Sw
-              name='可以看成人漫畫'
-              sub='預設看不到'
+              name='可以看成人內容'
+              sub='影片和漫畫一起，預設看不到'
               checked={draft.manga}
               onChange={(manga) => set({ manga })}
             />
@@ -780,7 +780,7 @@ function NewUserSheet({
         />
         <SelField
           label='群組（選填）'
-          hint='沒有群組，全部來源和功能都能用。成人漫畫要另外打開'
+          hint='沒有群組，全部來源和功能都能用。成人內容要另外打開'
           value={group}
           options={groupOptions(groups, group)}
           onChange={setGroup}
@@ -911,7 +911,7 @@ function UserList({
         targetUsername: username,
         allowed,
       });
-      toast(`「${username}」${allowed ? '看得到' : '看不到'}成人漫畫了`);
+      toast(`「${username}」${allowed ? '看得到' : '看不到'}成人內容了`);
       await reload();
     } catch (error) {
       toast(`沒有改到：${reason(error)}`, { bad: true });
@@ -956,7 +956,7 @@ function UserList({
     }
     return manageable(user) ? (
       <RowSw
-        label={`${user.username}可以看成人漫畫`}
+        label={`${user.username}可以看成人內容`}
         checked={Boolean(user.mangaAdult)}
         disabled={Boolean(busy)}
         onChange={(allowed) => void setManga(user.username, allowed)}
@@ -1010,7 +1010,7 @@ function UserList({
         className={clsx('ui-aa-users', loading && 'ui-aa-busy')}
       >
         <Tbl
-          head={['名稱', '身分', '群組', '可用來源', '成人漫畫', '']}
+          head={['名稱', '身分', '群組', '可用來源', '成人內容', '']}
           picked={legacy ? undefined : picked}
           onPick={setPicked}
           rows={users.map((user) => {

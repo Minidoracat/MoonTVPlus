@@ -36,6 +36,7 @@ import {
   recordProgress,
   recordTarget,
 } from '@/lib/play-link';
+import { searchCacheKey } from '@/lib/safe-mode.client';
 import { titleMatchesSearchOrAlias } from '@/lib/search-title-match';
 import {
   appendSpecialSourceParam,
@@ -236,7 +237,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       privateLibraryOnly ? 'private' : '',
     ].filter(Boolean);
     const suffix = suffixParts.length > 0 ? `_${suffixParts.join('_')}` : '';
-    return `search_cache_${query.trim()}${suffix}`;
+    return searchCacheKey(query, suffix);
   };
 
   // 从 sessionStorage 获取完整缓存的搜索结果（partial 只给播放页快速启动使用）

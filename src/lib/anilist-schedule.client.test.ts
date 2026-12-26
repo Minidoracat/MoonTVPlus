@@ -67,15 +67,15 @@ it('同一時間一次上好幾集的合成一筆，同名不同年的不合；�
   ]);
 });
 
-it('站長改了過濾開關，不會拿到舊的那一份', async () => {
+it('開放成人內容或開關安全模式之後，不會拿到舊的那一份', async () => {
   await wednesday();
   await wednesday();
   expect(mockFetch).toHaveBeenCalledTimes(1);
 
-  window.RUNTIME_CONFIG = { DISABLE_YELLOW_FILTER: true };
+  window.RUNTIME_CONFIG = { ADULT_VIEW: 'shown' };
   expect(await wednesday()).toContainEqual(['成人动画', 1, undefined]);
   expect(mockFetch).toHaveBeenCalledTimes(2);
 
-  delete window.RUNTIME_CONFIG;
+  window.RUNTIME_CONFIG = { ADULT_VIEW: 'hidden' };
   expect(await wednesday()).toHaveLength(3);
 });

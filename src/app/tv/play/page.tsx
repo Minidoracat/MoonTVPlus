@@ -48,6 +48,7 @@ import {
   getTVBoxBridgeLines,
 } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
+import { isAdultType } from '@/lib/yellow';
 import { useTVFavorite } from '@/hooks/useTVFavorite';
 
 import { useTVKeys } from '@/components/tv/keys';
@@ -628,6 +629,7 @@ function TVPlayClient() {
         search_title: title || detail.title,
         is_anime: isAnimeCategoryText(detail.type_name, detail.class),
         is_duanju: isDuanju || undefined,
+        is_adult: isAdultType(detail.type_name) || undefined,
         line,
       };
       const from = movingRef.current;
@@ -674,6 +676,7 @@ function TVPlayClient() {
       save_time: Date.now(),
       search_title: title || detail.title,
       vod_remarks: detail.vod_remarks,
+      is_adult: isAdultType(detail.type_name) || undefined,
     });
   };
 

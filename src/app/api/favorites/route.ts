@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { splitKey } from '@/lib/film';
+import { hideAdultVideos } from '@/lib/permissions';
 import { Favorite } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -66,7 +67,10 @@ export async function GET(request: NextRequest) {
     }
 
     // 查询全部收藏
-    const favorites = await db.getAllFavorites(authInfo.username);
+    const favorites = await hideAdultVideos(
+      authInfo.username,
+      await db.getAllFavorites(authInfo.username)
+    );
     return NextResponse.json(favorites, { status: 200 });
   } catch (err) {
     console.error('获取收藏失败', err);
@@ -223,7 +227,10 @@ export async function DELETE(request: NextRequest) {
       );
     } else {
       // 清空全部
-      const all = await db.getAllFavorites(username);
+      const all = await hideAdultVideos(
+        username,
+        await db.getAllFavorites(username)
+      );
       await Promise.all(
         Object.keys(all).map(async (k) => {
           const { source, id } = splitKey(k);

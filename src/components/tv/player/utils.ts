@@ -1,3 +1,4 @@
+import { adultBlockedNotice, searchCacheKey } from '@/lib/safe-mode.client';
 import { resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
 import type { SearchResult } from '@/lib/types';
 
@@ -61,7 +62,7 @@ export function cacheTVSearchResults(query: string, results: SearchResult[]) {
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.setItem(
-      `search_cache_${query.trim()}`,
+      searchCacheKey(query),
       JSON.stringify({
         status: 'complete',
         results,
@@ -78,7 +79,7 @@ export function getCachedSearchResults(query?: string | null) {
   const keyword = query?.trim();
   if (!keyword || typeof window === 'undefined') return null;
   try {
-    const cached = sessionStorage.getItem(`search_cache_${keyword}`);
+    const cached = sessionStorage.getItem(searchCacheKey(keyword));
     if (!cached) return null;
     const parsed = JSON.parse(cached) as SearchCachePayload;
     // 空的不算：多半是來源一時沒回應，按「再試一次」要真的重找
@@ -128,7 +129,14 @@ export async function fetchTVSourceDetail(params: {
   const res = await fetch(`/api/source-detail?${qs.toString()}`, {
     cache: 'no-store',
   });
-  if (!res.ok) throw new Error('這個來源現在連不上，再試一次或換來源');
+  if (!res.ok) {
+    const reason = await res.json().catch(() => null);
+    throw new Error(
+      reason?.code === 'adult'
+        ? adultBlockedNotice().title
+        : '這個來源現在連不上，再試一次或換來源'
+    );
+  }
   return (await res.json()) as SearchResult;
 }
 

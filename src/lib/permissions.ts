@@ -4,11 +4,12 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import {
-  ALL_FEATURE_PERMISSION_KEYS,
   type FeaturePermissionKey,
+  ALL_FEATURE_PERMISSION_KEYS,
   sanitizeFeaturePermissions,
 } from '@/lib/feature-permissions';
 import type { MangaAdultView } from '@/lib/manga.types';
+import { isAdultType } from '@/lib/yellow';
 
 export type FeatureAccessMap = Record<FeaturePermissionKey, boolean>;
 
@@ -81,7 +82,7 @@ export async function getUserFeatureAccess(username?: string | null): Promise<Fe
 }
 
 /**
- * 這位使用者看不看得到漫畫成人源，以及有沒有開安全模式。
+ * 這位使用者看不看得到成人內容，以及有沒有開安全模式。漫畫和影片共用這一個開關。
  * 站長一律開放；其他人（含管理員）要管理員在使用者列表逐一開放，沒開就是 none。
  */
 export async function getMangaAdultView(
@@ -104,6 +105,43 @@ export async function getMangaAdultView(
     console.error('[Permissions] Failed to load manga adult view:', error);
     return 'none';
   }
+}
+
+/** 看不看得到成人影片。localstorage 模式沒有帳號資料，看環境變數 */
+export async function canSeeAdultVideo(
+  username?: string | null
+): Promise<boolean> {
+  if ((process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage') === 'localstorage') {
+    return process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true';
+  }
+  return (await getMangaAdultView(username)) === 'shown';
+}
+
+/** 播放紀錄和收藏只在讀取時略過成人影片，不刪資料：看得到之後原樣回來 */
+export async function hideAdultVideos<T extends { is_adult?: boolean }>(
+  username: string,
+  saved: Record<string, T>
+): Promise<Record<string, T>> {
+  const rows = Object.entries(saved);
+  if (
+    !rows.some(([, row]) => row.is_adult) ||
+    (await canSeeAdultVideo(username))
+  ) {
+    return saved;
+  }
+  return Object.fromEntries(rows.filter(([, row]) => !row.is_adult));
+}
+
+/** 詳情帶著播放網址，看不到的人拿著連結也不能打開。可以看就回 null */
+export async function rejectAdultVideo(
+  username: string,
+  typeName?: string
+): Promise<NextResponse | null> {
+  if (!isAdultType(typeName) || (await canSeeAdultVideo(username))) return null;
+  return NextResponse.json(
+    { error: '没有权限观看该影片', code: 'adult' },
+    { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
+  );
 }
 
 export async function hasFeaturePermission(

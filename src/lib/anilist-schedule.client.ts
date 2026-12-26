@@ -6,9 +6,10 @@ import type {
   BangumiScheduleDay,
   BangumiScheduleItem,
 } from './bangumi.client';
+import { currentAdultView } from './safe-mode.client';
 
 const ANILIST_URL = 'https://graphql.anilist.co';
-const CACHE_KEY = 'anilist-week-schedule-v2';
+const CACHE_KEY = 'anilist-week-schedule-v3';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const BEIJING_OFFSET_MS = 8 * HOUR_MS;
@@ -79,7 +80,7 @@ interface AniListResponse {
 interface ScheduleCache {
   data: BangumiScheduleData;
   expiresAt: number;
-  /** 有沒有包含成人動畫；站長改了過濾開關就要重抓 */
+  /** 有沒有包含成人動畫；換帳號、開關安全模式就要重抓 */
   adult: boolean;
 }
 
@@ -248,6 +249,7 @@ async function fetchAniListWeek(
             ? undefined
             : (media.averageScore / 10).toFixed(1),
         air_date: airDate,
+        adult: media.isAdult || undefined,
         images: {
           large: media.coverImage?.large ?? undefined,
           medium: media.coverImage?.medium ?? undefined,
@@ -272,7 +274,7 @@ async function fetchAniListWeek(
 
 export async function GetAniListScheduleData(): Promise<ScheduleCache> {
   // 找來源時會濾掉成人內容，時刻表就不列點了也播不了的
-  const adult = window.RUNTIME_CONFIG?.DISABLE_YELLOW_FILTER === true;
+  const adult = currentAdultView() === 'shown';
   const now = Date.now();
   const dayStart =
     Math.floor((now + BEIJING_OFFSET_MS) / DAY_MS) * DAY_MS - BEIJING_OFFSET_MS;

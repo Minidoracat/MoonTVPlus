@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 
 import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
+import { searchCacheKey } from '@/lib/safe-mode.client';
 
 import SearchPage from './page';
 
@@ -343,7 +344,7 @@ describe('邊找邊出結果', () => {
       only.send({ type: 'aliases', aliases: ['乙'] });
       only.found('乙');
       only.send({ type: 'complete', completedSources: 1 });
-      kept = window.sessionStorage.getItem('search_cache_甲') ?? '{}';
+      kept = window.sessionStorage.getItem(searchCacheKey('甲')) ?? '{}';
     });
     expect(JSON.parse(kept)).toMatchObject({
       aliases: ['乙'],

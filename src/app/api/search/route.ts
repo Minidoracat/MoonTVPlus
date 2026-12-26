@@ -3,9 +3,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
+import { getAvailableApiSites, getConfig } from '@/lib/config';
 import { getProxyToken } from '@/lib/emby-token';
-import { hasFeaturePermission } from '@/lib/permissions';
+import { canSeeAdultVideo, hasFeaturePermission } from '@/lib/permissions';
 import {
   executeSavedSourceScript,
   listEnabledSourceScripts,
@@ -21,7 +21,7 @@ import {
   resolveTVBoxBridgeSites,
   runTVBoxBridgeSearch,
 } from '@/lib/tvbox-bridge.server';
-import { yellowWords } from '@/lib/yellow';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -36,20 +36,7 @@ export async function GET(request: NextRequest) {
   const specialOnly = searchParams.get('special') === '1';
   const privateOnly = searchParams.get('privateOnly') === '1';
 
-  if (!query) {
-    const cacheTime = await getCacheTime();
-    return NextResponse.json(
-      { results: [] },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Netlify-Vary': 'query',
-        },
-      }
-    );
-  }
+  if (!query) return NextResponse.json({ results: [] });
 
   const config = await getConfig();
   const apiSites = privateOnly
@@ -330,12 +317,10 @@ export async function GET(request: NextRequest) {
       weight: result.weight ?? (weightMap.get(result.source) ?? 0),
     }));
 
-    if (!config.SiteConfig.DisableYellowFilter) {
-      flattenedResults = flattenedResults.filter((result) => {
-        const typeName = result.type_name || '';
-        return !yellowWords.some((word: string) => typeName.includes(word));
-      });
-    }
+    const seesAdult = await canSeeAdultVideo(authInfo.username);
+    flattenedResults = flattenedResults.filter((result) =>
+      isListed(result.type_name, seesAdult)
+    );
 
     // 按权重降序排序
     flattenedResults.sort((a, b) => {
@@ -344,26 +329,10 @@ export async function GET(request: NextRequest) {
       return weightB - weightA;
     });
 
-    const cacheTime = await getCacheTime();
-
-    if (flattenedResults.length === 0) {
-      // no cache if empty
-      return NextResponse.json(
-        { results: [], aliases: resolvedAliases },
-        { status: 200 }
-      );
-    }
-
+    // 每個帳號看得到的不一樣，不能留在瀏覽器或中間的快取；來源那邊另有 10 分鐘的快取
     return NextResponse.json(
       { results: flattenedResults, aliases: resolvedAliases },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Netlify-Vary': 'query',
-        },
-      }
+      { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (error) {
     console.error('[Search] 搜索结果处理失败:', error);

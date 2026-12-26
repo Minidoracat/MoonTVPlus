@@ -20,24 +20,28 @@ export async function GET(request: NextRequest) {
     let notifications = await storage.getNotifications(authInfo.username);
     let unreadCount = await storage.getUnreadNotificationCount(authInfo.username);
 
-    // 漫畫更新通知帶著書名與封面：沒開放或開著安全模式的人看不到成人源的那幾則。
+    // 更新通知帶著名稱與封面：沒開放或開著安全模式的人看不到成人影片和成人漫畫源的那幾則。
     // 成人源 id 取不到時略過全部漫畫更新，而不是讓整個通知列表失敗。
-    // 這支會被輪詢，沒有漫畫更新通知就不查權限與來源。
+    // 這支會被輪詢，沒有這兩種通知就不查權限與來源。
+    const hasManga = notifications.some((item) => item.type === 'manga_update');
     if (
-      notifications.some((item) => item.type === 'manga_update') &&
+      (hasManga || notifications.some((item) => item.metadata?.is_adult)) &&
       (await getMangaAdultView(authInfo.username)) !== 'shown'
     ) {
-      const adultIds = await suwayomiClient.getAdultSourceIds().catch((error) => {
-        console.error('获取成人漫画源失败:', error);
-        return null;
-      });
+      const adultIds = hasManga
+        ? await suwayomiClient.getAdultSourceIds().catch((error) => {
+            console.error('获取成人漫画源失败:', error);
+            return null;
+          })
+        : null;
       const hidden = new Set(
         notifications.filter(
           (item) =>
-            item.type === 'manga_update' &&
-            (!adultIds ||
-              adultIds.has(String(item.metadata?.sourceId)) ||
-              isAdultSourceName(item.metadata?.sourceName))
+            item.metadata?.is_adult ||
+            (item.type === 'manga_update' &&
+              (!adultIds ||
+                adultIds.has(String(item.metadata?.sourceId)) ||
+                isAdultSourceName(item.metadata?.sourceName)))
         )
       );
       notifications = notifications.filter((item) => !hidden.has(item));

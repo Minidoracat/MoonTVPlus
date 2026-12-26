@@ -1,4 +1,4 @@
-import { getConfig } from './config';
+import { canSeeAdultVideo } from './permissions';
 import {
   getTVBoxBridgeCategory,
   getTVBoxBridgeEndpoint,
@@ -7,7 +7,7 @@ import {
   resolveTVBoxBridgeSites,
   searchTVBoxBridgeSite,
 } from './tvbox-bridge.server';
-import { yellowWords } from './yellow';
+import { isListed } from './yellow';
 
 const HOME_CATEGORY = '__tvbox_home__';
 
@@ -49,16 +49,13 @@ export async function fetchTVBoxSourceSearchPage(input: {
         input.signal
       );
 
-  const config = await getConfig();
-  const isAllowedType = (name: string) =>
-    config.SiteConfig.DisableYellowFilter ||
-    !yellowWords.some((word) => name.includes(word));
+  const seesAdult = await canSeeAdultVideo(input.user);
   const results = normalizeTVBoxBridgeSearchResults({
     site,
     list: page.list,
-  }).filter((item) => isAllowedType(item.type_name || ''));
+  }).filter((item) => isListed(item.type_name, seesAdult));
   const categories = (page.categories || [])
-    .filter((item) => item.id && isAllowedType(item.name || ''))
+    .filter((item) => item.id && isListed(item.name, seesAdult))
     .map((item) => ({ id: String(item.id), name: item.name, pid: '0' }));
   if (categories.length === 0 && results.length > 0) {
     categories.push({ id: HOME_CATEGORY, name: '推荐', pid: '0' });

@@ -27,6 +27,7 @@ import {
 } from '@/lib/play-link';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import { base58Decode } from '@/lib/utils';
+import { isAdultType } from '@/lib/yellow';
 import type { FilmInfo } from '@/hooks/useFilmMine';
 import { useLongPress } from '@/hooks/useLongPress';
 import { fixedFilm, fixKey, useTitleFix } from '@/hooks/useTitleFix';
@@ -68,8 +69,10 @@ export interface VideoCardProps {
   isBangumi?: boolean;
   /** 明確標記為動漫（豆瓣動漫頁、CMS 等） */
   isAnime?: boolean;
-  /** CMS 分類名，用來判斷是不是動漫 */
+  /** CMS 分類名，用來判斷是不是動漫、成人影片 */
   typeName?: string;
+  /** 紀錄和收藏沒有分類名，照當初記的 */
+  isAdult?: boolean;
   isAggregate?: boolean;
   /** isAggregate 時排在最前面的那一個來源 */
   sample?: FilmInfo['sample'];
@@ -203,6 +206,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       sourceName: props.source_name,
       query: props.query,
       sample: props.sample,
+      isAdult: props.isAdult || isAdultType(props.typeName),
       // 收藏裡還沒有來源的片，代號其實是資料站的編號
       ...(isInfoSource(source) && {
         source: undefined,
@@ -439,6 +443,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
               source={film.source}
               sourceName={props.source_name}
               sample={props.sample}
+              isAdult={film.isAdult}
               target={target}
               onPlay={() => play()}
               onBeforePlay={onBeforeNavigate}

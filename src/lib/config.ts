@@ -329,8 +329,6 @@ async function getInitConfig(
         process.env.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE ||
         'cmliussss-cdn-tencent',
       DoubanImageProxy: process.env.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY || '',
-      DisableYellowFilter:
-        process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true',
       FluidSearch: process.env.NEXT_PUBLIC_FLUID_SEARCH !== 'false',
       // 弹幕配置
       DanmakuSourceType: hasCustomDanmakuEnv ? 'custom' : 'builtin',
@@ -609,7 +607,6 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       DoubanProxy: '',
       DoubanImageProxyType: 'cmliussss-cdn-tencent',
       DoubanImageProxy: '',
-      DisableYellowFilter: false,
       FluidSearch: true,
       DanmakuSourceType: 'builtin',
       DanmakuApiBase: BUILTIN_DANMAKU_API_BASE,

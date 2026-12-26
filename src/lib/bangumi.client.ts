@@ -83,6 +83,7 @@ export interface BangumiScheduleItem {
   /** 评分文本（一位小数），如 "8.1" */
   rating?: string;
   air_date?: string;
+  adult?: boolean;
   images?: {
     large?: string;
     common?: string;

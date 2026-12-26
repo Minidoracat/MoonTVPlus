@@ -180,6 +180,7 @@ export function AnimeWeek({
     id?: number;
     year?: string;
     poster?: string;
+    adult?: boolean;
   } | null>(null);
 
   // 本季番組表對不到的日文片名，只問正在看的這一天；問不到就留原名
@@ -290,6 +291,7 @@ export function AnimeWeek({
           year: item.air_date?.split('-')[0],
           // 清單的小圖放大會糊
           poster: item.images?.large || cover(item),
+          adult: item.adult,
         })
       }
     />
@@ -335,6 +337,7 @@ export function AnimeWeek({
             bangumiId={opened.id}
             isBangumi={Boolean(opened.id)}
             isAnime
+            isAdult={opened.adult}
             type='tv'
             onPlay={() =>
               goPlay(

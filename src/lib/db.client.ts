@@ -24,6 +24,7 @@ import {
   MangaSearchItem,
   MangaShelfItem,
 } from './manga.types';
+import { currentAdultView } from './safe-mode.client';
 import {
   filterRecordsBySpecialSourceContext,
   isSpecialSourceContext,
@@ -40,14 +41,6 @@ function triggerGlobalError(message: string) {
       })
     );
   }
-}
-
-/** layout 注入的漫畫成人源可見狀態；伺服器端或沒有注入時一律 none */
-export function currentMangaAdultView(): MangaAdultView {
-  if (typeof window === 'undefined') return 'none';
-  const view = (window as Window & { RUNTIME_CONFIG?: { MANGA_ADULT?: unknown } })
-    .RUNTIME_CONFIG?.MANGA_ADULT;
-  return view === 'shown' || view === 'hidden' ? view : 'none';
 }
 
 // ---- 类型 ----
@@ -68,6 +61,8 @@ export interface PlayRecord {
   is_anime?: boolean;
   /** 是否短剧（短剧竖屏页写入；普通播放页按 CMS type_name/class 判断） */
   is_duanju?: boolean;
+  /** 來源的分類是成人內容。沒開放或開著安全模式的人看不到這一筆 */
+  is_adult?: boolean;
   /** 线路（仅 tvbox 这类多线路源写入）：下次播放同一视频从这条线路续播 */
   line?: string;
 }
@@ -85,6 +80,8 @@ export interface Favorite {
   is_completed?: boolean; // 是否已完结
   is_invalid?: boolean; // 源站标题完全变更后失效，重新收藏时恢复
   vod_remarks?: string; // 视频备注信息
+  /** 同 PlayRecord.is_adult */
+  is_adult?: boolean;
 }
 
 // ---- 音乐播放记录类型 ----
@@ -107,12 +104,14 @@ interface CacheData<T> {
   version: string;
 }
 
+/** view 是寫入時看不看得到成人內容；與目前不同就當沒有快取，藏起來的不能先閃出來 */
+type ViewedCache<T> = CacheData<T> & { view?: MangaAdultView };
+
 interface UserCacheStore {
-  playRecords?: CacheData<Record<string, PlayRecord>>;
-  favorites?: CacheData<Record<string, Favorite>>;
-  // 寫入時的成人源可見狀態；與目前不同就當沒有快取
-  mangaShelf?: CacheData<Record<string, MangaShelfItem>> & { view?: MangaAdultView };
-  mangaReadRecords?: CacheData<Record<string, MangaReadRecord>> & { view?: MangaAdultView };
+  playRecords?: ViewedCache<Record<string, PlayRecord>>;
+  favorites?: ViewedCache<Record<string, Favorite>>;
+  mangaShelf?: ViewedCache<Record<string, MangaShelfItem>>;
+  mangaReadRecords?: ViewedCache<Record<string, MangaReadRecord>>;
   searchHistory?: CacheData<string[]>;
   skipConfigs?: CacheData<Record<string, SkipConfig>>;
   danmakuFilterConfig?: CacheData<DanmakuFilterConfig>;
@@ -337,6 +336,15 @@ class HybridCacheManager {
     };
   }
 
+  private createViewedCache<T>(data: T): ViewedCache<T> {
+    return { ...this.createCacheData(data), view: currentAdultView() };
+  }
+
+  /** 沒過期，而且寫入之後沒換過安全模式（或在別台裝置切換） */
+  private isViewedCacheValid<T>(cached: ViewedCache<T>): boolean {
+    return this.isCacheValid(cached) && cached.view === currentAdultView();
+  }
+
   /**
    * 获取缓存的播放记录
    */
@@ -347,7 +355,7 @@ class HybridCacheManager {
     const userCache = this.getUserCache(username);
     const cached = userCache.playRecords;
 
-    if (cached && this.isCacheValid(cached)) {
+    if (cached && this.isViewedCacheValid(cached)) {
       return cached.data;
     }
 
@@ -362,7 +370,7 @@ class HybridCacheManager {
     if (!username) return;
 
     const userCache = this.getUserCache(username);
-    userCache.playRecords = this.createCacheData(data);
+    userCache.playRecords = this.createViewedCache(data);
     this.saveUserCache(username, userCache);
   }
 
@@ -376,7 +384,7 @@ class HybridCacheManager {
     const userCache = this.getUserCache(username);
     const cached = userCache.favorites;
 
-    if (cached && this.isCacheValid(cached)) {
+    if (cached && this.isViewedCacheValid(cached)) {
       return cached.data;
     }
 
@@ -391,7 +399,7 @@ class HybridCacheManager {
     if (!username) return;
 
     const userCache = this.getUserCache(username);
-    userCache.favorites = this.createCacheData(data);
+    userCache.favorites = this.createViewedCache(data);
     this.saveUserCache(username, userCache);
   }
 
@@ -402,8 +410,7 @@ class HybridCacheManager {
     const userCache = this.getUserCache(username);
     const cached = userCache.mangaShelf;
 
-    // 換了安全模式狀態（或在別台裝置切換）時，舊快取裡的漫畫不能先閃出來
-    if (cached && this.isCacheValid(cached) && cached.view === currentMangaAdultView()) {
+    if (cached && this.isViewedCacheValid(cached)) {
       return cached.data;
     }
 
@@ -415,7 +422,7 @@ class HybridCacheManager {
     if (!username) return;
 
     const userCache = this.getUserCache(username);
-    userCache.mangaShelf = { ...this.createCacheData(data), view: currentMangaAdultView() };
+    userCache.mangaShelf = this.createViewedCache(data);
     this.saveUserCache(username, userCache);
   }
 
@@ -433,7 +440,7 @@ class HybridCacheManager {
     const userCache = this.getUserCache(username);
     const cached = userCache.mangaReadRecords;
 
-    if (cached && this.isCacheValid(cached) && cached.view === currentMangaAdultView()) {
+    if (cached && this.isViewedCacheValid(cached)) {
       return cached.data;
     }
 
@@ -445,7 +452,7 @@ class HybridCacheManager {
     if (!username) return;
 
     const userCache = this.getUserCache(username);
-    userCache.mangaReadRecords = { ...this.createCacheData(data), view: currentMangaAdultView() };
+    userCache.mangaReadRecords = this.createViewedCache(data);
     this.saveUserCache(username, userCache);
   }
 
@@ -985,8 +992,8 @@ function getCachedPlayRecordsSnapshotRaw(): Record<string, PlayRecord> {
       const raw = localStorage.getItem(`${CACHE_PREFIX}${username}`);
       if (!raw) return {};
 
-      const userCache = JSON.parse(raw) as UserCacheStore;
-      return userCache.playRecords?.data || {};
+      const { playRecords } = JSON.parse(raw) as UserCacheStore;
+      return playRecords?.view === currentAdultView() ? playRecords.data : {};
     } catch (err) {
       console.error('读取用户播放记录快照失败:', err);
       return {};
@@ -1024,8 +1031,10 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
       const raw = localStorage.getItem(`${CACHE_PREFIX}${username}`);
       if (!raw) return {};
 
-      const userCache = JSON.parse(raw) as UserCacheStore;
-      return userCache.mangaReadRecords?.data || {};
+      const { mangaReadRecords } = JSON.parse(raw) as UserCacheStore;
+      return mangaReadRecords?.view === currentAdultView()
+        ? mangaReadRecords.data
+        : {};
     } catch (err) {
       console.error('读取用户漫画历史快照失败:', err);
       return {};
@@ -1043,13 +1052,14 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
 }
 
 /**
- * 來源沒寫是短劇的，一般播放頁和電視版認不出來就不會說。伺服器是整筆換掉，
- * 不沿用上一筆的標記，下次就回不到直式播放頁
+ * 來源沒寫是短劇或成人的，播放頁認不出來就不會說。伺服器是整筆換掉，不沿用上一筆的標記，
+ * 短劇下次就回不到直式播放頁，成人影片開著安全模式也看得到
  */
-const keepDuanju = (record: PlayRecord, previous?: PlayRecord): PlayRecord =>
-  previous?.is_duanju && record.is_duanju === undefined
-    ? { ...record, is_duanju: true }
-    : record;
+const keepMarks = (record: PlayRecord, previous?: PlayRecord): PlayRecord => ({
+  ...record,
+  is_duanju: record.is_duanju ?? previous?.is_duanju,
+  is_adult: record.is_adult ?? previous?.is_adult,
+});
 
 /**
  * 每一筆觀看紀錄最後要存成什麼：紀錄本身、搬到哪一筆了、null 是刪掉了。
@@ -1079,7 +1089,7 @@ export async function savePlayRecord(
   if (source.startsWith('tvbox:') && !record.line && previous?.line) {
     record = { ...record, line: previous.line };
   }
-  record = keepDuanju(record, previous);
+  record = keepMarks(record, previous);
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
@@ -1293,7 +1303,7 @@ export async function migratePlayRecord(
     await savePlayRecord(toSource, toId, record);
     return;
   }
-  record = keepDuanju(record, getCachedPlayRecordsSnapshotRaw()[fromKey]);
+  record = keepMarks(record, getCachedPlayRecordsSnapshotRaw()[fromKey]);
 
   if (STORAGE_TYPE !== 'localstorage') {
     wantedRecords.set(fromKey, toKey).set(toKey, record);

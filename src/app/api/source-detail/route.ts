@@ -6,7 +6,7 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
 import { getDetailFromApiV2 } from '@/lib/downstream';
 import { getProxyToken } from '@/lib/emby-token';
-import { hasFeaturePermission } from '@/lib/permissions';
+import { hasFeaturePermission, rejectAdultVideo } from '@/lib/permissions';
 import {
   createBaiduNetdiskSession,
   getBaiduNetdiskSession,
@@ -69,6 +69,7 @@ import {
 } from '@/lib/source-script';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import { parseTVBoxBridgeSourceValue } from '@/lib/tvbox-bridge.shared';
+import { isAdultType } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -162,7 +163,11 @@ export async function GET(request: NextRequest) {
         result: detailExecution.result,
       });
 
-      return NextResponse.json(normalized);
+      const hidden = await rejectAdultVideo(
+        authInfo.username,
+        normalized.type_name
+      );
+      return hidden ?? NextResponse.json(normalized);
     } catch (error) {
       return NextResponse.json(
         { error: (error as Error).message },
@@ -219,7 +224,11 @@ export async function GET(request: NextRequest) {
         normalized.episodes_titles = requested.episodes_titles;
       }
 
-      return NextResponse.json(normalized);
+      const hidden = await rejectAdultVideo(
+        authInfo.username,
+        normalized.type_name
+      );
+      return hidden ?? NextResponse.json(normalized);
     } catch (error) {
       return NextResponse.json(
         { error: (error as Error).message },
@@ -1277,12 +1286,21 @@ export async function GET(request: NextRequest) {
     }
 
     const result = await getDetailFromApiV2(apiSite, id);
+    const hidden = await rejectAdultVideo(authInfo.username, result.type_name);
+    if (hidden) return hidden;
 
     // 添加 proxyMode 到返回结果
     const resultWithProxy = {
       ...result,
       proxyMode: apiSite.proxyMode || false,
     };
+
+    // 不是每個人都看得到，不能留在瀏覽器或中間的快取
+    if (isAdultType(result.type_name)) {
+      return NextResponse.json(resultWithProxy, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    }
 
     const cacheTime = await getCacheTime();
 

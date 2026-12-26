@@ -30,7 +30,6 @@ export interface AdminConfig {
     DoubanProxy: string;
     DoubanImageProxyType: string;
     DoubanImageProxy: string;
-    DisableYellowFilter: boolean;
     FluidSearch: boolean;
     // 弹幕配置
     DanmakuSourceType?: 'builtin' | 'custom';

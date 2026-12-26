@@ -3253,7 +3253,6 @@ const SiteConfigComponent = ({
       DoubanImageProxyType:
         site.DoubanImageProxyType || 'cmliussss-cdn-tencent',
       DoubanImageProxy: site.DoubanImageProxy || '',
-      DisableYellowFilter: site.DisableYellowFilter || false,
       FluidSearch: site.FluidSearch !== false,
       DanmakuSourceType: site.DanmakuSourceType || 'custom',
       DanmakuApiBase: site.DanmakuApiBase || 'http://localhost:9321',

@@ -35,6 +35,8 @@ export interface FilmInfo extends Film {
   sourceName?: string;
   /** 搜尋時用的片名 */
   query?: string;
+  /** 成人影片。收藏要記下來，安全模式開著時才藏得起來 */
+  isAdult?: boolean;
   /** 好幾個來源合成一張時，排在最前面的那一個 */
   sample?: Pick<SearchResult, 'source' | 'id' | 'source_name'> &
     Partial<Pick<SearchResult, 'episodes' | 'vod_total'>>;
@@ -112,6 +114,7 @@ export const useFilmMine = (film: FilmInfo, fixed: Film = film) => {
             : ref.episodes || (movie ? 1 : 0),
         save_time: Date.now(),
         search_title: film.query || film.title,
+        is_adult: film.isAdult || undefined,
       });
       toast(`已收藏《${film.title}》`, {
         act: '看收藏',

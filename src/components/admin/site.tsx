@@ -295,21 +295,15 @@ function Searching({ site, set }: PartProps) {
           '找到一個就先顯示一個',
           '關掉會等全部來源找完才顯示。原名：流式搜尋'
         )}
-        <Sw
-          name='過濾成人內容'
-          sub='搜尋結果和動漫時刻表會拿掉成人影片。原名：禁用黃色過濾器'
-          checked={!site.DisableYellowFilter}
-          onChange={(on) => set({ DisableYellowFilter: !on })}
-        />
       </List>
       <div className='ui-aa-gap ui-aa-form'>
         {f.num('SearchDownstreamMaxPage', '每個來源最多找幾頁', {
           min: 1,
           hint: '越多結果越齊，也越慢',
         })}
-        {f.num('SiteInterfaceCacheTime', '搜尋結果保留幾秒', {
+        {f.num('SiteInterfaceCacheTime', '影片資料保留幾秒', {
           min: 1,
-          hint: '這段時間內再找同一部片，不用重連來源。原名：站點介面快取時間',
+          hint: '這段時間內再打開同一部片，不用重連來源。原名：站點介面快取時間',
         })}
       </div>
     </>

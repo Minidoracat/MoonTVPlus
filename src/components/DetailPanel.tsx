@@ -126,6 +126,7 @@ interface DetailPanelProps {
   /** 點某一集時要帶的來源和線路；沒給就用上面的 source、sourceId */
   target?: PlayTarget;
   isAnime?: boolean;
+  isAdult?: boolean;
   /** 還沒上映的片，片單上寫的上映日 */
   releaseDate?: string;
   /** 離開這一頁去播放之前 */
@@ -804,6 +805,7 @@ export default function DetailPanel({
   source,
   sourceName,
   sample,
+  isAdult,
   useDrawer,
   target,
   ...rest
@@ -828,6 +830,7 @@ export default function DetailPanel({
       sourceName,
       query,
       sample,
+      isAdult,
     }),
     [
       title,
@@ -844,6 +847,7 @@ export default function DetailPanel({
       sourceName,
       query,
       sample,
+      isAdult,
     ]
   );
   const videoKey = fixKey(film);

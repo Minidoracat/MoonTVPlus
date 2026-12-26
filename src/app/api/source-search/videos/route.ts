@@ -3,9 +3,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { API_CONFIG, getAvailableApiSites } from '@/lib/config';
 import { parseJsonLosslessIntegers } from '@/lib/json';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { fetchTVBoxSourceSearchPage } from '@/lib/source-search-tvbox.server';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { SearchResult } from '@/lib/types';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -17,6 +19,7 @@ interface CmsVideoItem {
   vod_year?: string;
   vod_play_from?: string;
   vod_play_url?: string;
+  type_name?: string;
 }
 
 interface CmsVideoResponse {
@@ -105,8 +108,13 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    const seesAdult = await canSeeAdultVideo(authInfo.username);
+    const list = videoData.list.filter((item) =>
+      isListed(item.type_name, seesAdult)
+    );
+
     // 转换为 SearchResult 格式
-    const results: SearchResult[] = videoData.list.map((item) => {
+    const results: SearchResult[] = list.map((item) => {
       const episodes: string[] = [];
       const episodes_titles: string[] = [];
 
@@ -133,6 +141,7 @@ export async function GET(request: NextRequest) {
         episodes_titles,
         source: targetSite.key,
         source_name: targetSite.name,
+        type_name: item.type_name,
       };
     });
 

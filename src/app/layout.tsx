@@ -87,8 +87,6 @@ export default async function RootLayout({
   let doubanImageProxyType =
     process.env.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE || 'cmliussss-cdn-tencent';
   let doubanImageProxy = process.env.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY || '';
-  let disableYellowFilter =
-    process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true';
   let fluidSearch = process.env.NEXT_PUBLIC_FLUID_SEARCH !== 'false';
   let enableComments = false;
   let danmakuAutoLoadDefault = true;
@@ -177,8 +175,12 @@ export default async function RootLayout({
     storageType === 'localstorage'
       ? await getUserFeatureAccess(localOwner)
       : await getUserFeatureAccess(null);
-  let mangaAdultView: MangaAdultView =
-    storageType === 'localstorage' ? await getMangaAdultView(localOwner) : 'none';
+  // 成人內容（漫畫和影片）看帳號；localstorage 模式沒有帳號，看環境變數
+  let adultView: MangaAdultView =
+    storageType === 'localstorage' &&
+    process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true'
+      ? 'shown'
+      : 'none';
   let customCategories = [] as {
     name: string;
     type: 'movie' | 'tv';
@@ -189,7 +191,7 @@ export default async function RootLayout({
     const authInfo = parseAuthInfo(cookieStore.get('auth')?.value);
     role = authInfo?.role ?? 'user';
     userFeatureAccess = await getUserFeatureAccess(authInfo?.username);
-    mangaAdultView = await getMangaAdultView(authInfo?.username);
+    adultView = await getMangaAdultView(authInfo?.username);
 
     const config = await getConfig();
     siteName = config.SiteConfig.SiteName;
@@ -202,7 +204,6 @@ export default async function RootLayout({
     doubanProxy = config.SiteConfig.DoubanProxy;
     doubanImageProxyType = config.SiteConfig.DoubanImageProxyType;
     doubanImageProxy = config.SiteConfig.DoubanImageProxy;
-    disableYellowFilter = config.SiteConfig.DisableYellowFilter;
     customCategories = config.CustomCategories.filter(
       (category) => !category.disabled
     ).map((category) => ({
@@ -350,7 +351,7 @@ export default async function RootLayout({
     DOUBAN_PROXY: doubanProxy,
     DOUBAN_IMAGE_PROXY_TYPE: doubanImageProxyType,
     DOUBAN_IMAGE_PROXY: doubanImageProxy,
-    DISABLE_YELLOW_FILTER: disableYellowFilter,
+    ADULT_VIEW: adultView,
     CUSTOM_CATEGORIES: customCategories,
     FLUID_SEARCH: fluidSearch,
     EnableComments: enableComments,
@@ -409,7 +410,6 @@ export default async function RootLayout({
     MUSIC_ENABLED: musicFeatureEnabled && userFeatureAccess.music,
     MUSIC_PROXY_ENABLED: musicProxyEnabled,
     SUWAYOMI_ENABLED: suwayomiEnabled && userFeatureAccess.manga,
-    MANGA_ADULT: suwayomiEnabled && userFeatureAccess.manga ? mangaAdultView : 'none',
     BOOKS_ENABLED: booksEnabled && userFeatureAccess.books,
     NETDISK_SEARCH_ENABLED: userFeatureAccess.netdisk_search,
     MAGNET_SEARCH_ENABLED: userFeatureAccess.magnet_search,

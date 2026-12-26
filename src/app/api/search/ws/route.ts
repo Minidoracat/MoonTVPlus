@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites, getConfig } from '@/lib/config';
 import { getProxyToken } from '@/lib/emby-token';
-import { hasFeaturePermission } from '@/lib/permissions';
+import { canSeeAdultVideo, hasFeaturePermission } from '@/lib/permissions';
 import {
   executeSavedSourceScript,
   listEnabledSourceScripts,
@@ -21,7 +21,7 @@ import {
   resolveTVBoxBridgeSites,
   runTVBoxBridgeSearch,
 } from '@/lib/tvbox-bridge.server';
-import { yellowWords } from '@/lib/yellow';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -52,10 +52,12 @@ export async function GET(request: NextRequest) {
   const apiSites = privateOnly
     ? []
     : await getAvailableApiSites(authInfo.username, specialOnly);
-  const [hasOpenListPermission, hasEmbyPermission] = await Promise.all([
-    hasFeaturePermission(authInfo.username, 'private_library'),
-    hasFeaturePermission(authInfo.username, 'emby'),
-  ]);
+  const [hasOpenListPermission, hasEmbyPermission, seesAdult] =
+    await Promise.all([
+      hasFeaturePermission(authInfo.username, 'private_library'),
+      hasFeaturePermission(authInfo.username, 'emby'),
+      canSeeAdultVideo(authInfo.username),
+    ]);
   // 特殊源入口（/under）只搜影视源：私人影库（OpenList/Emby）不参与搜索。
   // 否则 0 个特殊源时也会去搜私人影库，既串味又要白等 20s 超时。
   const canAccessOpenList = hasOpenListPermission && !specialOnly;
@@ -465,19 +467,12 @@ export async function GET(request: NextRequest) {
             // 添加安全检查，确保结果是数组
             const safeResults = Array.isArray(results) ? results : [];
 
-            // 过滤黄色内容
-            let filteredResults = safeResults;
-            if (!config.SiteConfig.DisableYellowFilter) {
-              filteredResults = safeResults.filter((result) => {
-                const typeName = result.type_name || '';
-                return !yellowWords.some((word: string) => typeName.includes(word));
-              });
-            }
-
-            filteredResults = filteredResults.map((result) => ({
-              ...result,
-              weight: result.weight ?? (weightMap.get(result.source) ?? 0),
-            }));
+            const filteredResults = safeResults
+              .filter((result) => isListed(result.type_name, seesAdult))
+              .map((result) => ({
+                ...result,
+                weight: result.weight ?? (weightMap.get(result.source) ?? 0),
+              }));
 
             // 发送该源的搜索结果；partial 表示该源还有后续批次，前端不计入完成数
             if (!streamClosed) {
@@ -570,13 +565,9 @@ export async function GET(request: NextRequest) {
             })
           );
 
-          let filteredResults = sourceResults.flat();
-          if (!config.SiteConfig.DisableYellowFilter) {
-            filteredResults = filteredResults.filter((result) => {
-              const typeName = result.type_name || '';
-              return !yellowWords.some((word: string) => typeName.includes(word));
-            });
-          }
+          const filteredResults = sourceResults
+            .flat()
+            .filter((result) => isListed(result.type_name, seesAdult));
 
           completedSources++;
 
@@ -629,19 +620,13 @@ export async function GET(request: NextRequest) {
                 sites: bridgeSites,
                 keyword: query,
                 onSource: ({ site, results, error }) => {
-                  let filteredResults = results;
-                  if (!config.SiteConfig.DisableYellowFilter) {
-                    filteredResults = filteredResults.filter((result) => {
-                      const typeName = result.type_name || '';
-                      return !yellowWords.some((word: string) =>
-                        typeName.includes(word)
-                      );
-                    });
-                  }
-                  filteredResults = filteredResults.map((result) => ({
-                    ...result,
-                    weight: result.weight ?? weightMap.get(result.source) ?? 0,
-                  }));
+                  const filteredResults = results
+                    .filter((result) => isListed(result.type_name, seesAdult))
+                    .map((result) => ({
+                      ...result,
+                      weight:
+                        result.weight ?? weightMap.get(result.source) ?? 0,
+                    }));
 
                   completedSources++;
 

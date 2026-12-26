@@ -26,6 +26,7 @@ import {
 } from '@/lib/ai-orchestrator';
 import { db } from '@/lib/db';
 import { callParallelSearch, createSearchContext, SearchContext } from '@/lib/parallel-search';
+import { hideAdultVideos } from '@/lib/permissions';
 import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 import {
   getTMDBTrendingContent,
@@ -564,7 +565,10 @@ async function dispatchTool(
     if (name === 'get_user_favorites') {
       const username = dataSources.username;
       if (!username) return { name, ok: false, text: '用户未登录，无法获取收藏。' };
-      const favorites = await db.getAllFavorites(username);
+      const favorites = await hideAdultVideos(
+        username,
+        await db.getAllFavorites(username)
+      );
       const items = Object.values(favorites)
         .sort((a, b) => (b.save_time ?? 0) - (a.save_time ?? 0))
         .slice(0, 20)
@@ -586,7 +590,10 @@ async function dispatchTool(
     if (name === 'get_user_recent') {
       const username = dataSources.username;
       if (!username) return { name, ok: false, text: '用户未登录，无法获取最近观看。' };
-      const records = await db.getAllPlayRecords(username);
+      const records = await hideAdultVideos(
+        username,
+        await db.getAllPlayRecords(username)
+      );
       const items = Object.values(records)
         .sort((a, b) => (b.save_time ?? 0) - (a.save_time ?? 0))
         .slice(0, 20)

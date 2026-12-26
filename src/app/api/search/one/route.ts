@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
+import { getAvailableApiSites } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import {
   executeSavedSourceScript,
   listEnabledSourceScripts,
   normalizeScriptSearchResults,
   normalizeScriptSources,
 } from '@/lib/source-script';
-import { yellowWords } from '@/lib/yellow';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -25,21 +26,13 @@ export async function GET(request: NextRequest) {
   const resourceId = searchParams.get('resourceId');
 
   if (!query || !resourceId) {
-    const cacheTime = await getCacheTime();
-    return NextResponse.json(
-      { result: null, error: '缺少必要参数: q 或 resourceId' },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Netlify-Vary': 'query',
-        },
-      }
-    );
+    return NextResponse.json({
+      result: null,
+      error: '缺少必要参数: q 或 resourceId',
+    });
   }
 
-  const config = await getConfig();
+  const seesAdult = await canSeeAdultVideo(authInfo.username);
   const apiSites = await getAvailableApiSites(authInfo.username);
 
   try {
@@ -74,15 +67,10 @@ export async function GET(request: NextRequest) {
         })
       );
 
-      let result = scriptResults.flat().filter((r) => r.title === query);
-      if (!config.SiteConfig.DisableYellowFilter) {
-        result = result.filter((item) => {
-          const typeName = item.type_name || '';
-          return !yellowWords.some((word: string) => typeName.includes(word));
-        });
-      }
+      const result = scriptResults
+        .flat()
+        .filter((r) => r.title === query && isListed(r.type_name, seesAdult));
 
-      const cacheTime = await getCacheTime();
       if (result.length === 0) {
         return NextResponse.json(
           {
@@ -95,14 +83,7 @@ export async function GET(request: NextRequest) {
 
       return NextResponse.json(
         { results: result },
-        {
-          headers: {
-            'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-            'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-            'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-            'Netlify-Vary': 'query',
-          },
-        }
+        { headers: { 'Cache-Control': 'private, no-store' } }
       );
     }
 
@@ -119,14 +100,9 @@ export async function GET(request: NextRequest) {
     }
 
     const results = await searchFromApi(targetSite, query);
-    let result = results.filter((r) => r.title === query);
-    if (!config.SiteConfig.DisableYellowFilter) {
-      result = result.filter((result) => {
-        const typeName = result.type_name || '';
-        return !yellowWords.some((word: string) => typeName.includes(word));
-      });
-    }
-    const cacheTime = await getCacheTime();
+    const result = results.filter(
+      (r) => r.title === query && isListed(r.type_name, seesAdult)
+    );
 
     if (result.length === 0) {
       return NextResponse.json(
@@ -139,14 +115,7 @@ export async function GET(request: NextRequest) {
     } else {
       return NextResponse.json(
         { results: result },
-        {
-          headers: {
-            'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-            'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-            'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-            'Netlify-Vary': 'query',
-          },
-        }
+        { headers: { 'Cache-Control': 'private, no-store' } }
       );
     }
   } catch (error) {

@@ -108,6 +108,7 @@ export default function RecordMenu({
         save_time: Date.now(),
         search_title: search_title ?? '',
         origin: record.origin,
+        is_adult: record.is_adult,
       });
       toast('已加入收藏');
     } catch {
@@ -215,6 +216,7 @@ export default function RecordMenu({
             source={source}
             sourceId={id}
             sourceName={record.source_name}
+            isAdult={record.is_adult}
             onPlay={() => goPlay(router, href)}
             playLabel='接著播'
           />

@@ -61,7 +61,6 @@ export async function POST(request: NextRequest) {
       DoubanProxy,
       DoubanImageProxyType,
       DoubanImageProxy,
-      DisableYellowFilter,
       FluidSearch,
       DanmakuSourceType,
       DanmakuApiBase,
@@ -129,7 +128,6 @@ export async function POST(request: NextRequest) {
       DoubanProxy: string;
       DoubanImageProxyType: string;
       DoubanImageProxy: string;
-      DisableYellowFilter: boolean;
       FluidSearch: boolean;
       DanmakuSourceType?: 'builtin' | 'custom';
       DanmakuApiBase: string;
@@ -205,7 +203,6 @@ export async function POST(request: NextRequest) {
       typeof DoubanProxy !== 'string' ||
       typeof DoubanImageProxyType !== 'string' ||
       typeof DoubanImageProxy !== 'string' ||
-      typeof DisableYellowFilter !== 'boolean' ||
       typeof FluidSearch !== 'boolean' ||
       (DanmakuSourceType !== undefined &&
         DanmakuSourceType !== 'builtin' &&
@@ -322,7 +319,6 @@ export async function POST(request: NextRequest) {
       DoubanProxy: normalizeApiBaseUrl(DoubanProxy),
       DoubanImageProxyType,
       DoubanImageProxy: normalizeApiBaseUrl(DoubanImageProxy),
-      DisableYellowFilter,
       FluidSearch,
       DanmakuSourceType,
       DanmakuApiBase: normalizeApiBaseUrl(DanmakuApiBase),

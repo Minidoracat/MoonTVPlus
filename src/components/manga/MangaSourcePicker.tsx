@@ -57,7 +57,7 @@ export default function MangaSourcePicker({
         <List>
           <Sw
             name='安全模式'
-            sub='旁邊有人時打開，先藏起成人漫畫'
+            sub='旁邊有人時打開，先藏起成人漫畫和影片'
             checked={adultView === 'hidden'}
             disabled={busy}
             onChange={change}

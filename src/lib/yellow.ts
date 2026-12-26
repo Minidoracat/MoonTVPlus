@@ -27,3 +27,14 @@ export const yellowWords = [
   '伦理',
   '日本伦理',
 ];
+
+/** 名單裡的電影解說只是順便濾掉的雜項，不是成人內容 */
+const RECAP = '电影解说';
+
+/** 來源寫的分類是不是成人內容 */
+export const isAdultType = (typeName?: string) =>
+  yellowWords.some((word) => word !== RECAP && typeName?.includes(word));
+
+/** 搜尋和分類清單列不列：電影解說誰都不列，成人內容看帳號 */
+export const isListed = (typeName: string | undefined, seesAdult: boolean) =>
+  !typeName?.includes(RECAP) && (seesAdult || !isAdultType(typeName));

@@ -3,6 +3,8 @@ interface Window {
   RUNTIME_CONFIG?: {
     EnableComments?: boolean;
     RecommendationDataSource?: string;
+    /** 這個帳號看不看得到成人內容，見 src/lib/manga.types.ts 的 MangaAdultView */
+    ADULT_VIEW?: string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     [key: string]: any;
   };

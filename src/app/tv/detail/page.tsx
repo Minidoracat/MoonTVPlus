@@ -32,6 +32,7 @@ import {
   isTVBoxBridgeSource,
 } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
+import { isAdultType } from '@/lib/yellow';
 import { useFavorites, usePlayRecords } from '@/hooks/useMine';
 
 import { loadTVDetail } from '@/components/tv/loadDetail';
@@ -299,6 +300,7 @@ function TVDetail() {
           save_time: Date.now(),
           search_title: asked.searchQuery || title,
           vod_remarks: current.vod_remarks,
+          is_adult: isAdultType(current.type_name) || undefined,
         });
       }
     } catch {

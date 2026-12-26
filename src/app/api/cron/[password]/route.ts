@@ -32,7 +32,7 @@ import {
 } from '@/lib/manga.types';
 import { refreshNetflixTop10 } from '@/lib/netflix-top10';
 import { startOpenListRefresh } from '@/lib/openlist-refresh';
-import { getMangaAdultView } from '@/lib/permissions';
+import { getMangaAdultView, hideAdultVideos } from '@/lib/permissions';
 import {
   getSuwayomiConfig,
   loginWithSimpleAuth,
@@ -516,6 +516,7 @@ async function refreshRecordAndFavorites() {
                 new_episodes: updatedNewEpisodes > 0 ? updatedNewEpisodes : undefined,
                 is_anime: record.is_anime,
                 is_duanju: record.is_duanju,
+                is_adult: record.is_adult,
                 line: record.line,
               });
               console.log(
@@ -537,7 +538,11 @@ async function refreshRecordAndFavorites() {
 
       // 收藏
       try {
-        let favorites = await db.getAllFavorites(user);
+        // 沒開放或開著安全模式的人，成人影片的收藏整個略過：不查集數、不發通知也不寄信
+        let favorites = await hideAdultVideos(
+          user,
+          await db.getAllFavorites(user)
+        );
         favorites = Object.fromEntries(
           Object.entries(favorites).filter(
             // 只有資料站編號的收藏沒有來源可以查集數
@@ -618,6 +623,7 @@ async function refreshRecordAndFavorites() {
                   title: fav.title,
                   old_episodes: fav.total_episodes,
                   new_episodes: favEpisodeCount,
+                  is_adult: fav.is_adult,
                 },
               };
 

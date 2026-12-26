@@ -3,7 +3,7 @@
  */
 
 /**
- * 成人漫畫源的檢視狀態。預設要看不到：沒有欄位的舊使用者、被封禁、DB 故障一律 none，
+ * 成人內容的檢視狀態，漫畫和影片同一個。預設要看不到：沒有欄位的舊使用者、被封禁、DB 故障一律 none，
  * 只有站長與被管理員逐一開放的人是 shown，開了安全模式的是 hidden。
  */
 jest.mock('@/lib/db', () => ({
@@ -13,28 +13,76 @@ jest.mock('@/lib/config', () => ({
   getConfig: jest.fn(),
 }));
 // permissions.ts 頂層 import next/server；jest 的 node 環境沒有 Request，這裡只需要 NextResponse
-jest.mock('next/server', () => ({ NextResponse: { json: jest.fn() } }));
+jest.mock('next/server', () => ({
+  NextResponse: { json: (body: object, init: object) => ({ body, ...init }) },
+}));
 
 import { db } from '@/lib/db';
-import { getMangaAdultView } from '@/lib/permissions';
+import {
+  canSeeAdultVideo,
+  getMangaAdultView,
+  hideAdultVideos,
+  rejectAdultVideo,
+} from '@/lib/permissions';
+import { isListed } from '@/lib/yellow';
 
 const getUserInfoV2 = db.getUserInfoV2 as jest.Mock;
+const originalEnv = { ...process.env };
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  process.env.USERNAME = 'owner';
+  process.env.NEXT_PUBLIC_STORAGE_TYPE = 'redis';
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  process.env = { ...originalEnv };
+  jest.restoreAllMocks();
+});
+
+describe('成人影片', () => {
+  const allowed = { role: 'user', banned: false, mangaAdult: true };
+  const saved: Record<string, { title: string; is_adult?: boolean }> = {
+    a: { title: '繁花' },
+    b: { title: '乙', is_adult: true },
+  };
+
+  it('詳情帶著播放網址：沒開放和開著安全模式的都不給，站長直接給', async () => {
+    getUserInfoV2.mockResolvedValue({ role: 'admin', banned: false });
+    expect(await rejectAdultVideo('bob', '伦理片')).toMatchObject({
+      status: 403,
+      body: { code: 'adult' },
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+    expect(await rejectAdultVideo('owner', '伦理片')).toBeNull();
+    getUserInfoV2.mockResolvedValue({ ...allowed, mangaSafeMode: true });
+    expect(await rejectAdultVideo('alice', '伦理片')).not.toBeNull();
+  });
+
+  it('不是成人分類的不查帳號；電影解說只是不列，不算成人', async () => {
+    expect(await rejectAdultVideo('bob', '动漫')).toBeNull();
+    expect(await rejectAdultVideo('bob', '电影解说')).toBeNull();
+    expect(getUserInfoV2).not.toHaveBeenCalled();
+    expect(isListed('电影解说', true)).toBe(false);
+  });
+
+  it('紀錄和收藏開著安全模式時藏起來，關掉就原樣回來', async () => {
+    getUserInfoV2.mockResolvedValue({ ...allowed, mangaSafeMode: true });
+    expect(await hideAdultVideos('alice', saved)).toEqual({ a: saved.a });
+    getUserInfoV2.mockResolvedValue(allowed);
+    expect(await hideAdultVideos('alice', saved)).toEqual(saved);
+  });
+
+  it('沒有帳號資料的 localstorage 模式看環境變數', async () => {
+    process.env.NEXT_PUBLIC_STORAGE_TYPE = 'localstorage';
+    expect(await canSeeAdultVideo('owner')).toBe(false);
+    process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER = 'true';
+    expect(await canSeeAdultVideo('owner')).toBe(true);
+  });
+});
 
 describe('getMangaAdultView', () => {
-  const originalEnv = { ...process.env };
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    process.env.USERNAME = 'owner';
-    process.env.NEXT_PUBLIC_STORAGE_TYPE = 'redis';
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
-  });
-
-  afterEach(() => {
-    process.env = { ...originalEnv };
-    jest.restoreAllMocks();
-  });
-
   it('站長沒有開放欄位也看得到', async () => {
     getUserInfoV2.mockResolvedValue({ role: 'owner', banned: false });
     expect(await getMangaAdultView('owner')).toBe('shown');

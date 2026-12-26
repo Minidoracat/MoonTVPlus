@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { API_CONFIG, getAvailableApiSites, getConfig } from '@/lib/config';
+import { API_CONFIG, getAvailableApiSites } from '@/lib/config';
 import { parseJsonLosslessIntegers } from '@/lib/json';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { fetchTVBoxSourceSearchPage } from '@/lib/source-search-tvbox.server';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
-import { yellowWords } from '@/lib/yellow';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -51,7 +52,6 @@ export async function GET(request: NextRequest) {
       }
       return NextResponse.json({ categories: data.categories });
     }
-    const config = await getConfig();
     const apiSites = await getAvailableApiSites(authInfo.username, specialOnly);
     const targetSite = apiSites.find((site) => site.key === sourceKey);
 
@@ -83,22 +83,23 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // 应用黄色过滤器规则
-    let filteredCategories = classData.class;
-    if (!config.SiteConfig.DisableYellowFilter) {
-      filteredCategories = classData.class.filter((item) => {
-        const typeName = item.type_name || '';
-        return !yellowWords.some((word: string) => typeName.includes(word));
-      });
-    }
+    const seesAdult = await canSeeAdultVideo(authInfo.username);
+    const hidden = new Set(
+      classData.class
+        .filter((item) => !isListed(item.type_name, seesAdult))
+        .map((item) => item.type_id.toString())
+    );
 
     return NextResponse.json({
-      categories: filteredCategories.map((item) => ({
-        id: item.type_id.toString(),
-        name: item.type_name,
-        // 一级分类 type_pid 为 0，二级分类指向父分类 id
-        pid: (item.type_pid ?? 0).toString(),
-      })),
+      categories: classData.class
+        .map((item) => ({
+          id: item.type_id.toString(),
+          name: item.type_name,
+          // 一级分类 type_pid 为 0，二级分类指向父分类 id
+          pid: (item.type_pid ?? 0).toString(),
+        }))
+        // 上一層不列的，底下名稱看不出來的那些也不列
+        .filter((item) => !hidden.has(item.id) && !hidden.has(item.pid)),
     });
   } catch (error) {
     console.error('Failed to get categories:', error);

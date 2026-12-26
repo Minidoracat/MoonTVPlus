@@ -34,6 +34,8 @@ export interface PlayRecord {
   /** 是否短剧（短剧竖屏页写入；普通播放页按 CMS type_name/class 判断）。
       继续观看据此改用 /duanju/play 进去。 */
   is_duanju?: boolean;
+  /** 來源的分類是成人內容。沒開放或開著安全模式的人看不到這一筆 */
+  is_adult?: boolean;
   /** 线路（仅 tvbox 这类多线路源写入）：下次播放同一视频从这条线路续播 */
   line?: string;
 }
@@ -51,6 +53,8 @@ export interface Favorite {
   is_completed?: boolean; // 是否已完结
   is_invalid?: boolean; // 源站标题完全变更后失效，重新收藏时恢复
   vod_remarks?: string; // 视频备注信息
+  /** 同 PlayRecord.is_adult */
+  is_adult?: boolean;
 }
 
 // 存储接口
@@ -245,8 +249,8 @@ export interface IStorage {
     last_movie_request_time?: number;
     email?: string; // 用户邮箱
     emailNotifications?: boolean; // 是否接收邮件通知
-    mangaAdult?: boolean; // 管理員授權可見成人漫畫源
-    mangaSafeMode?: boolean; // 漫畫安全模式（隱藏成人源）
+    mangaAdult?: boolean; // 管理員開放成人內容（漫畫和影片）
+    mangaSafeMode?: boolean; // 安全模式：成人漫畫和影片都藏起來
   } | null>;
 
   // 用户邮箱相关

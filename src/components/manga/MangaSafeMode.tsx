@@ -11,10 +11,7 @@ import {
 } from 'react';
 
 import type { MangaAdultView } from '@/lib/manga.types';
-import {
-  MANGA_BROWSE_STATE_KEY,
-  MANGA_SEARCH_STATE_KEY,
-} from '@/lib/manga-browse-state';
+import { saveSafeMode } from '@/lib/safe-mode.client';
 
 import { type BtnProps, Btn, confirmBox, Note, toast } from '@/components/ui';
 
@@ -61,16 +58,9 @@ export function MangaAdultViewProvider({
   );
 }
 
-/** 存到帳號後整頁重新載入；列表與搜尋的暫存結果可能含被藏的漫畫，一起清掉 */
+/** 存到帳號後整頁重新載入 */
 async function setSafeMode(enabled: boolean) {
-  const response = await fetch('/api/manga/safe-mode', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  sessionStorage.removeItem(MANGA_BROWSE_STATE_KEY);
-  sessionStorage.removeItem(MANGA_SEARCH_STATE_KEY);
+  await saveSafeMode(enabled);
   sessionStorage.setItem(
     RESULT_KEY,
     enabled ? '安全模式打開了' : '安全模式關了'
@@ -88,7 +78,7 @@ export function useSafeModeSwitch() {
     } else if (
       !(await confirmBox({
         title: '關閉安全模式？',
-        text: '成人來源的漫畫會重新出現在推薦、搜尋、書架和紀錄裡。',
+        text: '成人來源的漫畫會重新出現在推薦、搜尋、書架和紀錄裡，成人影片也是。',
         yes: '關閉安全模式',
       }))
     ) {

@@ -31,6 +31,7 @@ import {
   convertDanmakuText,
   loadTraditionalToSimplifiedConverter,
 } from '@/lib/danmaku/traditional-to-simplified';
+import { viewerKey } from '@/lib/safe-mode.client';
 import {
   appendSpecialSourceParam,
   SPECIAL_SOURCE_PATH,
@@ -217,7 +218,7 @@ function SourceSearch() {
   // 沒有 q 是逛分類；有 q 是在這個來源裡找，空的就是剛打開、還沒輸入
   const urlKeyword = searchParams.get('q');
   const isAdmin = useSite().features.admin;
-  const snapshotStorageKey = `${SOURCE_SEARCH_STATE_KEY}${
+  const snapshotStorageKey = `${SOURCE_SEARCH_STATE_KEY}_${viewerKey()}${
     isSpecialVersion ? '_special' : ''
   }`;
   const [sourceType, setSourceType] = useState<SourceType>(

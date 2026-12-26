@@ -126,6 +126,7 @@ export default function ContinueWatching({
                     line={record.line}
                     isDuanju={record.is_duanju}
                     isAnime={record.is_anime}
+                    isAdult={record.is_adult}
                   />
                 );
               })}
@@ -149,6 +150,7 @@ export default function ContinueWatching({
             source={now.target.source}
             sourceId={now.target.id}
             sourceName={now.record.source_name}
+            isAdult={now.record.is_adult}
             onPlay={() => goPlay(router, now.href)}
             playLabel='接著播'
           />

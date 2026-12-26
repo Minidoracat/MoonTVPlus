@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { splitKey } from '@/lib/film';
+import { hideAdultVideos } from '@/lib/permissions';
 import { PlayRecord } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -46,7 +47,10 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const records = await db.getAllPlayRecords(authInfo.username);
+    const records = await hideAdultVideos(
+      authInfo.username,
+      await db.getAllPlayRecords(authInfo.username)
+    );
     return NextResponse.json(records, { status: 200 });
   } catch (err) {
     console.error('获取播放记录失败', err);
@@ -197,7 +201,10 @@ export async function DELETE(request: NextRequest) {
     } else {
       // 未提供 key，则清空全部播放记录
       // 目前 DbManager 没有对应方法，这里直接遍历删除
-      const all = await db.getAllPlayRecords(username);
+      const all = await hideAdultVideos(
+        username,
+        await db.getAllPlayRecords(username)
+      );
       await Promise.all(
         Object.keys(all).map(async (k) => {
           const { source, id } = splitKey(k);

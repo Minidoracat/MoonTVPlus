@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import {
   executeSavedSourceScript,
   normalizeScriptRecommendResults,
   normalizeScriptSources,
 } from '@/lib/source-script';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -43,20 +45,26 @@ export async function GET(request: NextRequest) {
       payload: { page },
     });
 
+    const seesAdult = await canSeeAdultVideo(authInfo.username);
     const results = normalizeScriptRecommendResults({
       scriptKey: sourceKey,
       scriptName: execution.meta?.name || sourceKey,
       result: execution.result,
       sources,
       defaultSourceId: sources[0]?.id || 'default',
-    });
+    }).filter((item: { type_name: string }) =>
+      isListed(item.type_name, seesAdult)
+    );
 
-    return NextResponse.json({
-      results,
-      page: Number(execution.result?.page || page),
-      pageCount: Number(execution.result?.pageCount || 1),
-      total: Number(execution.result?.total || results.length),
-    });
+    return NextResponse.json(
+      {
+        results,
+        page: Number(execution.result?.page || page),
+        pageCount: Number(execution.result?.pageCount || 1),
+        total: Number(execution.result?.total || results.length),
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message || '获取高级推荐失败' },

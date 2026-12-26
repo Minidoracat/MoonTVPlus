@@ -33,53 +33,66 @@ const askNames = async (title: string, year: string): Promise<string[]> => {
   return response.ok ? (await response.json()).names : [];
 };
 
+interface Asked {
+  title: string;
+  year?: string | null;
+  /** 第一次搜到的。伺服器會順便問別的譯名，要的那部常常已經在裡面，只是名字對不上 */
+  first: SearchResult[];
+  /** 片型對不對：同一年可能有同名的電影和劇集 */
+  fits: (item: SearchResult) => boolean;
+}
+
 interface FoundAgain {
   /** 同一部，可以直接播：片名或它別的名字整個一樣，又寫明同一年 */
   same: SearchResult[];
-  /** 這次搜到的全部，拿去挑「名字很像」的 */
+  /** 兩次搜到的全部，拿去挑「名字很像」的 */
   found: SearchResult[];
   /** 這部片別的中文名 */
   names: string[];
+  /** 用來源寫的那個名字再問一次的結果。一開始常只有一兩個來源，補齊了才有得換 */
+  more: Promise<SearchResult[]>;
 }
 
 /**
- * 每個來源都問過、沒有同名的，換個寫法再找一次：
+ * 每個來源都問過、沒有同名的，拿別的譯名再對一次；還是沒有才換個寫法重找：
  * 先問片名裡最好認的那一段，再一個一個問這部片別的名字，找到就停。
  */
 export const searchAgain = async (
-  { title, year }: { title: string; year?: string | null },
+  { title, year, first, fits }: Asked,
   search: (query: string) => Promise<SearchResult[]>
 ): Promise<FoundAgain> => {
   if (!title || !year || !/^\d{4}$/.test(year)) {
-    return { same: [], found: [], names: [] };
+    return { same: [], found: first, names: [], more: Promise.resolve([]) };
   }
-  const found: SearchResult[] = [];
+  const found = new Map<string, SearchResult>();
+  const keep = (items: SearchResult[]) =>
+    items.forEach((item) => {
+      const key = `${item.source}+${item.id}`;
+      if (!found.has(key)) found.set(key, item);
+    });
+  keep(first);
   let names: string[] = [];
   let timeUp = false;
   const asked = new Set([title.trim()]);
 
   const same = () => {
     const keys = new Set([title, ...names].map(seasonKey));
-    return found.filter(
-      (item) => item.year === year && keys.has(seasonKey(item.title))
+    return Array.from(found.values()).filter(
+      (item) =>
+        item.year === year && keys.has(seasonKey(item.title)) && fits(item)
     );
   };
   const ask = async (query: string) => {
     if (!query || asked.has(query)) return;
     asked.add(query);
     // 這次沒問到就算了，還有別的名字可以問
-    found.push(...(await search(query).catch(() => [])));
+    keep(await search(query).catch(() => []));
   };
+  const main = ask(mainPart(title));
   const run = async () => {
-    await Promise.all([
-      ask(mainPart(title)),
-      askNames(title, year).then(
-        (list) => {
-          names = list;
-        },
-        () => undefined
-      ),
-    ]);
+    names = await askNames(title, year).catch(() => []);
+    if (same().length) return;
+    await main;
     for (const name of names) {
       // 別的名字最多問三個，問太多會被來源擋
       if (timeUp || asked.size > 4 || same().length) return;
@@ -96,5 +109,13 @@ export const searchAgain = async (
   ]);
   window.clearTimeout(timer);
   timeUp = true;
-  return { same: same(), found: found.slice(), names };
+  const list = same();
+  return {
+    same: list,
+    found: Array.from(found.values()),
+    names,
+    more: list.length
+      ? Promise.all([main, ask(mainPart(list[0].title))]).then(same)
+      : Promise.resolve([]),
+  };
 };

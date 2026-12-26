@@ -112,7 +112,7 @@ it('每個來源都沒有同名的，用別的譯名找到就播；片型不同�
     onFound,
     new AbortController().signal
   );
-  expect(onFound).toHaveBeenCalledWith([renamed], false);
+  expect(onFound).toHaveBeenLastCalledWith([renamed], false);
 });
 
 it('別的來源也沒有時，等到原本的來源回話才算找不到', async () => {

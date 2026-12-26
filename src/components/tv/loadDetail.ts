@@ -120,19 +120,23 @@ export const loadTVDetail = async (
   if (show({ ...asked, year: null })) return;
   // 每個來源都沒有同名的，換別的譯名再找一次
   if (!source && asked.title) {
-    const { same } = await searchAgain(
-      { title: asked.title, year: asked.year },
+    const { same, more } = await searchAgain(
+      {
+        title: asked.title,
+        year: asked.year,
+        first: list,
+        fits: (item) => {
+          const type = inferTVSearchType(item);
+          return !asked.stype || !type || type === asked.stype;
+        },
+      },
       fetchSearchResults
     );
     if (signal.aborted) return;
-    const sources = uniqueTVSearchSources(
-      same.filter((item) => {
-        const type = inferTVSearchType(item);
-        return !asked.stype || !type || type === asked.stype;
-      })
-    );
-    if (sources.length) {
-      onFound(sources, false);
+    if (same.length) {
+      onFound(uniqueTVSearchSources(same), false);
+      const all = await more;
+      if (!signal.aborted) onFound(uniqueTVSearchSources(all), false);
       return;
     }
   }

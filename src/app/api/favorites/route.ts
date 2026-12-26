@@ -63,7 +63,9 @@ export async function GET(request: NextRequest) {
         );
       }
       const fav = await db.getFavorite(authInfo.username, source, id);
-      return NextResponse.json(fav, { status: 200 });
+      const shown =
+        fav && (await hideAdultVideos(authInfo.username, { [key]: fav }))[key];
+      return NextResponse.json(shown ?? null, { status: 200 });
     }
 
     // 查询全部收藏

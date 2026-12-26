@@ -440,6 +440,7 @@ function FavoriteCard({
       year={favorite.year}
       type={film.type}
       query={favorite.search_title}
+      isAdult={favorite.is_adult}
       source_name={favorite.source_name}
       episodes={total}
       currentEpisode={record?.index}

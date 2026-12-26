@@ -44,6 +44,7 @@ import {
   SPECIAL_SOURCE_PATH,
 } from '@/lib/special-source.client';
 import { SearchResult } from '@/lib/types';
+import { isAdultType } from '@/lib/yellow';
 import { usePlayRecords } from '@/hooks/useMine';
 
 import AcgSearch from '@/components/AcgSearch';
@@ -121,6 +122,7 @@ type HitDetail = Pick<
   | 'doubanId'
   | 'type'
   | 'isAnime'
+  | 'isAdult'
   | 'year'
   | 'episodes'
   | 'cmsData'
@@ -1095,6 +1097,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const isAnime = group.some((one) =>
       isAnimeCategoryText(one.type_name || one.class)
     );
+    const isAdult = group.some((one) => isAdultType(one.type_name));
     const year = item.year === 'unknown' ? undefined : item.year;
     // 有些來源沒有簡介時會寫「暂无简介，敬请期待」
     const desc = group.find(
@@ -1129,6 +1132,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
           query={query}
           type={type}
           isAnime={isAnime}
+          isAdult={isAdult}
           typeName={item.type_name || item.class}
           onBeforeNavigate={savePartialCacheForPlayback}
         />
@@ -1183,6 +1187,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             doubanId: douban_id,
             type,
             isAnime,
+            isAdult,
             year,
             episodes,
             cmsData,

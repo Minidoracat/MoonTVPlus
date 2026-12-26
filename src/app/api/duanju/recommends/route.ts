@@ -7,6 +7,7 @@ import { getDuanjuSources } from '@/lib/duanju';
 import { parseJsonLosslessIntegers } from '@/lib/json';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -204,9 +205,11 @@ export async function GET() {
       };
     });
 
-    // 过滤掉集数为 0 的结果，并限制返回数量
+    // 过滤掉集数为 0 的结果，并限制返回数量。這份是大家共用的，成人內容一律不放
     const filteredVideos = videos
-      .filter((video) => video.episodes.length > 0)
+      .filter(
+        (video) => video.episodes.length > 0 && isListed(video.type_name, false)
+      )
       .slice(0, 20);
 
     console.log(`返回 ${filteredVideos.length} 个短剧视频`);

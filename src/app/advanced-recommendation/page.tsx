@@ -102,6 +102,7 @@ function Picks() {
             }
             douban_id={film.douban_id}
             tmdb_id={film.tmdb_id}
+            typeName={film.type_name}
             from='source-search'
           />
         ))}

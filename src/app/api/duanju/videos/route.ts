@@ -2,11 +2,14 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { API_CONFIG, getCacheTime } from '@/lib/config';
+import { getAuthInfoFromCookie } from '@/lib/auth';
+import { API_CONFIG } from '@/lib/config';
 import { getDuanjuSources } from '@/lib/duanju';
 import { parseJsonLosslessIntegers } from '@/lib/json';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
+import { isListed } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
@@ -100,7 +103,14 @@ export async function GET(request: NextRequest) {
       await response.text()
     );
 
-    const results: SearchResult[] = (videoData.list || []).map((item) => {
+    // 分類編號是網址給的，不一定是短劇
+    const seesAdult = await canSeeAdultVideo(
+      getAuthInfoFromCookie(request)?.username
+    );
+    const listed = (videoData.list || []).filter((item) =>
+      isListed(item.type_name, seesAdult)
+    );
+    const results: SearchResult[] = listed.map((item) => {
       const { episodes, episodesTitles } = parseEpisodes(item);
 
       return {
@@ -120,7 +130,6 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       {
         code: 200,
@@ -130,11 +139,7 @@ export async function GET(request: NextRequest) {
         page: videoData.page || page,
         pageCount: videoData.pagecount || (results.length > 0 ? page + 1 : page),
       },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        },
-      }
+      { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (error) {
     console.error('获取短剧列表失败:', error);

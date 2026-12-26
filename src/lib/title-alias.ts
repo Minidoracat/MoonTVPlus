@@ -474,11 +474,11 @@ export async function resolveTitleAliases(
   }
 }
 
-/** 資料站上的一部片。正式的片名不管長短都認；別名太短的，同一年很可能有別部也這樣叫 */
-interface KnownFilm {
-  official: string[];
-  aliases: string[];
-}
+/** 兩三個字的別名，同一年很可能有別部也這樣叫，不用。正式的片名不管長短都認 */
+const isClearAlias = (name: string) => {
+  const count = (name.match(/[一-鿿]/g) ?? []).length;
+  return count === 0 || count > 3;
+};
 
 interface BangumiSubject {
   name: string;
@@ -486,10 +486,11 @@ interface BangumiSubject {
   infobox?: { key: string; value: string | { v?: string }[] }[];
 }
 
+/** 資料站上同一年的片，一部片一組名字 */
 async function filmsOnBangumi(
   title: string,
   year: number
-): Promise<KnownFilm[]> {
+): Promise<string[][]> {
   const { SiteConfig } = await getConfig();
   const response = await fetchBangumiFromServer(
     '/v0/search/subjects?limit=20',
@@ -507,20 +508,22 @@ async function filmsOnBangumi(
   );
   if (!response.ok) throw new Error(`Bangumi HTTP ${response.status}`);
   const { data } = (await response.json()) as { data?: BangumiSubject[] };
-  return (data ?? []).map(({ name, name_cn = '', infobox }) => ({
-    official: [name_cn, name],
-    aliases: (infobox ?? [])
+  return (data ?? []).map(({ name, name_cn = '', infobox }) => [
+    name_cn,
+    name,
+    ...(infobox ?? [])
       .filter(({ key }) => key === '别名')
       .flatMap(({ value }) =>
         typeof value === 'string' ? value : value.map(({ v = '' }) => v)
-      ),
-  }));
+      )
+      .filter(isClearAlias),
+  ]);
 }
 
 async function filmsOnDouban(
   title: string,
   year: number
-): Promise<KnownFilm[]> {
+): Promise<string[][]> {
   const suggests = await fetchDoubanData<DoubanSuggestItem[]>(
     `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(title)}`
   );
@@ -532,10 +535,10 @@ async function filmsOnDouban(
         const detail = await fetchDoubanData<DoubanSubjectDetail>(
           `https://m.douban.com/rexxar/api/v2/subject/${item.id}`
         );
-        return {
-          official: [detail.title || item.title],
-          aliases: (detail.aka ?? []).map(cleanAliasName),
-        };
+        return [
+          detail.title || item.title,
+          ...(detail.aka ?? []).map(cleanAliasName).filter(isClearAlias),
+        ];
       })
   );
 }
@@ -556,12 +559,12 @@ export async function findOtherNames(
   const cc = await getScriptConverters();
   const simplify = (name: string) => (cc ? cc.t2s(name) : name);
   // AniList 會在片名後面寫年份：「ドラえもん (2005)」
-  const asked = title.replace(/\s*[（(]\d{4}[)）]\s*$/, '');
+  const asked = title.replace(new RegExp(`\\s*[（(]${year}[)）]\\s*$`), '');
   const key = seasonKey(simplify(asked));
   let missed = false;
   const found = await Promise.all(
     [filmsOnBangumi, filmsOnDouban].map(async (filmsOn) => {
-      const films = await withFallbackTimeout<KnownFilm[] | null>(
+      const films = await withFallbackTimeout<string[][] | null>(
         filmsOn(asked, year),
         NAMES_TIMEOUT,
         null
@@ -570,18 +573,10 @@ export async function findOtherNames(
         missed = true;
         return [];
       }
-      const [film, ...more] = films.filter(({ official, aliases }) =>
-        [...official, ...aliases].some(
-          (name) => seasonKey(simplify(name)) === key
-        )
+      const [film, ...more] = films.filter((names) =>
+        names.some((name) => seasonKey(simplify(name)) === key)
       );
-      if (!film || more.length) return [];
-      return [
-        ...film.official,
-        ...film.aliases.filter(
-          (name) => (name.match(/[一-鿿]/g) ?? []).length > 3
-        ),
-      ];
+      return film && !more.length ? film : [];
     })
   );
 

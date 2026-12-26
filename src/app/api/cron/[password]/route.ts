@@ -32,7 +32,11 @@ import {
 } from '@/lib/manga.types';
 import { refreshNetflixTop10 } from '@/lib/netflix-top10';
 import { startOpenListRefresh } from '@/lib/openlist-refresh';
-import { getMangaAdultView, hideAdultVideos } from '@/lib/permissions';
+import {
+  canSeeAdultVideo,
+  getMangaAdultView,
+  hideAdultVideos,
+} from '@/lib/permissions';
 import {
   getSuwayomiConfig,
   loginWithSimpleAuth,
@@ -41,6 +45,7 @@ import {
 } from '@/lib/suwayomi.client';
 import { SearchResult } from '@/lib/types';
 import { syncTVBoxLiveSources } from '@/lib/tvbox-live.server';
+import { isAdultType } from '@/lib/yellow';
 
 import { hideAdultRecords } from '../../manga/_utils';
 
@@ -493,7 +498,13 @@ async function refreshRecordAndFavorites() {
             }
 
             const episodeCount = detail.episodes?.length || 0;
-            if (episodeCount > 0 && episodeCount !== record.total_episodes) {
+            // 以前沒記是不是成人影片的，趁這次補上，開安全模式才藏得起來
+            const newlyAdult =
+              !record.is_adult && isAdultType(detail.type_name);
+            if (
+              newlyAdult ||
+              (episodeCount > 0 && episodeCount !== record.total_episodes)
+            ) {
               // 计算新增的剧集数量
               const newEpisodesCount = episodeCount > record.total_episodes
                 ? episodeCount - record.total_episodes
@@ -507,7 +518,7 @@ async function refreshRecordAndFavorites() {
                 source_name: record.source_name,
                 cover: detail.poster || record.cover,
                 index: record.index,
-                total_episodes: episodeCount,
+                total_episodes: episodeCount || record.total_episodes,
                 play_time: record.play_time,
                 year: detail.year || record.year,
                 total_time: record.total_time,
@@ -516,7 +527,7 @@ async function refreshRecordAndFavorites() {
                 new_episodes: updatedNewEpisodes > 0 ? updatedNewEpisodes : undefined,
                 is_anime: record.is_anime,
                 is_duanju: record.is_duanju,
-                is_adult: record.is_adult,
+                is_adult: newlyAdult || record.is_adult,
                 line: record.line,
               });
               console.log(
@@ -586,6 +597,15 @@ async function refreshRecordAndFavorites() {
               console.log(`收藏已失效 (源站标题变更): ${key} (${fav.title} -> ${favDetail.title})`);
               processedFavorites++;
               continue;
+            }
+
+            if (!fav.is_adult && isAdultType(favDetail.type_name)) {
+              fav.is_adult = true;
+              await db.saveFavorite(user, source, id, fav);
+              if (!(await canSeeAdultVideo(user))) {
+                processedFavorites++;
+                continue;
+              }
             }
 
             const favEpisodeCount = favDetail.episodes?.length || 0;

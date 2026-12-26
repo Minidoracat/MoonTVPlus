@@ -691,7 +691,7 @@ function SourceSearch() {
       );
     } else if (searchKeyword && isWaiting) {
       results = <Skel count={12} />;
-    } else if (searchKeyword && !videos.length) {
+    } else if (searchKeyword && !videos.length && !hasMore) {
       results = (
         <Empty
           icon={FolderSearch}
@@ -868,7 +868,8 @@ function SourceSearch() {
     let grid: ReactNode;
     if (failed.videos && !videos.length) grid = down('videos');
     else if (isWaiting) grid = waiting;
-    else if (videos.length) {
+    // 這一頁全被濾掉也要能往下找
+    else if (videos.length || hasMore) {
       grid = (
         <>
           <Videos videos={videos} onBeforeNavigate={saveSnapshot} />

@@ -1,7 +1,7 @@
 'use client';
 
 import { RefreshCw } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTVKeys } from '@/components/tv/keys';
@@ -24,7 +24,6 @@ const STEPS = [
 ];
 
 export default function TVLoginPage() {
-  const router = useRouter();
   const redirect = useSearchParams().get('redirect');
   /** null：還沒拿到；failed：拿不到，會自動再試 */
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -101,7 +100,8 @@ export default function TVLoginPage() {
         setOffline(false);
         if (status === 'confirmed') {
           setStep(2);
-          router.replace(safePath(redirect, '/tv'));
+          // 帳號的設定寫在整頁裡，要整頁重新載入才會換成這個帳號的
+          window.location.replace(safePath(redirect, '/tv'));
           return;
         }
         if (status === 'scanned') {
@@ -124,7 +124,7 @@ export default function TVLoginPage() {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [ticket, make, redirect, router]);
+  }, [ticket, make, redirect]);
 
   // 還沒登入，沒有上一頁可以回
   useTVKeys((key) => key === 'back' || key === 'home');

@@ -9,7 +9,11 @@ const again = (
   title: string,
   names: string[] | null,
   results: Record<string, SearchResult[]>,
-  year = '2026'
+  {
+    year = '2026',
+    first = [] as SearchResult[],
+    fits = (_item: SearchResult): boolean => true,
+  } = {}
 ) => {
   global.fetch = jest.fn().mockResolvedValue({
     ok: names !== null,
@@ -18,7 +22,7 @@ const again = (
   const search = jest.fn(async (query: string) => results[query] ?? []);
   return {
     search,
-    done: searchAgain({ title, year }, search),
+    done: searchAgain({ title, year, first, fits }, search),
     asked: () => search.mock.calls.map(([query]) => query),
   };
 };
@@ -46,6 +50,37 @@ it('一個一個問別的名字，找到就停', async () => {
   expect(asked()).toEqual(['朱红的假面', '朱色的面具']);
 });
 
+it('第一次就搜到、只是名字不同的：先給，再用它的名字把其他來源補齊', async () => {
+  const [here, there] = [
+    film('世界最强魔女，始动'),
+    film('世界最强魔女 始动', '2026', 'b'),
+  ];
+  const { done, asked } = again(
+    '世界最强的魔女',
+    ['别的译名', '世界最强魔女，始动'],
+    { 世界最强魔女: [here, there] },
+    { first: [film('世界第一'), here] }
+  );
+  const { same, more } = await done;
+  expect(same).toEqual([here]);
+  expect(await more).toEqual([here, there]);
+  expect(asked()).toEqual(['世界最强魔女']);
+});
+
+it('同名同年但片型不對的不算，繼續問下一個名字', async () => {
+  const [movie, series] = [
+    film('朱红的假面', '2026', 'movie'),
+    film('朱色的面具'),
+  ];
+  const { done } = again(
+    '朱色假面',
+    ['朱红的假面', '朱色的面具'],
+    { 朱红的假面: [movie], 朱色的面具: [series] },
+    { fits: ({ source }) => source !== 'movie' }
+  );
+  expect((await done).same).toEqual([series]);
+});
+
 it('只差標點的，不用等別名也找得到；別名查不到照樣給', async () => {
   const psyren = film('PSYREN决战游戏');
   const { done } = again('PSYREN -决战游戏-', null, { 决战游戏: [psyren] });
@@ -59,8 +94,14 @@ it('像的不直接播，留著給人挑', async () => {
 });
 
 it('不知道哪一年就不找，免得播錯', async () => {
-  const { done, search } = again('朱色假面', ['朱色的面具'], {}, '');
-  expect((await done).same).toEqual([]);
+  const near = film('朱色的面具');
+  const { done, search } = again(
+    '朱色假面',
+    ['朱色的面具'],
+    {},
+    { year: '', first: [near] }
+  );
+  expect(await done).toMatchObject({ same: [], found: [near] });
   expect(search).not.toHaveBeenCalled();
 });
 
@@ -78,7 +119,10 @@ it('來源一直不回話，時間到就用已經找到的，後面的名字不�
           answer = resolve;
         })
     );
-    const done = searchAgain({ title: '一念永恒', year: '2026' }, search);
+    const done = searchAgain(
+      { title: '一念永恒', year: '2026', first: [], fits: () => true },
+      search
+    );
     for (let i = 0; i < 10; i++) await Promise.resolve();
     jest.advanceTimersByTime(12_000);
     expect(await done).toMatchObject({ same: [], found: [] });

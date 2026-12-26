@@ -9,17 +9,20 @@ import {
   toolKey,
 } from '@/lib/ai-chat';
 import type { VideoContext } from '@/lib/ai-orchestrator';
+import { viewerKey } from '@/lib/safe-mode.client';
 import { useSearchSession } from '@/hooks/use-search-session';
 
 // 沒開串流的站要整篇寫完才回，等久一點；串流的話兩分鐘沒有新東西就是斷了
 const FIRST_WAIT = 300_000;
 const NEXT_WAIT = 120_000;
 
-/** 這部片（或整站）的對話存在哪；換片就是另一份，所以拿它當元件的 key */
+/** 這部片（或整站）的對話存在哪；換片、換帳號、開關安全模式就是另一份，所以拿它當元件的 key */
 export const chatKey = (context?: VideoContext) =>
-  context?.title
-    ? `ai-chat-${context.title}-${context.year || ''}-${context.type || ''}`
-    : 'ai-chat-general';
+  `ai-chat-${viewerKey()}-${
+    context?.title
+      ? `${context.title}-${context.year || ''}-${context.type || ''}`
+      : 'general'
+  }`;
 
 const load = (key: string): ChatMessage[] | null => {
   try {

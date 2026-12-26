@@ -158,7 +158,7 @@ export function SourceSheet({
             inputMode='url'
             autoCapitalize='none'
             placeholder='https://example.com/'
-            hint='搜尋網址沒有給集數時，改到這裡拿'
+            hint='只有 TVBox 訂閱會一起帶出去，在這裡看片用不到'
             onChange={(event) => set({ detail: event.target.value })}
           />
         </div>

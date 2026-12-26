@@ -52,6 +52,20 @@ describe('這部片別的中文名', () => {
     expect(await findOtherNames('朱色假面', 2026)).toEqual(['朱色的面具']);
   });
 
+  it('太短的別名也不拿來認是哪一部', async () => {
+    onBangumi(mask);
+    expect(await findOtherNames('朱面', 2026)).toEqual([]);
+  });
+
+  it('片名後面的年份和要找的是同一年才拿掉', async () => {
+    onBangumi(mask);
+    expect(await findOtherNames('朱色假面 (2026)', 2026)).toEqual([
+      '朱色假面',
+      '朱色的面具',
+    ]);
+    expect(await findOtherNames('朱色假面 (2012)', 2026)).toEqual([]);
+  });
+
   it('同一年有兩部同名的，分不出是哪一部就不給', async () => {
     onBangumi(mask, { name: 'B', name_cn: '朱色假面' });
     expect(await findOtherNames('朱色 假面', 2026)).toEqual([]);

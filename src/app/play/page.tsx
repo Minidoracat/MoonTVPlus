@@ -5642,18 +5642,25 @@ function PlayPageClient() {
     /** 每個來源都問過、都沒有同名的：換別的譯名再找一次 */
     const searchOtherNames = async (first: SearchResult[]): Promise<SearchResult[]> => {
       setLoadingStage('renaming');
-      const { same, found, names } = await searchAgain(
-        { title: videoTitleRef.current, year: videoYearRef.current },
+      const { same, found, names, more } = await searchAgain(
+        {
+          title: videoTitleRef.current,
+          year: videoYearRef.current,
+          first,
+          fits: (item) => !searchType || getType(item) === searchType,
+        },
         searchSources
       );
-      const sources = same.filter(
-        (item) => !searchType || getType(item) === searchType
-      );
-      setSearchedSources(applyCorrectionsToSources(sources));
-      setFallbackRecommendations(
-        buildFallbackRecommendations([...first, ...found], names)
-      );
-      return sources;
+      setSearchedSources(applyCorrectionsToSources(same));
+      setFallbackRecommendations(buildFallbackRecommendations(found, names));
+      if (same.length) {
+        setBackgroundSourcesLoading(true);
+        more.then((sources) => {
+          setSearchedSources(applyCorrectionsToSources(sources));
+          setBackgroundSourcesLoading(false);
+        });
+      }
+      return same;
     };
 
     const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {

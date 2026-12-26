@@ -121,7 +121,9 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 ## 5. Netflix / TMDB 熱門與官方 Top 10
 
 - 新增：`src/app/api/netflix/top10/route.ts`、`src/lib/netflix-top10.ts`、`src/app/api/tmdb/hot/route.ts`
-- `src/app/douban/page.tsx` 的 `KINDS`：電影、劇集各有 `netflix`、`tmdb` 分頁（`view=`），動漫是 `day`（單日）、`week`（時刻表）、`series`、`film`；沒有 TMDB 金鑰時不顯示 `tmdb`
+- `src/app/douban/page.tsx` 的 `KINDS`：電影、劇集各有 `netflix`、`tmdb` 分頁（`view=`），動漫是 `day`（單日）、`week`（時刻表）、`series`、`film`、`adult`（里番）；沒有 TMDB 金鑰時不顯示 `tmdb`
+- 動漫的「里番」分頁：看得到成人內容、沒開安全模式的帳號才有（`SiteProvider` 的 `features.adult`），清單由 `GET /api/anime/adult` 給，伺服器會再認一次帳號。
+  列的是一般來源的「里番动漫」分類（`src/lib/adult-shelf.ts` 的 `listAdultShelf`），好幾個來源都有就用片子最新的那個；點了直接播那個來源的片
 - Netflix 官方週榜（`src/lib/netflix.client.ts` 的 `fetchNetflixTop10`）的卡片走 TMDB 路徑、帶名次 `rank`；榜單還在準備（`pending`）時自動再問，不當成失敗
 - 時刻表：`src/components/film/AnimeWeek.tsx`、`src/lib/anilist-schedule.client.ts`、`src/lib/anime-schedule-source.ts`
   - AniList 只有日文名。先對 Bangumi 本季番組表，對不到的才問 `POST /api/bangumi/names`（`src/lib/bangumi-names.server.ts`），只問正在看的那一天，結果只放記憶體。
@@ -380,7 +382,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   它們的紀錄、收藏、更新通知也一起藏。每台裝置自己的開關照舊，兩個都要開。localstorage 模式沒有帳號，只看裝置開關
 - 影片的已知限制：`is_adult` 是 2026-12-26 才開始記的，更早的紀錄和收藏要等排程查過一次更新才藏得起來；來源沒有寫分類名就認不出來；觀影室清單會寫出片名；已經下載到裝置的不藏；
   TVBox 訂閱和 `cms-proxy` 照自己的 `yellowFilter`，不看帳號
-- 安全模式：開關在書架與紀錄頁標題右邊（`MangaSafeModeButton`）、推薦頁的來源面板、帳號頁（`SafeModeRow.tsx`）。開是按一下就生效，先在 `<html>` 標 `mgHide` 把內容藏起來、不等伺服器；關要先問一次。記在帳號（`mangaSafeMode`），所有裝置與排程一起生效；
+- 安全模式：開關在書架與紀錄頁標題右邊（`MangaSafeModeButton`）、推薦頁的來源面板、首頁最上面和帳號頁（`SafeModeRow.tsx`，狀態由根版面放進 `SiteProvider` 的 `safeMode`，第一次畫就是對的）。開是按一下就生效，先在 `<html>` 標 `mgHide` 把內容藏起來、不等伺服器；關要先問一次。記在帳號（`mangaSafeMode`），所有裝置與排程一起生效；
   切換後清掉 `MANGA_BROWSE_STATE_KEY`、`MANGA_SEARCH_STATE_KEY` 並整頁重載
 - 必守：檢視狀態由 `src/app/manga/layout.tsx`（server component）算好，經 `MangaAdultViewProvider` 傳下去（`useMangaAdultView`），首屏就定、不閃也不跳動。
   改回掛載後才讀的話，安全模式下網址裡的書名會先顯示在畫面上。介紹頁的標題固定寫「漫畫介紹」，閱讀器在安全模式下不寫書名，也是同一個理由。前端的書架與閱讀紀錄快取帶 `view`，狀態不同視為未命中

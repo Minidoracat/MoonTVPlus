@@ -511,6 +511,12 @@ export default async function RootLayout({
             siteName={siteName}
             announcement={announcement}
             announcementDisplayMode={announcementDisplayMode}
+            // 只存在這台裝置的模式沒有帳號可以記，不給開關
+            safeMode={
+              storageType === 'localstorage' || adultView === 'none'
+                ? undefined
+                : adultView === 'hidden'
+            }
             features={{
               live: runtimeConfig.LIVE_ENABLED,
               webLive: runtimeConfig.WEB_LIVE_ENABLED,
@@ -524,6 +530,7 @@ export default async function RootLayout({
               request: enableMovieRequest,
               tv: runtimeConfig.ENABLE_TV_MODE,
               tmdb: Boolean(tmdbApiKey.trim()),
+              adult: adultView === 'shown',
               admin: role === 'owner' || role === 'admin',
             }}
           >

@@ -140,21 +140,19 @@ async function searchWithCache(
   }
 }
 
-/** 來源某個分類的其中一頁，新的在前面；和搜尋共用快取 */
-export const listCategoryPage = async (
+/** 來源某個分類的其中一頁，新的在前面；和搜尋共用快取，總頁數也只有第 1 頁給 */
+export const listCategoryPage = (
   apiSite: ApiSite,
   categoryId: string,
   page: number
-): Promise<SearchResult[]> => {
-  const { results } = await searchWithCache(
+) =>
+  searchWithCache(
     apiSite,
     `分類:${categoryId}`,
     page,
     `${apiSite.api}?ac=videolist&t=${encodeURIComponent(categoryId)}&pg=${page}`,
     4000
   );
-  return results;
-};
 
 export async function searchFromApi(
   apiSite: ApiSite,

@@ -5,7 +5,7 @@ import type { ApiSite } from '@/lib/config';
 import { listCategoryPage } from '@/lib/downstream';
 import type { SearchResult } from '@/lib/types';
 
-import { findOnAdultShelf } from './adult-shelf';
+import { findOnAdultShelf, listAdultShelf } from './adult-shelf';
 
 jest.mock('@/lib/config', () => ({ API_CONFIG: { search: { headers: {} } } }));
 jest.mock('@/lib/downstream', () => ({ listCategoryPage: jest.fn() }));
@@ -14,8 +14,8 @@ const film = (title: string, year = '2026') =>
   ({ id: title, title, year } as SearchResult);
 
 let site = 0;
-/** 有里番分類的來源，清單第一頁放這些片 */
-const find = async (names: string[], shelf: SearchResult[]) => {
+/** 每個來源都有里番分類，編號是 6 */
+const sourcesWithShelf = () => {
   AbortSignal.timeout ??= () => new AbortController().signal;
   globalThis.fetch = jest.fn().mockResolvedValue({
     ok: true,
@@ -27,11 +27,14 @@ const find = async (names: string[], shelf: SearchResult[]) => {
         ],
       }),
   });
-  jest
-    .mocked(listCategoryPage)
-    .mockImplementation(async (_site, id, page) =>
-      id === '6' && page === 1 ? shelf : []
-    );
+};
+
+/** 清單第一頁放這些片的來源 */
+const find = async (names: string[], shelf: SearchResult[]) => {
+  sourcesWithShelf();
+  jest.mocked(listCategoryPage).mockImplementation(async (_site, id, page) => ({
+    results: id === '6' && page === 1 ? shelf : [],
+  }));
   // 分類編號會記一天，每次換一個來源
   const api = `https://source-${(site += 1)}.test`;
   const films = await findOnAdultShelf(names, '2026', [{ api } as ApiSite]);
@@ -57,4 +60,27 @@ it.each([
   ['兩部都像的', '不洁之心', [film('不洁之心·紫'), film('不洁之心·黑')]],
 ])('%s不給，免得播錯', async (_why, name, shelf) => {
   expect(await find([name], [...others, ...shelf])).toEqual([]);
+});
+
+it('整份清單用片子最新的那個來源；翻完是空的，來源沒回應要說', async () => {
+  sourcesWithShelf();
+  const old = { key: 'old', api: 'https://old.test' } as ApiSite;
+  const fresh = { key: 'fresh', api: 'https://fresh.test' } as ApiSite;
+  let down = false;
+  jest
+    .mocked(listCategoryPage)
+    .mockImplementation(async ({ key }, _id, page) => {
+      if (key === 'old')
+        return { results: [film('舊片', '2024')], pageCount: 81 };
+      if (page === 1) return { results: [film('新片')], pageCount: 2 };
+      return { results: down ? [] : [film(`新片第 ${page} 頁`)] };
+    });
+  const titles = async (page: number) =>
+    (await listAdultShelf([old, fresh], page)).map(({ title }) => title);
+
+  expect(await titles(1)).toEqual(['新片']);
+  expect(await titles(2)).toEqual(['新片第 2 頁']);
+  expect(await titles(3)).toEqual([]);
+  down = true;
+  await expect(titles(2)).rejects.toThrow('沒有回應');
 });

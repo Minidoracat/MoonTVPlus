@@ -33,7 +33,7 @@ import {
   netflixWeekLabel,
 } from '@/lib/netflix.client';
 import { fetchTMDBHot } from '@/lib/tmdb.client';
-import type { DoubanItem, DoubanResult } from '@/lib/types';
+import type { DoubanItem, DoubanResult, SearchResult } from '@/lib/types';
 
 import { AnimeWeek, dayName } from '@/components/film/AnimeWeek';
 import {
@@ -91,6 +91,7 @@ const KINDS: Record<
       { value: 'week', label: '時刻表' },
       { value: 'series', label: '番劇' },
       { value: 'film', label: '劇場版' },
+      { value: 'adult', label: '里番' },
     ],
   },
   show: {
@@ -273,10 +274,36 @@ const loadDay = async (day: string): Promise<FilmPage> => {
   };
 };
 
+/** 來源的里番分類。伺服器會再認一次帳號 */
+const loadAdult = async (page: number): Promise<FilmPage> => {
+  const response = await fetch(`/api/anime/adult?page=${page + 1}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const { results }: { results: SearchResult[] } = await response.json();
+  return {
+    code: 200,
+    message: '',
+    list: results.map((film) => ({ ...film, rate: '', film })),
+  };
+};
+
+/** 已經知道在哪個來源的片，點了直接播那一個 */
+const inSource = (film: SearchResult) => ({
+  from: 'source-search' as const,
+  id: film.id,
+  source: film.source,
+  source_name: film.source_name,
+  douban_id: film.douban_id,
+  episodes: film.episodes.length,
+  // 只有一集的也是動畫，不要寫成電影
+  type: 'tv',
+  typeName: film.type_name,
+  cmsData: film,
+});
+
 function Category() {
   const router = useRouter();
   const params = useSearchParams();
-  const { tmdb } = useSite().features;
+  const { tmdb, adult } = useSite().features;
   // 今天星期幾、站長排的片單，要到瀏覽器裡才知道
   const [client, setClient] = useState<{ today: number; custom: Category[] }>();
   useEffect(() => {
@@ -310,7 +337,10 @@ function Category() {
               ? `${name || query}（${shape === 'movie' ? '電影' : '劇集'}）`
               : name || query,
         }))
-      : KINDS[kind].tabs.filter(({ value }) => tmdb || value !== 'tmdb');
+      : KINDS[kind].tabs.filter(
+          ({ value }) =>
+            (tmdb || value !== 'tmdb') && (adult || value !== 'adult')
+        );
   const first = tabs[0]?.value ?? '';
   const asked = params.get('view');
   const view = tabs.some(({ value }) => value === asked) ? asked ?? '' : first;
@@ -371,6 +401,7 @@ function Category() {
   ): Promise<FilmPage> => {
     const paging = { pageLimit: SIZE, pageStart: page * SIZE };
     if (view === 'day') return loadDay(DAYS[day]);
+    if (view === 'adult') return loadAdult(page);
     if (view === 'tmdb') {
       return fetchTMDBHot({ kind: shape, window: span, ...paging });
     }
@@ -453,6 +484,7 @@ function Category() {
   if (view === 'tmdb') from = 'TMDB';
   else if (official) from = 'Netflix 官方';
   else if (view === 'day' || view === 'week') from = 'Bangumi';
+  else if (view === 'adult') from = items[0]?.film?.source_name ?? '影片來源';
   const label = tabs.find(({ value }) => value === view)?.label ?? '';
   const other = tmdb && (kind === 'movie' || kind === 'tv') && view !== 'tmdb' && (
     <Btn href={to('tmdb')}>先看全球熱門</Btn>
@@ -549,6 +581,7 @@ function Category() {
               type={shape === 'movie' ? 'movie' : tmdbCard ? 'tv' : ''}
               isBangumi={view === 'day'}
               isAnime={kind === 'anime'}
+              {...(item.film && inSource(item.film))}
             />
           ))}
         </div>

@@ -25,6 +25,7 @@ import type { DoubanItem } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 import { usePlayRecords } from '@/hooks/useMine';
 
+import { SafeModeRow } from '@/components/account/SafeModeRow';
 import ContinueWatching, { HeroSkel } from '@/components/ContinueWatching';
 import FireworksCanvas from '@/components/FireworksCanvas';
 import { TodayPicks, useToday } from '@/components/home/today';
@@ -336,6 +337,7 @@ function Announcement() {
 
 function HomeClient() {
   const nav = useNav();
+  const { safeMode } = useSite();
   const records = usePlayRecords();
   const [layout, setLayout] = useState<HomeLayout>();
   const [showHttpWarning, setShowHttpWarning] = useState(true);
@@ -370,6 +372,12 @@ function HomeClient() {
   return (
     <PageLayout>
       <FireworksCanvas />
+      {/* 放在最上面：旁邊有人時不用捲就按得到 */}
+      {safeMode !== undefined && (
+        <div className='ui-home-safe'>
+          <SafeModeRow />
+        </div>
+      )}
       {top}
       {!resume && layout.mine && (
         <p className='ui-dim ui-home-tip'>

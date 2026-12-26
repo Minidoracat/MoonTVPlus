@@ -141,7 +141,7 @@ export default function AccountPage() {
             <ThemeRow />
             <TextSizeRow />
             <PaletteRow />
-            <SafeModeRow />
+            <SafeModeRow sub='有人在旁邊時打開，部分影片和漫畫會先藏起來' />
           </List>
           {admin && (
             <div className='ui-only-d'>

@@ -2464,6 +2464,17 @@ body:has(:is(.ui-sheet, .ui-savebar)) .ui-toast {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.ui-home-safe {
+  display: flex;
+  justify-content: flex-end;
+}
+.ui-home-safe .ui-li {
+  min-height: 44px;
+  padding: 0;
+}
+.ui-home-safe + .ui-sec {
+  margin-top: 0;
+}
 .ui-home-tip {
   margin-top: 14px;
   font-size: 0.9375rem;

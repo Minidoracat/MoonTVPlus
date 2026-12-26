@@ -17,6 +17,8 @@ export interface SiteFeatures {
   tv: boolean;
   /** 站長填了 TMDB 金鑰，才有全球熱門和 Netflix 官方榜單 */
   tmdb: boolean;
+  /** 這個帳號看得到成人內容，而且沒開安全模式 */
+  adult: boolean;
   admin: boolean;
 }
 
@@ -24,6 +26,8 @@ interface Site {
   siteName: string;
   announcement?: string;
   announcementDisplayMode?: 'once' | 'every';
+  /** 安全模式開著沒；這個帳號用不到這個開關時沒有值 */
+  safeMode?: boolean;
   features: Partial<SiteFeatures>;
 }
 

@@ -39,6 +39,40 @@ async function shelfOf(api: string): Promise<string | null> {
   return id;
 }
 
+/**
+ * 里番分類的第 page 頁，新的在前面，給動漫頁的「里番」分頁用。
+ * 好幾個來源都有時用片子最新的那個：有的早就不更新了。
+ * 沒有來源有這個分類、或已經翻完，是空的；來源沒回應就丟錯
+ */
+export async function listAdultShelf(
+  sites: ApiSite[],
+  page: number
+): Promise<SearchResult[]> {
+  const shelves = await Promise.all(
+    sites.map(async (site) => {
+      const id = await shelfOf(site.api);
+      if (!id) return null;
+      const { results, pageCount = 1 } = await listCategoryPage(site, id, 1);
+      const newest = Math.max(
+        0,
+        ...results.map((film) => Number(film.year) || 0)
+      );
+      return { site, id, results, pageCount, newest };
+    })
+  );
+  const best = shelves.reduce(
+    (one, other) =>
+      other && (!one || other.newest > one.newest) ? other : one,
+    null
+  );
+  if (!best) return [];
+  if (page > 1 && page > best.pageCount) return [];
+  const { results } =
+    page === 1 ? best : await listCategoryPage(best.site, best.id, page);
+  if (!results.length) throw new Error(`${best.site.name} 沒有回應`);
+  return results;
+}
+
 const hanOf = (title: string) =>
   new Set(title.normalize('NFKC').match(/[\u4e00-\u9fff]/g) ?? []);
 
@@ -74,15 +108,19 @@ export async function findOnAdultShelf(
         PAGES.map((page) => listCategoryPage(site, id, page))
       );
       const films = new Map<string, SearchResult>();
-      pages.flat().forEach((film) => {
-        const titles = [film.title, withoutSubtitle(film.title)].map(hanOf);
-        if (
-          film.year === year &&
-          wanted.some((name) => titles.some((own) => alike(name, own) >= ALIKE))
-        ) {
-          films.set(film.id, film);
-        }
-      });
+      pages
+        .flatMap(({ results }) => results)
+        .forEach((film) => {
+          const titles = [film.title, withoutSubtitle(film.title)].map(hanOf);
+          if (
+            film.year === year &&
+            wanted.some((name) =>
+              titles.some((own) => alike(name, own) >= ALIKE)
+            )
+          ) {
+            films.set(film.id, film);
+          }
+        });
       // 同一年有兩部都像，分不出是哪一部就不給
       return films.size === 1 ? Array.from(films.values()) : [];
     })

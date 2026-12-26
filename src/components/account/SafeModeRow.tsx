@@ -1,24 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import type { MangaAdultView } from '@/lib/manga.types';
-import { currentAdultView, saveSafeMode } from '@/lib/safe-mode.client';
+import { saveSafeMode } from '@/lib/safe-mode.client';
 
+import { useSite } from '@/components/SiteProvider';
 import { confirmBox, Sw, toast } from '@/components/ui';
 
-/** 安全模式，影片和漫畫一起。站長沒開放成人內容的人看不到這一列 */
-export function SafeModeRow() {
-  // 掛載前不知道，先不畫
-  const [view, setView] = useState<MangaAdultView>('none');
+/** 安全模式，影片和漫畫一起。站長沒開放成人內容的人看不到這一列。首頁和帳號頁都有 */
+export function SafeModeRow({ sub }: { sub?: string }) {
+  const { safeMode } = useSite();
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    // 只存在這台裝置的模式沒有帳號可以記，不給開關
-    if (window.RUNTIME_CONFIG?.STORAGE_TYPE !== 'localstorage') {
-      setView(currentAdultView());
-    }
-  }, []);
-  if (view === 'none') return null;
+  if (safeMode === undefined) return null;
 
   const change = async (enabled: boolean) => {
     if (
@@ -47,8 +40,8 @@ export function SafeModeRow() {
   return (
     <Sw
       name='安全模式'
-      sub='有人在旁邊時打開，部分影片和漫畫會先藏起來'
-      checked={view === 'hidden'}
+      sub={sub}
+      checked={safeMode}
       disabled={busy}
       onChange={change}
     />

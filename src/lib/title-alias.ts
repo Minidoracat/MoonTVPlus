@@ -30,10 +30,13 @@ interface DoubanSubjectDetail {
 interface TMDBSearchItem {
   id: number;
   media_type?: 'movie' | 'tv' | 'person';
+  adult?: boolean;
   title?: string;
   name?: string;
   original_title?: string;
   original_name?: string;
+  release_date?: string;
+  first_air_date?: string;
   known_for?: TMDBSearchItem[];
   popularity?: number;
   vote_count?: number;
@@ -43,11 +46,20 @@ interface TMDBSearchResponse {
   results?: TMDBSearchItem[];
 }
 
+interface TMDBAlternativeTitleEntry {
+  iso_3166_1?: string;
+  title?: string;
+}
+
 interface TMDBDetailResponse {
   title?: string;
   name?: string;
   original_title?: string;
   original_name?: string;
+  alternative_titles?: {
+    results?: TMDBAlternativeTitleEntry[];
+    titles?: TMDBAlternativeTitleEntry[];
+  };
 }
 
 interface TMDBCombinedCreditsResponse {
@@ -544,15 +556,72 @@ async function filmsOnDouban(
 }
 
 /**
+ * Bangumi 匿名搜尋會隱藏 NSFW、豆瓣不收成人動畫；有權限看成人內容時，
+ * 只在前面兩站都沒命中才補查 TMDB 成人條目拿中文片名與別名，不影響一般影片。
+ */
+async function filmsOnTmdbAdult(
+  title: string,
+  year: number
+): Promise<string[][]> {
+  const { SiteConfig } = await getConfig();
+  const apiKey = SiteConfig.TMDBApiKey?.split(',')[0]?.trim();
+  if (!apiKey) return [];
+  const baseUrl =
+    SiteConfig.TMDBReverseProxy || 'https://api.themoviedb.org';
+  const searchUrl = `${baseUrl}/3/search/multi?api_key=${encodeURIComponent(
+    apiKey
+  )}&language=zh-CN&query=${encodeURIComponent(title)}&page=1&include_adult=true`;
+  const data = await fetchTMDBJson<TMDBSearchResponse>(searchUrl);
+  const yearPrefix = String(year);
+  const hits = (data.results ?? [])
+    .filter(
+      (item) =>
+        item.adult === true &&
+        (item.media_type === 'tv' || item.media_type === 'movie') &&
+        item.id &&
+        (item.first_air_date || item.release_date || '').startsWith(yearPrefix)
+    )
+    .slice(0, MAX_SUBJECT_CANDIDATES);
+
+  return Promise.all(
+    hits.map(async (item) => {
+      const detailUrl = `${baseUrl}/3/${item.media_type}/${
+        item.id
+      }?api_key=${encodeURIComponent(
+        apiKey
+      )}&language=zh-CN&append_to_response=alternative_titles`;
+      const detail = await fetchTMDBJson<TMDBDetailResponse>(detailUrl);
+      const alts =
+        detail.alternative_titles?.results ??
+        detail.alternative_titles?.titles ??
+        [];
+      return [
+        detail.title || detail.name || item.title || item.name || '',
+        detail.original_title ||
+          detail.original_name ||
+          item.original_title ||
+          item.original_name ||
+          '',
+        ...alts
+          .map((entry) => entry.title || '')
+          .map(cleanAliasName)
+          .filter(isClearAlias),
+      ];
+    })
+  );
+}
+
+/**
  * 這部片還有哪些中文名，給「每個來源都沒有同名的」時再找一次用。
  * 找到的會直接播，所以比 resolveTitleAliases 嚴格：資料站上的名字要整個一樣、
  * 同一年，而且只有一部；分不出是哪一部就不給。
  */
 export async function findOtherNames(
   title: string,
-  year: number
+  year: number,
+  includeAdult = false
 ): Promise<string[]> {
-  const cacheKey = `names:${year}:${title}`;
+  const cacheKey = `names:${includeAdult ? 'a' : 's'}:${year}:${title}`;
   const cached = aliasCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.aliases;
 
@@ -562,23 +631,27 @@ export async function findOtherNames(
   const asked = title.replace(new RegExp(`\\s*[（(]${year}[)）]\\s*$`), '');
   const key = seasonKey(simplify(asked));
   let missed = false;
-  const found = await Promise.all(
-    [filmsOnBangumi, filmsOnDouban].map(async (filmsOn) => {
-      const films = await withFallbackTimeout<string[][] | null>(
-        filmsOn(asked, year),
-        NAMES_TIMEOUT,
-        null
-      );
-      if (!films) {
-        missed = true;
-        return [];
-      }
-      const [film, ...more] = films.filter((names) =>
-        names.some((name) => seasonKey(simplify(name)) === key)
-      );
-      return film && !more.length ? film : [];
-    })
-  );
+  const pickOne = async (
+    filmsOn: (name: string, made: number) => Promise<string[][]>
+  ) => {
+    const films = await withFallbackTimeout<string[][] | null>(
+      filmsOn(asked, year),
+      NAMES_TIMEOUT,
+      null
+    );
+    if (!films) {
+      missed = true;
+      return [];
+    }
+    const [film, ...more] = films.filter((names) =>
+      names.some((name) => seasonKey(simplify(name)) === key)
+    );
+    return film && !more.length ? film : [];
+  };
+  const found = await Promise.all([filmsOnBangumi, filmsOnDouban].map(pickOne));
+  if (includeAdult && found.every((list) => list.length === 0)) {
+    found.push(await pickOne(filmsOnTmdbAdult));
+  }
 
   const names = new Map<string, string>();
   // 片名是繁體時，自己的簡體也算一個：來源都是簡體的

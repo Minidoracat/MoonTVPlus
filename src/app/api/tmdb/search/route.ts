@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { searchTMDBMulti } from '@/lib/tmdb.client';
 
 export const runtime = 'nodejs';
@@ -38,11 +39,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const seesAdult = await canSeeAdultVideo(authInfo.username);
     const response = await searchTMDBMulti(
       tmdbApiKey,
       query,
       tmdbProxy,
-      tmdbReverseProxy
+      tmdbReverseProxy,
+      seesAdult
     );
 
     if (response.code !== 200) {
@@ -52,20 +55,25 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 过滤出电影和电视剧
+    // 过滤出电影和电视剧；沒開放成人內容時再濾一層 adult 標記
     const validResults = response.results.filter(
-      (item: any) => item.media_type === 'movie' || item.media_type === 'tv'
+      (item: any) =>
+        (item.media_type === 'movie' || item.media_type === 'tv') &&
+        (seesAdult || !item.adult)
     );
 
-    return NextResponse.json({
-      success: true,
-      results: validResults,
-      total: validResults.length,
-      // 找演員、導演時放照片用，TMDB 把最有名的排在前面
-      person: response.results.find(
-        (item: any) => item.media_type === 'person'
-      ),
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        results: validResults,
+        total: validResults.length,
+        // 找演員、導演時放照片用，TMDB 把最有名的排在前面
+        person: response.results.find(
+          (item: any) => item.media_type === 'person'
+        ),
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error) {
     console.error('TMDB搜索失败:', error);
     return NextResponse.json(

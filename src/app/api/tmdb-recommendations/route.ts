@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import {
   getTMDBMovieRecommendations,
@@ -72,6 +74,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const authInfo = getAuthInfoFromCookie(request);
+    const seesAdult = authInfo?.username
+      ? await canSeeAdultVideo(authInfo.username)
+      : false;
+
     let tmdbId: number;
     let mediaType: 'movie' | 'tv';
 
@@ -83,7 +90,7 @@ export async function GET(request: NextRequest) {
     } else {
       // 否则搜索
       const cleanedTitle = removeSeasonInfo(title!);
-      const cacheKey = `search:${cleanedTitle}`;
+      const cacheKey = `search:${seesAdult ? 'a' : 's'}:${cleanedTitle}`;
 
       // 检查服务器缓存
       const cached = searchCache.get(cacheKey);
@@ -92,7 +99,13 @@ export async function GET(request: NextRequest) {
         mediaType = cached.data.mediaType;
       } else {
         // 搜索TMDB
-        const searchResult = await searchTMDBMulti(tmdbApiKey, cleanedTitle, tmdbProxy, tmdbReverseProxy);
+        const searchResult = await searchTMDBMulti(
+          tmdbApiKey,
+          cleanedTitle,
+          tmdbProxy,
+          tmdbReverseProxy,
+          seesAdult
+        );
 
         if (searchResult.code !== 200 || !searchResult.results.length) {
           return NextResponse.json(
@@ -100,7 +113,7 @@ export async function GET(request: NextRequest) {
             {
               status: 200,
               headers: {
-                'Cache-Control': 'public, max-age=86400', // 浏览器缓存1天
+                'Cache-Control': 'private, no-store',
               },
             }
           );
@@ -108,7 +121,9 @@ export async function GET(request: NextRequest) {
 
         // 过滤出电影和电视剧
         const validResults = searchResult.results.filter(
-          (r: any) => r.media_type === 'movie' || r.media_type === 'tv'
+          (r: any) =>
+            (r.media_type === 'movie' || r.media_type === 'tv') &&
+            (seesAdult || !r.adult)
         );
 
         // 精确匹配
@@ -120,7 +135,7 @@ export async function GET(request: NextRequest) {
             {
               status: 200,
               headers: {
-                'Cache-Control': 'public, max-age=86400',
+                'Cache-Control': 'private, no-store',
               },
             }
           );
@@ -156,7 +171,7 @@ export async function GET(request: NextRequest) {
         {
           status: 200,
           headers: {
-            'Cache-Control': 'public, max-age=86400',
+            'Cache-Control': 'private, no-store',
           },
         }
       );
@@ -164,7 +179,7 @@ export async function GET(request: NextRequest) {
 
     // 转换为统一格式
     const recommendations = (recommendationsResult.results as any[])
-      .filter((r: any) => r.poster_path) // 只保留有海报的
+      .filter((r: any) => r.poster_path && (seesAdult || !r.adult)) // 只保留有海报的
       .slice(0, 20) // 最多20个
       .map((r: any) => ({
         tmdbId: r.id,
@@ -183,7 +198,7 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: {
-          'Cache-Control': 'public, max-age=86400', // 浏览器缓存1天
+          'Cache-Control': 'private, no-store',
         },
       }
     );

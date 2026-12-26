@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { getTMDBVideoList, searchTMDBMulti } from '@/lib/tmdb.client';
 
 export const runtime = 'nodejs';
@@ -51,11 +52,13 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: '缺少 id 或 title 参数' }, { status: 400 });
       }
 
+      const seesAdult = await canSeeAdultVideo(authInfo.username);
       const searchResponse = await searchTMDBMulti(
         tmdbApiKey,
         title.trim(),
         tmdbProxy,
-        tmdbReverseProxy
+        tmdbReverseProxy,
+        seesAdult
       );
 
       if (searchResponse.code !== 200) {
@@ -66,7 +69,9 @@ export async function GET(request: NextRequest) {
       }
 
       const validResults = (searchResponse.results || []).filter(
-        (item: any) => item.media_type === 'movie' || item.media_type === 'tv'
+        (item: any) =>
+          (item.media_type === 'movie' || item.media_type === 'tv') &&
+          (seesAdult || !item.adult)
       );
       const matched =
         validResults.find((item: any) => {
@@ -101,12 +106,15 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      mediaId,
-      mediaType,
-      videos: response.videos,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        mediaId,
+        mediaType,
+        videos: response.videos,
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error) {
     console.error('TMDB视频获取失败:', error);
     return NextResponse.json(

@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { getTMDBMovieDetails, getTMDBTVDetails } from '@/lib/tmdb.client';
 
 export const runtime = 'nodejs';
@@ -51,7 +52,19 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    return NextResponse.json(response.details);
+    if (
+      response.details.adult === true &&
+      !(await canSeeAdultVideo(authInfo.username))
+    ) {
+      return NextResponse.json(
+        { error: 'TMDB 详情获取失败', code: 404 },
+        { status: 404, headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    return NextResponse.json(response.details, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   } catch (error) {
     console.error('TMDB详情获取失败:', error);
     return NextResponse.json(

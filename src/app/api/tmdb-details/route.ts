@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { canSeeAdultVideo } from '@/lib/permissions';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import {
   getTMDBMovieDetails,
@@ -33,10 +35,17 @@ function findExactMatch(results: any[], originalTitle: string): any | null {
 
   const cleanTitle = originalTitle.toLowerCase().trim();
 
-  // 尝试精确匹配
+  // 尝试精确匹配（含原文片名，像日文成人 OVA 在 zh-CN 下譯名不同）
   for (const result of results) {
     const resultTitle = (result.title || result.name || '').toLowerCase().trim();
-    if (resultTitle === cleanTitle) {
+    const resultOriginal = (
+      result.original_title ||
+      result.original_name ||
+      ''
+    )
+      .toLowerCase()
+      .trim();
+    if (resultTitle === cleanTitle || resultOriginal === cleanTitle) {
       return result;
     }
   }
@@ -71,6 +80,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const authInfo = getAuthInfoFromCookie(request);
+    const seesAdult = authInfo?.username
+      ? await canSeeAdultVideo(authInfo.username)
+      : false;
+
     let tmdbId: number;
     let mediaType: 'movie' | 'tv';
 
@@ -82,7 +96,7 @@ export async function GET(request: NextRequest) {
     } else {
       // 否则需要搜索获取ID
       const cleanedTitle = removeSeasonInfo(title!);
-      const cacheKey = `search_${cleanedTitle}`;
+      const cacheKey = `search_${seesAdult ? 'a' : 's'}_${cleanedTitle}`;
 
       // 检查服务器缓存
       const cached = searchCache.get(cacheKey);
@@ -97,22 +111,29 @@ export async function GET(request: NextRequest) {
           tmdbApiKey,
           cleanedTitle,
           tmdbProxy,
-          tmdbReverseProxy
+          tmdbReverseProxy,
+          seesAdult
         );
 
-        if (searchResult.code !== 200 || !searchResult.results.length) {
+        const validResults = (searchResult.results || []).filter(
+          (item: any) =>
+            (item.media_type === 'movie' || item.media_type === 'tv') &&
+            (seesAdult || !item.adult)
+        );
+
+        if (searchResult.code !== 200 || !validResults.length) {
           return NextResponse.json(
             { error: '未找到匹配的内容' },
-            { status: 404 }
+            { status: 404, headers: { 'Cache-Control': 'private, no-store' } }
           );
         }
 
         // 精确匹配
-        const match = findExactMatch(searchResult.results, cleanedTitle);
+        const match = findExactMatch(validResults, cleanedTitle);
         if (!match) {
           return NextResponse.json(
             { error: '未找到匹配的内容' },
-            { status: 404 }
+            { status: 404, headers: { 'Cache-Control': 'private, no-store' } }
           );
         }
 
@@ -150,6 +171,12 @@ export async function GET(request: NextRequest) {
     }
 
     const details = detailsResult.details;
+    if (!seesAdult && details.adult === true) {
+      return NextResponse.json(
+        { error: '未找到匹配的内容' },
+        { status: 404, headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
 
     // 构建返回数据
     const responseData = {
@@ -171,7 +198,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(responseData, {
       status: 200,
       headers: {
-        'Cache-Control': 'public, max-age=86400', // 浏览器缓存1天
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (error) {

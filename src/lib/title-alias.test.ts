@@ -98,6 +98,77 @@ describe('這部片別的中文名', () => {
       '致命的提示',
     ]);
   });
+
+  it('開放成人內容且 Bangumi 與豆瓣都沒命中時，才補查 TMDB 成人條目並隔離快取', async () => {
+    const originalFetch = global.fetch;
+    try {
+      onBangumi();
+      (getConfig as jest.Mock).mockResolvedValue({
+        SiteConfig: {
+          TMDBApiKey: 'tmdb-key',
+          TMDBReverseProxy: 'https://tmdb.example',
+        },
+      });
+      const mockFetch = jest.fn(async (url: string) => {
+        if (url.includes('/search/multi')) {
+          return {
+            ok: true,
+            json: async () => ({
+              results: [
+                {
+                  id: 330479,
+                  media_type: 'tv',
+                  adult: true,
+                  name: '独守空房的妻子',
+                  original_name: 'ヒトリ妻',
+                  first_air_date: '2026-10-30',
+                },
+                {
+                  id: 999999,
+                  media_type: 'tv',
+                  adult: false,
+                  name: '非成人同名',
+                  original_name: 'ヒトリ妻',
+                  first_air_date: '2026-10-30',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes('/tv/330479')) {
+          return {
+            ok: true,
+            json: async () => ({
+              name: '独守空房的妻子',
+              original_name: 'ヒトリ妻',
+              alternative_titles: {
+                results: [
+                  { iso_3166_1: 'FR', title: 'Une femme seule' },
+                  { iso_3166_1: 'HK', title: '孤獨人妻' },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: false, status: 404 };
+      });
+      global.fetch = mockFetch as unknown as typeof fetch;
+
+      // 未開放成人：不查 TMDB
+      expect(await findOtherNames('ヒトリ妻', 2026, false)).toEqual([]);
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      // 已開放成人：只收 adult=true 同年份唯一條目，不吃剛才 false 的快取
+      expect(await findOtherNames('ヒトリ妻', 2026, true)).toEqual([
+        '独守空房的妻子',
+        '孤独人妻',
+      ]);
+      // 再用未開放查一次：仍然回空，不串用開放快取
+      expect(await findOtherNames('ヒトリ妻', 2026, false)).toEqual([]);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });
 
 describe('resolveTitleAliases', () => {

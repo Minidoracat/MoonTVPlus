@@ -3,8 +3,8 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 import { buildProxyStreamHeaders } from '@/lib/server/proxy-headers';
+import { fetchVodUpstream } from '@/lib/server/vod-proxy-fetch';
 
 export const runtime = 'nodejs';
 
@@ -44,19 +44,17 @@ export async function GET(request: Request) {
 
   try {
     const decodedUrl = decodeURIComponent(url);
-
-    // 安全校验：防 SSRF 拦截请求内网或非法 URL (强制检查所有代理请求)
-    const isSafeUrl = await validateProxyUrlServerSide(decodedUrl);
-    if (!isSafeUrl) {
-      return NextResponse.json({ error: 'Proxy request to local or invalid network is forbidden' }, { status: 403 });
+    const upstream = await fetchVodUpstream(decodedUrl);
+    if (!upstream.ok) {
+      if (upstream.reason === 'forbidden') {
+        return NextResponse.json(
+          { error: 'Proxy request to local or invalid network is forbidden' },
+          { status: 403 }
+        );
+      }
+      return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
     }
-
-    response = await fetch(decodedUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': decodedUrl,
-      },
-    });
+    response = upstream.response;
     if (!response.ok) {
       return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
     }

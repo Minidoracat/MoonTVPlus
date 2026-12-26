@@ -627,7 +627,8 @@ export async function searchTMDBMulti(
   apiKey: string,
   query: string,
   proxy?: string,
-  reverseProxyBaseUrl?: string
+  reverseProxyBaseUrl?: string,
+  includeAdult = false
 ): Promise<{ code: number; results: any[] }> {
   try {
     const actualKey = getNextApiKey(apiKey);
@@ -636,7 +637,7 @@ export async function searchTMDBMulti(
     }
 
     const baseUrl = reverseProxyBaseUrl || DEFAULT_TMDB_BASE_URL;
-    const url = `${baseUrl}/3/search/multi?api_key=${actualKey}&language=zh-CN&query=${encodeURIComponent(query)}&page=1`;
+    const url = `${baseUrl}/3/search/multi?api_key=${actualKey}&language=zh-CN&query=${encodeURIComponent(query)}&page=1&include_adult=${includeAdult ? 'true' : 'false'}`;
 
     const response = await universalFetch(url, proxy);
 

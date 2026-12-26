@@ -1,4 +1,4 @@
-import { getTMDBHotList } from '@/lib/tmdb.client';
+import { getTMDBHotList, searchTMDBMulti } from '@/lib/tmdb.client';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 
 // jsdom 测试环境没有 AbortSignal.timeout（universalFetch 依赖）
@@ -78,5 +78,27 @@ describe('getTMDBHotList', () => {
     const result = await getTMDBHotList('key', 'tv', 'week', 0, 25);
     expect(result.code).toBe(500);
     expect(result.list).toEqual([]);
+  });
+});
+
+describe('searchTMDBMulti', () => {
+  it('passes include_adult=false by default and true when explicitly allowed', async () => {
+    const nodeFetch = jest.requireMock('node-fetch') as jest.Mock;
+    nodeFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ results: [{ id: 330479, media_type: 'tv' }] }),
+    });
+
+    await searchTMDBMulti('key', 'ヒトリ妻');
+    const defaultUrl = String(
+      nodeFetch.mock.calls[nodeFetch.mock.calls.length - 1][0]
+    );
+    expect(defaultUrl).toContain('include_adult=false');
+
+    await searchTMDBMulti('key', 'ヒトリ妻', undefined, undefined, true);
+    const adultUrl = String(
+      nodeFetch.mock.calls[nodeFetch.mock.calls.length - 1][0]
+    );
+    expect(adultUrl).toContain('include_adult=true');
   });
 });

@@ -133,7 +133,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   再沒有才認「第一季」有寫沒寫的，這種要兩邊都寫明同一年。片名後面只寫一個 2 的不當第二季。譯名不同的不自動播，放在「名字很像，是這部嗎？」讓人選。
   搜尋結果裡沒有對得上的不算找過，按「重新整理」要真的重找。電視版（`src/lib/tv-search.ts`）的配對是另一套，只共用季數寫法
 - 每個來源都問過還是沒有同名的，才換別的譯名再找一次（`src/lib/search-again.ts`，播放頁和電視版共用，最多多等 12 秒）：先拿 `GET /api/search/names`
-  （`title-alias.ts` 的 `findOtherNames`，Bangumi＋豆瓣）給的名字對第一次的結果，伺服器搜尋時會順便問別名，多半已經在裡面；
+  （`title-alias.ts` 的 `findOtherNames`，Bangumi＋豆瓣；看得到成人內容的帳號在兩站都沒命中時，才補查 TMDB `include_adult=true` 且只認 `adult=true` 同年份唯一條目，不影響一般影片）給的名字對第一次的結果，伺服器搜尋時會順便問別名，多半已經在裡面；
   沒有才問片名裡最好認的那一段，再一個一個問那些名字，找到就停。開始播之後用來源寫的那個名字在背景再問一次，把其他來源補齊（`more`）。
   找到的會直接播，所以資料站上的名字要整個一樣、同一年、只有一部，太短的別名不用；這支不能和搜尋頁寬鬆的 `resolveTitleAliases` 合併。指定了來源的不跑
 - 「名字很像」（`closeness`）：同一年、片名夠像或整個包在裡面的；來源把整部放在同一筆的（年份較早、超過 26 集、要找的只多寫第幾季或哪一篇）也列，圖上寫「整套 N 集」，點了開集數最多的那個來源
@@ -150,6 +150,8 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - `hideNavigation` 只藏外框（`PageLayout` 的 `ui-full`），不能把內容拆掉重畫，播放器會斷；網頁全螢幕時 `useLayer(isWebFullscreen, …)` 讓返回鍵先退出全螢幕
 - Safari 網頁模式可 PiP；iOS 加到主畫面的 PWA 不支援 programmatic PiP，按子母畫面改開「子母畫面要用 Safari 開」面板（用 Safari 打開、分享、複製網址）
 - PWA／mobile 控制列 safe-area，避免右下角全螢幕鈕被圓角擋住
+
+- `src/lib/server/vod-proxy-fetch.ts`、`src/app/api/proxy/vod/{m3u8,segment,key}/route.ts`：開了「代理模式」的影片來源抓 `https://` 碰到連線重設／TLS 錯誤／逾時時，自動退回同主機 `http://` 重試（重試前再過一次 SSRF 檢查），並優先從 `x-forwarded-proto`／`x-forwarded-host` 組合改寫後的代理網址；未開代理或原本 HTTPS 正常的來源不受影響
 
 **檔案（衝突時優先留本地，再整合上游）**
 - `src/lib/ios-pwa.ts`
@@ -368,7 +370,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   寫入成人源回 403。成人源 id 從沒取到過時書架／歷史回 503、通知藏起全部漫畫更新（寧可讀不到也不露出）
 - 排程：沒開放或開著安全模式的人，成人源的書架項目和成人影片的收藏整個略過，不抓詳情、不發通知、不寄信。查更新時看到成人分類、紀錄或收藏卻沒有標記的，順便補上 `is_adult`
 - 影片：分類名對上 `yellow.ts` 的字就算成人（`isAdultType`）；「电影解说」也在那份字裡，但它只是雜項，誰都不列（`isListed`）、不算成人。
-  搜尋、按來源逛片、短劇的分類和清單、進階推薦照帳號濾掉（`canSeeAdultVideo`），搜尋、短劇、進階推薦的回應是 `private, no-store`；首頁短劇推薦是大家共用的快取，成人內容一律不放。
+  搜尋、按來源逛片、短劇的分類和清單、進階推薦、TMDB 搜尋與詳情（`include_adult` 與 `adult` 標記）照帳號濾掉（`canSeeAdultVideo`），回應一律 `private, no-store`；首頁短劇推薦是大家共用的快取，成人內容一律不放。
   看不到的人拿著連結打開詳情回 403 `code: 'adult'`（`rejectAdultVideo`）。
   播放紀錄和收藏存一個可省略的 `is_adult`，讀清單時略過（`hideAdultVideos`）、不刪資料；瀏覽器裡的搜尋暫存用 `searchCacheKey`，換帳號或切換安全模式後不會讀到舊的
 - 特殊來源（`SpecialSourceApis`，`/sp` 打開、`/under` 搜尋）整站都是成人片，分類名多半不在那份字裡，所以看來源、不看分類：

@@ -69,7 +69,10 @@ interface TMDBCombinedCreditsResponse {
 
 export type TitleAliasMode = 'title' | 'person';
 
-const aliasCache = new Map<string, { aliases: string[]; expires: number }>();
+const aliasCache = new Map<
+  string,
+  { aliases: string[]; isAdult: boolean; expires: number }
+>();
 const ALIAS_CACHE_TTL = 24 * 60 * 60 * 1000; // 别名几乎不变，缓存 24 小时
 const ALIAS_NEGATIVE_TTL = 5 * 60 * 1000; // 解析失败短缓存，避免豆瓣被挡时反复重试拖慢搜索
 const ALIAS_CACHE_MAX = 500;
@@ -89,12 +92,17 @@ const PERSON_RESOLVE_TIMEOUT = 8000;
 
 const CJK_REGEX = /[一-鿿]/;
 
-function setAliasCache(key: string, aliases: string[], ttl = ALIAS_CACHE_TTL) {
+function setAliasCache(
+  key: string,
+  aliases: string[],
+  ttl = ALIAS_CACHE_TTL,
+  isAdult = false
+) {
   if (aliasCache.size >= ALIAS_CACHE_MAX) {
     const oldest = aliasCache.keys().next().value;
     if (oldest !== undefined) aliasCache.delete(oldest);
   }
-  aliasCache.set(key, { aliases, expires: Date.now() + ttl });
+  aliasCache.set(key, { aliases, isAdult, expires: Date.now() + ttl });
 }
 
 function cleanAliasName(name: string): string {
@@ -620,10 +628,12 @@ export async function findOtherNames(
   title: string,
   year: number,
   includeAdult = false
-): Promise<string[]> {
+): Promise<{ names: string[]; isAdult: boolean }> {
   const cacheKey = `names:${includeAdult ? 'a' : 's'}:${year}:${title}`;
   const cached = aliasCache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.aliases;
+  if (cached && cached.expires > Date.now()) {
+    return { names: cached.aliases, isAdult: cached.isAdult };
+  }
 
   const cc = await getScriptConverters();
   const simplify = (name: string) => (cc ? cc.t2s(name) : name);
@@ -649,8 +659,11 @@ export async function findOtherNames(
     return film && !more.length ? film : [];
   };
   const found = await Promise.all([filmsOnBangumi, filmsOnDouban].map(pickOne));
+  let isAdult = false;
   if (includeAdult && found.every((list) => list.length === 0)) {
-    found.push(await pickOne(filmsOnTmdbAdult));
+    const film = await pickOne(filmsOnTmdbAdult);
+    isAdult = film.length > 0;
+    found.push(film);
   }
 
   const names = new Map<string, string>();
@@ -669,10 +682,11 @@ export async function findOtherNames(
     setAliasCache(
       cacheKey,
       list,
-      list.length ? ALIAS_CACHE_TTL : ALIAS_NEGATIVE_TTL
+      list.length ? ALIAS_CACHE_TTL : ALIAS_NEGATIVE_TTL,
+      isAdult
     );
   }
-  return list;
+  return { names: list, isAdult };
 }
 
 /**

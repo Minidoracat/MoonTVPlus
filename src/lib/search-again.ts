@@ -26,11 +26,17 @@ export const mainPart = (title: string) =>
       ''
     );
 
-const askNames = async (title: string, year: string): Promise<string[]> => {
+interface OtherNames {
+  names?: string[];
+  /** 伺服器已經在來源找到的同一部，片名也在 names 裡 */
+  films?: SearchResult[];
+}
+
+const askNames = async (title: string, year: string): Promise<OtherNames> => {
   const response = await fetch(
     `/api/search/names?${new URLSearchParams({ title, year })}`
   );
-  return response.ok ? (await response.json()).names : [];
+  return response.ok ? response.json() : {};
 };
 
 interface Asked {
@@ -90,7 +96,9 @@ export const searchAgain = async (
   };
   const main = ask(mainPart(title));
   const run = async () => {
-    names = await askNames(title, year).catch(() => []);
+    const other = await askNames(title, year).catch((): OtherNames => ({}));
+    names = other.names ?? [];
+    keep(other.films ?? []);
     if (same().length) return;
     await main;
     for (const name of names) {

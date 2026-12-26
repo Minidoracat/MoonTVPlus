@@ -12,12 +12,13 @@ const again = (
   {
     year = '2026',
     first = [] as SearchResult[],
+    films = [] as SearchResult[],
     fits = (_item: SearchResult): boolean => true,
   } = {}
 ) => {
   global.fetch = jest.fn().mockResolvedValue({
     ok: names !== null,
-    json: async () => ({ names }),
+    json: async () => ({ names, films }),
   });
   const search = jest.fn(async (query: string) => results[query] ?? []);
   return {
@@ -65,6 +66,21 @@ it('第一次就搜到、只是名字不同的：先給，再用它的名字把�
   expect(same).toEqual([here]);
   expect(await more).toEqual([here, there]);
   expect(asked()).toEqual(['世界最强魔女']);
+});
+
+it('伺服器已經在來源找到的直接用，不用再一個一個問', async () => {
+  const petals = film('樱花绽裂 飘落的花瓣');
+  const { done, asked } = again(
+    'さくら裂ク 散ル花びら',
+    ['樱花绽裂 飘落的花瓣', '樱裂·散落花瓣'],
+    {},
+    { films: [petals] }
+  );
+  const { same, more } = await done;
+  expect(same).toEqual([petals]);
+  // 開始播之後才用來源的名字補其他來源
+  await more;
+  expect(asked()).toEqual(['飘落的花瓣']);
 });
 
 it('同名同年但片型不對的不算，繼續問下一個名字', async () => {

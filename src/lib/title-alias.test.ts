@@ -3,7 +3,7 @@ import { getConfig } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
 import { searchFromApi } from '@/lib/downstream';
 import {
-  findOtherNames,
+  findOtherNames as findNames,
   resolveTitleAliases,
   searchFromApiWithQueries,
 } from '@/lib/title-alias';
@@ -25,6 +25,8 @@ jest.mock('@/lib/downstream', () => ({
 }));
 
 describe('這部片別的中文名', () => {
+  const findOtherNames = async (...asked: Parameters<typeof findNames>) =>
+    (await findNames(...asked)).names;
   const onBangumi = (...data: object[]) =>
     jest.mocked(fetchBangumiFromServer).mockResolvedValue({
       ok: true,
@@ -165,6 +167,10 @@ describe('這部片別的中文名', () => {
       ]);
       // 再用未開放查一次：仍然回空，不串用開放快取
       expect(await findOtherNames('ヒトリ妻', 2026, false)).toEqual([]);
+
+      // 資料站寫明是成人片的才標，快取拿出來的也要標對
+      expect((await findNames('ヒトリ妻', 2026, true)).isAdult).toBe(true);
+      expect((await findNames('ヒトリ妻', 2026, false)).isAdult).toBe(false);
     } finally {
       global.fetch = originalFetch;
     }

@@ -53,7 +53,9 @@ export async function DELETE(request: NextRequest) {
     }
 
     invalidateDeviceAccessToken(authInfo.username, tokenId);
-    await revokeRefreshToken(authInfo.username, tokenId);
+    if (!(await revokeRefreshToken(authInfo.username, tokenId))) {
+      return NextResponse.json({ error: '沒有登出成功，請再試一次' }, { status: 500 });
+    }
     const storage = getStorage();
     await storage.deletePushSubscriptionsByTokenId?.(authInfo.username, tokenId);
 

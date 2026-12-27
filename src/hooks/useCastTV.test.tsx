@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import type { CastMedia, CastNow, CastTV } from '@/lib/tv-cast';
 
-import { useCastTV } from './useCastTV';
+import { findCastTV, useCastTV } from './useCastTV';
 
 interface Call {
   method: string;
@@ -138,6 +138,98 @@ it('電視斷線時停止，斷線前的狀態不會讓遙控又跑回來', asyn
     await act(async () => jest.advanceTimersByTime(2_000));
     await take('GET').reply({ tvs: [tvWith(playing('a'))] });
     expect(result.current.casting?.phase).toBe('on');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('電視在播別人的片：先問，不換就什麼都不送、這裡也不停', async () => {
+  const onSend = jest.fn();
+  const media = { key: 'x+2' } as Omit<CastMedia, 'id'>;
+  const { result } = renderHook(() =>
+    useCastTV({ open: false, getMedia: () => ({ spot: '1', media }), onSend })
+  );
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  const tv = tvWith({ ...playing('a'), by: 'kid' });
+  await act(async () => void result.current.cast(tv));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(calls).toEqual([]);
+  expect(onSend).not.toHaveBeenCalled();
+
+  confirm.mockReturnValue(true);
+  await act(async () => void result.current.cast(tv));
+  const first = take('POST');
+  expect(first.body.over).toBe('a');
+  // 問的時候電視又換了一部，網站擋下來，再問一次
+  await first.reply({ status: 'busy', tv: tvWith(playing('b')) });
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(take('POST').body.over).toBe('b');
+
+  // 名單上是閒著的，送出去才知道在播
+  confirm.mockClear();
+  confirm.mockReturnValue(false);
+  let spot = '1';
+  const resume = jest.fn();
+  onSend.mockReturnValue(resume);
+  const { result: other } = renderHook(() =>
+    useCastTV({ open: false, getMedia: () => ({ spot, media }), onSend })
+  );
+  await act(async () => void other.current.cast(tvWith(null)));
+  expect(resume).not.toHaveBeenCalled();
+  await take('POST').reply({ status: 'busy', tv: tvWith(playing('c')) });
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(calls).toEqual([]);
+  expect(other.current.casting).toBeNull();
+  // 送出時停下來的，不換就接著播
+  expect(resume).toHaveBeenCalledTimes(1);
+  expect(other.current.busy).toBe(false);
+
+  // 問的時候這裡自己接到下一集：不能把新的一集當成原本那一集送
+  confirm.mockImplementation(() => {
+    spot = '2';
+    return true;
+  });
+  await act(async () => void other.current.cast(tv));
+  expect(calls).toEqual([]);
+  expect(other.current.error).toContain('換了一集');
+
+  // 關掉很久的電視，留著的是關掉前播的，不用問
+  confirm.mockClear();
+  const off = tvWith(playing('a'), { online: false, ago: 61_000 });
+  await act(async () => void other.current.cast(off));
+  expect(confirm).not.toHaveBeenCalled();
+  expect(take('POST').body.over).toBe('');
+  confirm.mockRestore();
+});
+
+it('別人投的同一部片不自動接手，從首頁的遙控過來才接', async () => {
+  const tv = tvWith({ ...playing('a', 'x+1'), by: 'kid' });
+  const find = async () => {
+    const found = findCastTV('x+1');
+    await take('GET').reply({ tvs: [tv] });
+    return found;
+  };
+  expect(await find()).toBeUndefined();
+  window.history.replaceState(null, '', '/play?tv=tv');
+  expect(await find()).toEqual(tv);
+  window.history.replaceState(null, '', '/');
+});
+
+it('電視從名單上不見超過 1 分鐘，遙控就收起來', async () => {
+  jest.useFakeTimers();
+  try {
+    const { result } = start();
+    const wait = async (ms: number) => {
+      await act(async () => jest.advanceTimersByTime(ms));
+      await take('GET').reply({ tvs: [] });
+    };
+    await wait(2_000);
+    expect(result.current.casting).toMatchObject({
+      phase: 'on',
+      online: false,
+    });
+    await wait(60_000);
+    expect(result.current.casting?.phase).toBe('over');
   } finally {
     jest.useRealTimers();
   }

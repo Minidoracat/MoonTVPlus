@@ -6,6 +6,7 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { splitKey } from '@/lib/film';
 import { hideAdultVideos } from '@/lib/permissions';
+import { readCastTicket } from '@/lib/server/playback-token';
 import { PlayRecord } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -69,19 +70,31 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    if (authInfo.username !== process.env.USERNAME) {
+    const body = await request.json();
+    const { key, record }: { key: string; record: PlayRecord } = body;
+
+    // 家人投到主人的電視，寫給投的人。票不對就不寫，不能退回去寫主人的
+    const cast = body.ticket
+      ? readCastTicket(body.ticket, authInfo.username, key)
+      : undefined;
+    if (cast === null) {
+      return NextResponse.json({ error: 'Invalid ticket' }, { status: 403 });
+    }
+    const username = cast?.by ?? authInfo.username;
+
+    if (username !== process.env.USERNAME) {
       // 非站长，检查用户存在或被封禁
-      const userInfoV2 = await db.getUserInfoV2(authInfo.username);
+      const userInfoV2 = await db.getUserInfoV2(username);
       if (!userInfoV2) {
         return NextResponse.json({ error: '用户不存在' }, { status: 401 });
       }
       if (userInfoV2.banned) {
         return NextResponse.json({ error: '用户已被封禁' }, { status: 401 });
       }
+      if (cast && cast.since !== userInfoV2.created_at) {
+        return NextResponse.json({ error: 'Invalid ticket' }, { status: 403 });
+      }
     }
-
-    const body = await request.json();
-    const { key, record }: { key: string; record: PlayRecord } = body;
 
     if (!key || !record) {
       return NextResponse.json(
@@ -108,7 +121,7 @@ export async function POST(request: NextRequest) {
     }
 
     const previous = source.startsWith('tvbox:') && !record.line
-      ? await db.getPlayRecord(authInfo.username, source, id)
+      ? await db.getPlayRecord(username, source, id)
       : null;
     const finalRecord = {
       ...record,
@@ -116,11 +129,11 @@ export async function POST(request: NextRequest) {
       save_time: record.save_time ?? Date.now(),
     } as PlayRecord;
 
-    await db.savePlayRecord(authInfo.username, source, id, finalRecord);
+    await db.savePlayRecord(username, source, id, finalRecord);
 
     // 异步清理旧的播放记录（不阻塞响应）
     (db as any).storage
-      .cleanupOldPlayRecords(authInfo.username)
+      .cleanupOldPlayRecords(username)
       .catch((err: Error) => {
         console.error('异步清理播放记录失败:', err);
       });

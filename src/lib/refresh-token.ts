@@ -115,24 +115,26 @@ export async function verifyRefreshToken(
   }
 }
 
-// 撤销单个 Token
+// 撤销单个 Token。false：没有撤销成功，那台还登录着
 export async function revokeRefreshToken(
   username: string,
   tokenId: string
-): Promise<void> {
+): Promise<boolean> {
   const hashKey = `user_tokens:${username}`;
   const storage = await loadStorage();
 
   if (!storage || typeof (storage as any).adapter?.hDel !== 'function') {
     console.warn('Redis Hash not supported');
-    return;
+    return false;
   }
 
   try {
     await (storage as any).adapter.hDel(hashKey, tokenId);
     console.log(`Revoked refresh token for ${username}:${tokenId}`);
+    return true;
   } catch (error) {
     console.error('Failed to revoke refresh token:', error);
+    return false;
   }
 }
 

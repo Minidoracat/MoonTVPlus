@@ -179,12 +179,14 @@ export default function CastRemote({
         <span>{duration ? clock(duration) : '--:--'}</span>
       </div>
       <div className='ui-pa-tv-b' role='group' aria-label='電視遙控'>
-        <Key
-          icon={SkipBack}
-          label='上一集'
-          disabled={busy || !online}
-          onClick={onPrev}
-        />
+        {(onPrev || onNext) && (
+          <Key
+            icon={SkipBack}
+            label='上一集'
+            disabled={busy || !online}
+            onClick={onPrev}
+          />
+        )}
         <Key
           icon={Rewind}
           label={`倒退 ${STEP} 秒`}
@@ -206,12 +208,14 @@ export default function CastRemote({
           disabled={!canSeek}
           onClick={() => jump(STEP)}
         />
-        <Key
-          icon={SkipForward}
-          label='下一集'
-          disabled={busy || !online}
-          onClick={onNext}
-        />
+        {(onPrev || onNext) && (
+          <Key
+            icon={SkipForward}
+            label='下一集'
+            disabled={busy || !online}
+            onClick={onNext}
+          />
+        )}
       </div>
       <div className='ui-acts'>
         {problem ? (

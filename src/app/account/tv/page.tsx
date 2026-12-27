@@ -15,6 +15,7 @@ import { useSearchParams } from 'next/navigation';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { AccountFrame, useMe } from '@/components/account/AccountFrame';
+import { MyTVs } from '@/components/account/MyTVs';
 import { TvScanner } from '@/components/account/TvScanner';
 import { useLoad } from '@/components/account/useLoad';
 import { useSite } from '@/components/SiteProvider';
@@ -307,7 +308,7 @@ function Web({ origin }: { origin: string }) {
 }
 
 export default function TvPage() {
-  const { tvbox, role } = useMe();
+  const { tvbox, role, accounts } = useMe();
   const { tv } = useSite().features;
   const owner = role === 'owner';
   const tab = useSearchParams().get('tab') ?? (tvbox ? 'box' : 'web');
@@ -352,6 +353,7 @@ export default function TvPage() {
 
   return (
     <AccountFrame page='tv'>
+      {accounts && <MyTVs />}
       <Tabs items={TABS} value={tab} label='用什麼看' />
       <div className='ui-sa-tv'>{body}</div>
     </AccountFrame>

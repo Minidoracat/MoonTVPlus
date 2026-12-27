@@ -1,12 +1,22 @@
 import { Tv, TvMinimal } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
+import type { CastTV } from '@/lib/tv-cast';
 import type { CastRemote } from '@/hooks/useCastTV';
 
 import { RowsSkel } from '@/components/account/RowsSkel';
 import { Btn, Li, List, Note, Sheet } from '@/components/ui';
 
-/** 選要投到哪一台。只有一台就直接送，不用再選 */
+/** 電視現在在做什麼 */
+export const castText = ({ online, now, owner }: CastTV) => {
+  if (!online) return '沒有開著 MoonTV';
+  if (!now) return '開著';
+  if (now.hidden) return '使用中';
+  const who = now.by && now.by !== owner ? `${now.by} ` : '';
+  return `${who}正在播「${now.title}」`;
+};
+
+/** 選要投到哪一台。只有自己的一台就直接送，不用再選；別人的要自己按，不會不小心投過去 */
 export default function CastSheet({
   open,
   onClose,
@@ -21,7 +31,8 @@ export default function CastSheet({
     if (!open) auto.current = false;
     else if (tvs && !auto.current) {
       auto.current = true;
-      if (tvs.length === 1 && casting?.phase !== 'waiting') void cast(tvs[0]);
+      const only = tvs.length === 1 && !tvs[0].owner;
+      if (only && casting?.phase !== 'waiting') void cast(tvs[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看打開後第一次拿到的名單
   }, [open, tvs]);
@@ -65,7 +76,7 @@ export default function CastSheet({
       {tvs?.length === 0 && !error && (
         <Note title='還沒有電視'>
           在 Fire TV 打開 MoonTV
-          App，用手機掃畫面上的碼登入，電視就會出現在這裡。
+          App，用手機掃畫面上的碼登入，電視就會出現在這裡。家人的電視，請他在「帳號」的「在電視上看」授權給你。
         </Note>
       )}
       {tvs && tvs.length > 0 && (
@@ -76,13 +87,9 @@ export default function CastSheet({
                 key={tv.id}
                 icon={tv.online ? Tv : TvMinimal}
                 name={tv.name}
-                sub={
-                  !tv.online
-                    ? '沒有開著 MoonTV'
-                    : tv.now
-                    ? `正在播「${tv.now.title}」`
-                    : '開著'
-                }
+                sub={[tv.owner && `${tv.owner} 的電視`, castText(tv)]
+                  .filter(Boolean)
+                  .join('，')}
                 right={
                   <Btn
                     kind={tv.online ? 'p' : undefined}

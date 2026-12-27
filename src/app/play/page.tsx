@@ -280,7 +280,8 @@ interface SearchCachePayload {
 
 type CustomSubtitleEngine = 'native' | 'jassub' | 'bitsub';
 type PlaybackSourceBadge = 'local' | 'offline' | null;
-type KeptSpot = Spot & { from?: [source: string, id: string] };
+/** from：紀錄在哪個來源。null 是接手別人投的，自己原本那一筆不能搬走 */
+type KeptSpot = Spot & { from?: [source: string, id: string] | null };
 type HarmonyHlsPlaybackMode = 'hlsjs' | 'native';
 type NetdiskHlsPlaybackMode = 'hlsjs' | 'native';
 
@@ -2530,7 +2531,12 @@ function PlayPageClient() {
   const tv = useCastTV({
     open: panel === 'cast',
     getMedia: () => castMedia(),
-    onSend: () => artPlayerRef.current?.pause(),
+    onSend: () => {
+      const player = artPlayerRef.current;
+      if (!player?.playing) return undefined;
+      player.pause();
+      return () => void player.play();
+    },
   });
   /** 電視在播，或停了還沒回來這裡看。這時播放器收掉，不會兩邊一起出聲，進度也只有電視在寫 */
   const onTV = tv.casting?.phase === 'waiting' ? null : tv.casting;
@@ -6570,6 +6576,9 @@ function PlayPageClient() {
         watching.source,
         watching.id,
       ];
+      // 接手別人投的：自己原本那一筆不是電視在寫的，留著不搬
+      const othersCast =
+        kept?.from === null || Boolean(onTVRef.current?.now?.by);
 
       // 如果新源的集数跟旧源的集数不一致，清除当前剧集的所有弹幕缓存
       const oldEpisodeCount = detail?.episodes?.length || 0;
@@ -6587,7 +6596,10 @@ function PlayPageClient() {
         : await getSourceSwitchResumeTime(targetIndex, spot.at);
       resumeTimeRef.current = resumeTime;
       keepSpot(
-        land.kept && { ...land.kept, from: [previousSource, previousId] }
+        land.kept && {
+          ...land.kept,
+          from: othersCast ? null : [previousSource, previousId],
+        }
       );
 
       // 更新URL参数（不刷新页面）
@@ -6663,7 +6675,7 @@ function PlayPageClient() {
           };
 
           const move = () =>
-            previousSource && previousId
+            previousSource && previousId && !othersCast
               ? migratePlayRecord(
                   previousSource,
                   previousId,
@@ -6795,7 +6807,12 @@ function PlayPageClient() {
       // 还要走一遍切集的准备（保存单集进度、显示加载、恢复音量倍速），
       // 否则重建播放器后进度停在 0、音量回到 0.7。
       prepareEpisodeSwitch();
-      keepSpot(land.kept);
+      keepSpot(
+        land.kept && {
+          ...land.kept,
+          from: onTVRef.current?.now?.by ? null : kept?.from,
+        }
+      );
       resumeTimeRef.current =
         land.startTime ||
         loadLocalEpisodeProgress(episodeProgressContentKey, targetIndex);
@@ -6891,6 +6908,8 @@ function PlayPageClient() {
     const casting = onTVRef.current;
     const casted =
       casting?.now?.index === currentEpisodeIndexRef.current + 1 && casting;
+    // 別人投的，那是別人看到的地方
+    if (casted && casted.now?.by) return;
     if (!casted && (!artPlayerRef.current || !mediaReadyRef.current)) {
       return;
     }

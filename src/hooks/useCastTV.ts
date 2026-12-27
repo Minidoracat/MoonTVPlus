@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { CastMedia, CastNow, CastOrder, CastTV } from '@/lib/tv-cast';
 
-import { toast } from '@/components/ui';
+import { confirmBox, toast } from '@/components/ui';
 
 /** 電視沒開時，伺服器把影片留多久（tv-cast-hub.js 的 WAIT_MS） */
 const WAIT_MS = 60_000;
 const LOOK_MS = 2_000;
 /** 伺服器等電視 5 秒，這裡要更久 */
 const REPLY_MS = 8_000;
+/** 斷線超過這麼久，就不當它還在播 */
+export const LOST_MS = 60_000;
 
 /** 這一頁投出去的那一次 */
 export interface Casting {
@@ -31,7 +33,11 @@ export interface Casting {
 }
 
 /** 電視現在播到第幾秒 */
-export const castAt = ({ now, nowAt, phase }: Casting) => {
+export const castAt = ({
+  now,
+  nowAt,
+  phase,
+}: Pick<Casting, 'now' | 'nowAt' | 'phase'>) => {
   if (!now) return 0;
   const gone =
     phase === 'on' && now.status === 'playing'
@@ -59,6 +65,8 @@ export interface CastRemote {
 }
 
 interface Reply {
+  /** HTTP 狀態；連不上是空的 */
+  code?: number;
   status?: string;
   error?: string;
   tv?: CastTV;
@@ -66,7 +74,7 @@ interface Reply {
 }
 
 /** 連不上網站、等太久是空物件 */
-const ask = async (method: string, body?: object): Promise<Reply> => {
+export const askTV = async (method: string, body?: object): Promise<Reply> => {
   const late = new AbortController();
   const timer = window.setTimeout(() => late.abort(), REPLY_MS);
   try {
@@ -78,7 +86,7 @@ const ask = async (method: string, body?: object): Promise<Reply> => {
         body: JSON.stringify(body),
       }),
     });
-    return await response.json();
+    return { ...(await response.json()), code: response.status };
   } catch {
     return {};
   } finally {
@@ -86,7 +94,7 @@ const ask = async (method: string, body?: object): Promise<Reply> => {
   }
 };
 
-const OFFLINE = '電視沒有回應，看一下 MoonTV 是不是還開著。';
+export const OFFLINE = '電視沒有回應，看一下 MoonTV 是不是還開著。';
 
 /** 投到電視和遙控。一個播放頁一份，選電視的面板和遙控畫面都看這裡 */
 export function useCastTV(options: {
@@ -97,8 +105,8 @@ export function useCastTV(options: {
     spot: string;
     media: Omit<CastMedia, 'id' | 'replaces'>;
   } | null;
-  /** 要送了，這裡先停下來 */
-  onSend: () => void;
+  /** 要送了，這裡先停下來。本來在播的話回傳怎麼接著播，問了又說不換時用 */
+  onSend: () => (() => void) | void;
 }): CastRemote {
   const [tvs, setTvs] = useState<CastTV[] | null>(null);
   const [casting, setCasting] = useState<Casting | null>(null);
@@ -125,7 +133,7 @@ export function useCastTV(options: {
   const send = async (method: string, body: object) => {
     sent.current += 1;
     flying.current += 1;
-    const reply = await ask(method, body);
+    const reply = await askTV(method, body);
     flying.current -= 1;
     return reply;
   };
@@ -157,8 +165,12 @@ export function useCastTV(options: {
       }
     } else if (was.phase === 'on') {
       if (!tv?.online) {
-        // 網站剛重啟，電視還沒連回來
-        if (was.online && was.now) {
+        if (!tv && performance.now() - was.nowAt > LOST_MS) {
+          // 主人收回授權，或電視登出了
+          const now = was.now && { ...was.now, at: castAt(was) };
+          keep({ ...was, phase: 'over', now, why: `找不到「${was.name}」了` });
+        } else if (was.online && was.now) {
+          // 網站剛重啟，電視還沒連回來
           const now = { ...was.now, at: castAt(was) };
           keep({ ...was, online: false, now: { ...now, status: 'buffering' } });
         }
@@ -192,25 +204,69 @@ export function useCastTV(options: {
   };
 
   /** follow：接著正在播的（或剛播完的）那次投放 */
-  const post = async (tv: { id: string; name: string }, follow: boolean) => {
-    const got = latest.current.getMedia();
+  const post = async (
+    tv: Pick<CastTV, 'id' | 'name'> & Partial<CastTV>,
+    follow: boolean
+  ) => {
+    let got = latest.current.getMedia();
     if (!got) {
       setError('這個來源的影片電視讀不到，換一個來源再投。');
       return '';
     }
-    const { spot, media } = got;
+    const { spot } = got;
+    const { key } = got.media;
     const was = mine.current;
     const again =
       was?.phase === 'waiting' && was.tv === tv.id && was.spot === spot;
     const id = again ? was.id : `${Date.now()}-${Math.random()}`;
     const replaces = follow && was?.phase === 'on' ? was.id : '';
-    latest.current.onSend();
-    setBusy(true);
-    setError('');
-    const reply = await send('POST', {
-      id: tv.id,
-      media: { ...media, id, replaces },
-    });
+    // 電視在播別的要先問。這裡照名單先看一次；名單可能是幾秒前的，網站還會再擋一次
+    let { now: playing } = tv;
+    // 關掉很久的電視，留著的是關掉前的
+    if (
+      (!tv.online && (tv.ago ?? 0) > LOST_MS) ||
+      playing?.id === id ||
+      (key && playing?.key === key && !playing.by)
+    ) {
+      playing = null;
+    }
+    let over = '';
+    let reply: Reply;
+    let resume: (() => void) | void = undefined;
+    do {
+      if (playing) {
+        const { hidden, by, title, episode } = playing;
+        const film = hidden
+          ? '別的片'
+          : `「${title}${episode && ` ${episode}`}」`;
+        const yes = await confirmBox({
+          title: '換掉電視上正在播的片？',
+          text: `${
+            by ? `${by} 正在看` : '電視正在播'
+          }${film}，看到哪裡會先存好。`,
+          no: '先不要',
+          yes: '換成這部',
+        });
+        // 問的時候這裡還在播：秒數要重拿，也可能自己接到下一集了
+        got = latest.current.getMedia();
+        if (!yes || got?.spot !== spot) {
+          setBusy(false);
+          resume?.();
+          if (yes) setError('剛剛換了一集，請再投一次。');
+          return '';
+        }
+        over = playing.id;
+      }
+      resume = latest.current.onSend() ?? resume;
+      setBusy(true);
+      setError('');
+      reply = await send('POST', {
+        id: tv.id,
+        over,
+        media: { ...got.media, id, replaces },
+      });
+      playing = reply.tv?.now;
+    } while (reply.status === 'busy' && playing);
     setBusy(false);
     const next: Casting = {
       tv: tv.id,
@@ -294,7 +350,7 @@ export function useCastTV(options: {
     if (document.visibilityState !== 'visible') return;
     const before = sent.current;
     looking.current = true;
-    const reply = await ask('GET');
+    const reply = await askTV('GET');
     looking.current = false;
     if (sent.current !== before) return;
     if (reply.tvs) {
@@ -382,10 +438,19 @@ export function useCastTV(options: {
   };
 }
 
-/** 正在播這部片的電視，剛斷線不到 1 分鐘的也算。查不到就當沒有，不要擋住這裡播 */
+/** 剛斷線不到 1 分鐘的也算在播 */
+export const isPlaying = ({ now, online, ago }: CastTV) =>
+  Boolean(now) && (online || ago < LOST_MS);
+
+/**
+ * 正在播這部片的電視。查不到就當沒有，不要擋住這裡播。
+ * 別人投的不接手，自己可能只是剛好也在看這部；從首頁的遙控過來才算（網址帶 tv）
+ */
 export const findCastTV = async (key: string) => {
-  const { tvs } = await ask('GET');
+  const { tvs } = await askTV('GET');
+  const wanted = new URLSearchParams(window.location.search).get('tv');
   return tvs?.find(
-    ({ now, online, ago }) => now?.key === key && (online || ago < 60_000)
+    (tv) =>
+      isPlaying(tv) && tv.now?.key === key && (!tv.now.by || tv.id === wanted)
   );
 };

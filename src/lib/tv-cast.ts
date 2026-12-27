@@ -1,6 +1,6 @@
 import type { PlayRecord } from './types';
 
-/** 送給電視的一部片。改欄位要一起改 moontv-firetv 的 Cast.kt */
+/** 送給電視的一部片。改欄位要一起改 moontv-firetv 的 Cast.kt；網站送出前還會補上 by、ticket、adult、expect */
 export interface CastMedia {
   /** 這一次投放。重送時不變，電視才不會從頭再播 */
   id: string;
@@ -20,11 +20,28 @@ export interface CastMedia {
   record: Omit<PlayRecord, 'play_time' | 'total_time' | 'save_time'>;
 }
 
+/** 主人讓誰用他的電視 */
+export interface CastShare {
+  user: string;
+  /** 到什麼時候，0 是一直可以 */
+  until: number;
+  /** 那個帳號什麼時候建立的。刪掉後有人用同名註冊的不算 */
+  since: number;
+}
+
+export const castShareKey = (owner: string) => `tv_cast_share:${owner}`;
+
 /** 電視播到哪。改欄位要一起改 moontv-firetv 的 PlayerActivity.report() */
 export interface CastNow {
   /** 哪一次投放 */
   id: string;
   key: string;
+  /** 誰投的；自己投的是空的 */
+  by?: string;
+  /** 只有電視回報時有，網站不會傳給手機 */
+  adult?: boolean;
+  /** 不能讓這個人看到是哪一部，key 和片名都是空的 */
+  hidden?: boolean;
   /** 第幾集，從 1 起 */
   index: number;
   title: string;
@@ -50,6 +67,10 @@ export interface CastNow {
 
 export interface CastTV {
   id: string;
+  /** 誰的電視；自己的是空的 */
+  owner?: string;
+  /** 自己的電視才有，登出用（登入裝置的 tokenId） */
+  device?: string;
   name: string;
   online: boolean;
   seenAt: number;

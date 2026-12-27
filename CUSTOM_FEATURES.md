@@ -569,23 +569,33 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 進度由電視寫回同一筆播放紀錄。投出去後播放器那一格換成電視的遙控：暫停、進度、上下集、畫質、倍速、音量、停止，
 在頁面上換集、換來源就是換電視上的。原本的 AirPlay 留在播放器裡，叫「AirPlay」。
 
+首頁最上面是「電視正在播」的卡片（`useOnTV`：在播每 5 秒問一次、沒播每 15 秒、不在前景不問），能直接暫停、停止、開遙控；
+自己投的那一部這時從「接著看」拿掉。電視只登入主人一份，主人在「帳號 → 在電視上看」選讓誰用、用到什麼時候、隨時收回；
+家人用自己的帳號投放和遙控，看到哪寫進家人的紀錄。電視在播別的時先問再換。
+
 ### 新增檔案
 
 | 檔案 | 作用 |
 |---|---|
 | `src/lib/tv-cast-hub.js` | 在線的電視和它播到哪（`tv-cast:state`）。`server.js` 收連線、`/api/tv-cast` 送影片和遙控，共用 `globalThis` 上的同一份（和 `tv-remote-hub.js` 同一個做法） |
 | `src/lib/tv-cast.ts` | 送過去的資料長什麼樣子；`castUrl` 從本站轉送的網址拆出片源網址，電視讀不到的回 `null` |
-| `src/app/api/tv-cast/route.ts` | `GET` 列出自己的電視，`POST` 送影片，`PATCH` 遙控 |
+| `src/app/api/tv-cast/route.ts` | `GET` 列出自己的和別人授權的電視，`POST` 送影片，`PATCH` 遙控 |
+| `src/app/api/tv-cast/share/route.ts` | 誰能用我的電視：讀、授權（改期限）、收回。存在 `tv_cast_share:<主人>` |
 | `src/app/api/tv-cast/token/route.ts` | 電視拿 30 分鐘的播放通行碼 |
-| `src/lib/server/tv-cast-policy.ts`、`src/components/admin/tv-cast.tsx` | 整站開關與停用的帳號，後台「網站 → 投到電視」 |
+| `src/lib/server/tv-cast-policy.ts` | 誰能投、誰能用誰的電視，和給每個人看的樣子（`castTVFor`） |
+| `src/components/admin/tv-cast.tsx` | 整站開關與停用的帳號，後台「網站 → 投到電視」 |
+| `src/hooks/useOnTV.ts`、`src/components/home/OnTV.tsx`、`src/components/home/TVPanel.tsx` | 首頁的電視卡片和遙控面板 |
+| `src/components/account/MyTVs.tsx` | 帳號頁：自己的電視（登出）、讓誰用 |
 | `src/lib/server/device-limit.ts` | 每台電視最多同時 6 條、每分鐘 600 次，超過回 429 |
 | `src/hooks/useCastTV.ts` | 這一頁投出去的那一次：送影片、遙控、每 2 秒問電視播到哪 |
 | `src/components/play/CastRemote.tsx` | 蓋在播放器那一格的遙控，和電視的設定面板 |
-| `src/components/play/CastSheet.tsx` | 選電視的面板；只有一台就直接送 |
+| `src/components/play/CastSheet.tsx` | 選電視的面板；只有自己的一台就直接送，別人的要自己按 |
 
 ### 修改的上游檔案
 
-`server.js`（`tv-cast:register`）、`src/app/play/page.tsx`（工具列的按鈕、`playRecordBase`、`castMedia`、`onTV`、`attachTV`、`followTV`、`<CastRemote>`、`<CastSheet>`，投出去後 `saveCurrentPlayProgress` 不寫）、
+`server.js`（`tv-cast:register`）、`src/app/page.tsx`（`<OnTV>`）、`src/app/account/tv/page.tsx`（`<MyTVs>`）、
+`src/app/api/playrecords/route.ts`（帶 `ticket` 就寫給投的人）、`src/lib/db.ts`（刪帳號時刪授權名單）、
+`src/lib/refresh-token.ts`（`revokeRefreshToken` 回傳有沒有成功）、`src/app/play/page.tsx`（工具列的按鈕、`playRecordBase`、`castMedia`、`onTV`、`attachTV`、`followTV`、`<CastRemote>`、`<CastSheet>`，投出去後 `saveCurrentPlayProgress` 不寫）、
 `src/hooks/useMine.ts`（看得到頁面時每 15 秒再讀一次播放紀錄）、`src/lib/db.client.ts`（匯出 `keepMarks`；`getLatestPlayRecords` 讓播放頁一打開先問伺服器，這台手機的快取可能比電視寫的舊）、
 `src/components/play/MoreSheet.tsx`、`src/components/play/PlayerBar.tsx`（AirPlay 改名），其餘見上面的衝突熱檔。
 
@@ -605,11 +615,20 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - **狀態只聽電視說的**（`tv-cast:state`），電視先送狀態再回「收到了」，所以拿到回覆時狀態已經是新的。
   `now` 是 `null` 代表沒在播，沒有這個欄位代表舊版 App、不能遙控
 - **換集帶 `replaces`**：電視已經沒在播原本那一部就不收，不會過一陣子突然換片
+- **先問再換要擋三層**：手機照名單先問；網站再比一次（`mustAsk`，問過的帶 `over`）；電視收到時比 `expect`，
+  和網站以為的不同就不收（上一部剛送到、狀態還沒回來時會這樣）。從遙控過去換集、換來源算遙控，不問
+- **授權每次都現查**（`canUseTVOf`）：到期、收回、停用馬上生效。記著對方帳號建立的時間（`since`），刪掉後有人用同名註冊的不算
+- **家人投的進度靠 `ticket` 寫**：電視登入的是主人，只有網站簽的票能寫進別人的紀錄。票不對就回 403，不能退回去寫主人的。
+  收回授權後，已經在播的那一部照樣寫給投的人
+- **給手機看的電視一律過 `castTVFor`**：成人片（含特殊來源）別人只看到「電視使用中」，片名、來源都不能送出去；
+  分不出來也當成是。先播別集時 `key` 是空的，看不出來源，所以送出前就判斷好放在 `adult`
+- **接手別人投的片，自己原本的紀錄不能搬走**（`KeptSpot.from` 是 `null`），也不能把別人看到的秒數存進這台手機
+- 電視代號是 `username` 和 `tokenId` 的雜湊，家人拿不到主人的 `tokenId`
 - **電視連上了不等於送到**：`CastSheet` 等的是電視對這一次投放（`media.id`）的回答，放在清單的 `last`
 - **名額要跟著 `request.signal` 還**（`device-limit.ts`）：還沒回應就斷線時，Next 不會讀也不會取消回應的內容
 - `server.js` 收到 `tv-cast:register` 時電視不會要求回覆，登記不能寫在 `callback?.(…)` 的參數裡：沒有 callback 時參數不會執行
 
-測試：`src/lib/tv-cast.test.ts`、`src/hooks/useCastTV.test.tsx`、`src/lib/server/tv-playback.test.ts`。改了 `server.js` 或 `tv-cast-hub.js` 要重啟網站。
+測試：`src/lib/tv-cast.test.ts`、`src/hooks/useCastTV.test.tsx`、`src/app/api/tv-cast/route.test.ts`、`src/lib/server/tv-playback.test.ts`。改了 `server.js` 或 `tv-cast-hub.js` 要重啟網站。
 
 ## 設定鍵一覽（localStorage）
 

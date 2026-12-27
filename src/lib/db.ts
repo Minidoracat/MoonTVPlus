@@ -9,6 +9,7 @@ import {
   MusicV2PlaylistItem,
   MusicV2PlaylistRecord,
 } from './music-v2';
+import { castShareKey } from './tv-cast';
 import {
   DanmakuFilterConfig,
   Favorite,
@@ -701,6 +702,7 @@ export class DbManager {
 
   async deleteUserV2(userName: string): Promise<void> {
     await this.deleteGlobalValue(mangaSearchedStoreKey(userName));
+    await this.deleteGlobalValue(castShareKey(userName));
     if (typeof (this.storage as any).deleteUserV2 === 'function') {
       await (this.storage as any).deleteUserV2(userName);
     }

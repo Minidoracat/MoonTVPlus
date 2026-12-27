@@ -24,10 +24,12 @@ import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import type { DoubanItem } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 import { usePlayRecords } from '@/hooks/useMine';
+import { useOnTV } from '@/hooks/useOnTV';
 
 import { SafeModeRow } from '@/components/account/SafeModeRow';
 import ContinueWatching, { HeroSkel } from '@/components/ContinueWatching';
 import FireworksCanvas from '@/components/FireworksCanvas';
+import OnTV from '@/components/home/OnTV';
 import { TodayPicks, useToday } from '@/components/home/today';
 import HttpWarningDialog from '@/components/HttpWarningDialog';
 import PageLayout from '@/components/PageLayout';
@@ -338,7 +340,14 @@ function Announcement() {
 function HomeClient() {
   const nav = useNav();
   const { safeMode } = useSite();
-  const records = usePlayRecords();
+  const { tvs, look } = useOnTV();
+  const saved = usePlayRecords();
+  // 正在電視上播的已經有一張卡了
+  const records =
+    saved &&
+    saved.filter(
+      ({ key }) => !tvs.some(({ now }) => !now.by && now.key === key)
+    );
   const [layout, setLayout] = useState<HomeLayout>();
   const [showHttpWarning, setShowHttpWarning] = useState(true);
   const today = useToday(Boolean(layout?.today));
@@ -378,6 +387,9 @@ function HomeClient() {
           <SafeModeRow />
         </div>
       )}
+      {tvs.map((tv) => (
+        <OnTV key={tv.id} tv={tv} look={look} />
+      ))}
       {top}
       {!resume && layout.mine && (
         <p className='ui-dim ui-home-tip'>

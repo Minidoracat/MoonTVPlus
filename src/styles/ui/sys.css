@@ -229,6 +229,13 @@
 .ui-sa-form .ui-btn {
   justify-self: start;
 }
+.ui-sa-my {
+  max-width: 560px;
+  margin-bottom: 28px;
+}
+.ui-sa-my .ui-lt:first-child {
+  margin-top: 0;
+}
 .ui-sa-tv {
   display: grid;
   gap: 24px;

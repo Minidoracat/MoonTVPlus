@@ -1,123 +1,56 @@
 import { Tv, TvMinimal } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
-import type { CastMedia, CastTV } from '@/lib/tv-cast';
+import type { CastRemote } from '@/hooks/useCastTV';
 
 import { RowsSkel } from '@/components/account/RowsSkel';
-import { Btn, Li, List, Note, Sheet, toast } from '@/components/ui';
+import { Btn, Li, List, Note, Sheet } from '@/components/ui';
 
-/** 電視沒開時，伺服器把影片留多久（tv-cast-hub.js 的 WAIT_MS） */
-const WAIT_MS = 60_000;
-
-/** 把這一集送到電視的 MoonTV App。只有一台就直接送，不用再選 */
+/** 選要投到哪一台。只有一台就直接送，不用再選 */
 export default function CastSheet({
   open,
   onClose,
-  getMedia,
-  onPlaying,
+  tv: { tvs, casting, error, busy, cast },
 }: {
   open: boolean;
   onClose: () => void;
-  /** 送出那一刻才拿，秒數才是現在的 */
-  getMedia: () => Omit<CastMedia, 'id'> | null;
-  /** 電視收到了 */
-  onPlaying: () => void;
+  tv: CastRemote;
 }) {
-  const [tvs, setTvs] = useState<CastTV[] | null>(null);
-  const [sent, setSent] = useState<{ id: string; at: number } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const first = useRef(true);
-  const castId = useRef('');
-  const openNow = useRef(open);
-  openNow.current = open;
-
-  const done = (name: string) => {
-    toast(`已經送到「${name}」`);
-    onPlaying();
-    onClose();
-  };
-
-  const send = async (tv: CastTV) => {
-    const media = getMedia();
-    if (!media) {
-      setError('這個來源的影片電視讀不到，換一個來源再投。');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const response = await fetch('/api/tv-cast', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: tv.id,
-          media: { ...media, id: castId.current },
-        }),
-      });
-      const data = await response.json().catch(() => null);
-      if (data?.status === 'playing') done(tv.name);
-      else if (data?.status === 'waiting') {
-        setSent({ id: tv.id, at: Date.now() });
-      } else if (data?.status === 'missing') {
-        setError('找不到這台電視，請在電視上重新打開 MoonTV。');
-      } else setError(data?.error || '請再試一次。');
-    } catch {
-      setError('連不上網站，檢查網路後再試一次。');
-    }
-    setBusy(false);
-  };
-
-  const look = async () => {
-    try {
-      const response = await fetch('/api/tv-cast');
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      // 等的時候面板關掉了，不能再自己送出去
-      if (!openNow.current) return;
-      const list = data.tvs as CastTV[];
-      setTvs(list);
-      if (first.current && list.length === 1) void send(list[0]);
-      first.current = false;
-      const waiting = list.find((tv) => tv.id === sent?.id);
-      // 等的那台打開後，伺服器會自己把影片送過去。連上了不算，要電視回答這一次才算
-      const answer =
-        waiting?.last?.id === castId.current ? waiting.last : undefined;
-      if (waiting && answer?.status === 'playing') done(waiting.name);
-      else if (answer) {
-        setSent(null);
-        setError(answer.error || '請再試一次。');
-      } else if (sent && Date.now() - sent.at > WAIT_MS) {
-        setSent(null);
-        setError('等了 1 分鐘，電視還是沒有回應。');
-      }
-    } catch (reason) {
-      setTvs((now) => now ?? []);
-      setError((reason as Error).message || '請再試一次。');
-    }
-  };
-  const lookNow = useRef(look);
-  lookNow.current = look;
-
+  const auto = useRef(false);
   useEffect(() => {
-    if (!open) return undefined;
-    first.current = true;
-    castId.current = `${Date.now()}-${Math.random()}`;
-    setTvs(null);
-    setSent(null);
-    setError('');
-    void lookNow.current();
-    const timer = window.setInterval(() => void lookNow.current(), 3000);
-    return () => window.clearInterval(timer);
-  }, [open]);
+    if (!open) auto.current = false;
+    else if (tvs && !auto.current) {
+      auto.current = true;
+      if (tvs.length === 1 && casting?.phase !== 'waiting') void cast(tvs[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看打開後第一次拿到的名單
+  }, [open, tvs]);
 
-  const waiting = tvs?.find((tv) => tv.id === sent?.id);
+  // 送到了就關，遙控在播放器那一格
+  const sent = useRef(false);
+  const phase = casting?.phase;
+  useEffect(() => {
+    if (!open || error) sent.current = false;
+    else if (busy || phase === 'waiting') sent.current = true;
+    else if (sent.current) {
+      sent.current = false;
+      onClose();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onClose 每次都是新的
+  }, [open, error, busy, phase]);
+
+  const waiting =
+    casting?.phase === 'waiting'
+      ? tvs?.find((tv) => tv.id === casting.tv)
+      : undefined;
   return (
     <Sheet open={open} onClose={onClose} title='投到電視'>
       {!tvs && <RowsSkel count={1} />}
       {waiting && (
         <Note
-          title={`「${waiting.name}」${waiting.online ? '還沒有回應' : '沒有開著 MoonTV'}`}
+          title={`「${waiting.name}」${
+            waiting.online ? '還沒有回應' : '沒有開著 MoonTV'
+          }`}
         >
           {waiting.online
             ? '等它一下。1 分鐘後還沒開始，就在電視上重新打開 MoonTV。'
@@ -143,14 +76,20 @@ export default function CastSheet({
                 key={tv.id}
                 icon={tv.online ? Tv : TvMinimal}
                 name={tv.name}
-                sub={tv.online ? '開著' : '沒有開著 MoonTV'}
+                sub={
+                  !tv.online
+                    ? '沒有開著 MoonTV'
+                    : tv.now
+                    ? `正在播「${tv.now.title}」`
+                    : '開著'
+                }
                 right={
                   <Btn
                     kind={tv.online ? 'p' : undefined}
                     busy={busy}
-                    onClick={() => void send(tv)}
+                    onClick={() => void cast(tv)}
                   >
-                    {tv.id === sent?.id ? '再送一次' : '投過去'}
+                    {tv.id === waiting?.id ? '再送一次' : '投過去'}
                   </Btn>
                 }
                 plain

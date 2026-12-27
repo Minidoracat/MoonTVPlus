@@ -4,6 +4,8 @@ import type { PlayRecord } from './types';
 export interface CastMedia {
   /** 這一次投放。重送時不變，電視才不會從頭再播 */
   id: string;
+  /** 換集、換來源時，接的是哪一次投放；電視已經在播別的就不換。空的是直接換掉 */
+  replaces?: string;
   /** 播放紀錄的 key：來源+影片。空的是不要寫紀錄 */
   key: string;
   source: string;
@@ -18,6 +20,34 @@ export interface CastMedia {
   record: Omit<PlayRecord, 'play_time' | 'total_time' | 'save_time'>;
 }
 
+/** 電視播到哪。改欄位要一起改 moontv-firetv 的 PlayerActivity.report() */
+export interface CastNow {
+  /** 哪一次投放 */
+  id: string;
+  key: string;
+  /** 第幾集，從 1 起 */
+  index: number;
+  title: string;
+  episode: string;
+  at: number;
+  /** 0 是還不知道多長 */
+  duration: number;
+  status: 'playing' | 'paused' | 'buffering' | 'error';
+  /** 播放器說的錯誤代號 */
+  error?: string;
+  /** 播到最後，不是被停掉的 */
+  finished?: boolean;
+  speed: number;
+  /** 0 到 1，只管 App 的聲音 */
+  volume: number;
+  /** 0 自動、-1 最高、其他是畫面高度 */
+  quality: number;
+  /** 現在的畫面高度 */
+  height: number;
+  /** 這部片有哪些高度 */
+  heights: number[];
+}
+
 export interface CastTV {
   id: string;
   name: string;
@@ -25,7 +55,40 @@ export interface CastTV {
   seenAt: number;
   /** 最近一次投放，電視怎麼回答 */
   last?: { id: string; status: 'playing' | 'failed'; error?: string };
+  /** 沒在播是 null；舊版 App 不會回報，是 undefined */
+  now?: CastNow | null;
+  /** now 是幾毫秒前的 */
+  ago: number;
+  /** 上一次投放停在哪 */
+  ended?: CastNow;
 }
+
+/** 要電視變成什麼樣子。重送、合併都不會多做一次 */
+export interface CastOrder {
+  paused?: boolean;
+  at?: number;
+  speed?: number;
+  volume?: number;
+  quality?: number;
+  stop?: boolean;
+}
+
+const LIMITS = {
+  at: [0, 1_000_000],
+  speed: [0.25, 4],
+  volume: [0, 1],
+  quality: [-1, 10_000],
+};
+
+export const isCastOrder = (value: unknown): value is CastOrder =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.keys(value).length > 0 &&
+  Object.entries(value).every(([name, to]) => {
+    if (name === 'paused' || name === 'stop') return typeof to === 'boolean';
+    const limit = LIMITS[name as keyof typeof LIMITS];
+    return typeof to === 'number' && limit && to >= limit[0] && to <= limit[1];
+  });
 
 const isHttp = (url: unknown): url is string =>
   typeof url === 'string' && url.length <= 8192 && /^https?:\/\//i.test(url);

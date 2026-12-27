@@ -967,6 +967,27 @@ export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
   return filterRecordsBySpecialSourceContext(await getAllPlayRecordsRaw());
 }
 
+/** 問伺服器要最新的，不先給快取：電視或別的裝置可能剛看到更後面。問不到才用快取 */
+export async function getLatestPlayRecords(): Promise<
+  Record<string, PlayRecord>
+> {
+  if (STORAGE_TYPE !== 'localstorage') {
+    try {
+      const latest = await Promise.race([
+        fetchFromApi<Record<string, PlayRecord>>('/api/playrecords'),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('timeout')), 5_000);
+        }),
+      ]);
+      cacheManager.cachePlayRecords(latest);
+      return filterRecordsBySpecialSourceContext(latest);
+    } catch (err) {
+      console.warn('读取最新播放记录失败，改用缓存:', err);
+    }
+  }
+  return getAllPlayRecords();
+}
+
 /** 同 getAllPlayRecords，按当前入口过滤后返回缓存快照 */
 export function getCachedPlayRecordsSnapshot(): Record<string, PlayRecord> {
   return filterRecordsBySpecialSourceContext(

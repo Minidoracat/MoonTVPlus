@@ -566,24 +566,27 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 ## 26. 投到電視（2026-12-27）
 
 播放頁的「投到電視」把這一集送到 Fire TV 上的 MoonTV App（另一個專案 `moontv-firetv`），從手機看到的地方接著播，
-進度由電視寫回同一筆播放紀錄。原本的 AirPlay 留在播放器裡，叫「AirPlay」。
+進度由電視寫回同一筆播放紀錄。投出去後播放器那一格換成電視的遙控：暫停、進度、上下集、畫質、倍速、音量、停止，
+在頁面上換集、換來源就是換電視上的。原本的 AirPlay 留在播放器裡，叫「AirPlay」。
 
 ### 新增檔案
 
 | 檔案 | 作用 |
 |---|---|
-| `src/lib/tv-cast-hub.js` | 在線的電視。`server.js` 收連線、`/api/tv-cast` 送影片，共用 `globalThis` 上的同一份（和 `tv-remote-hub.js` 同一個做法） |
+| `src/lib/tv-cast-hub.js` | 在線的電視和它播到哪（`tv-cast:state`）。`server.js` 收連線、`/api/tv-cast` 送影片和遙控，共用 `globalThis` 上的同一份（和 `tv-remote-hub.js` 同一個做法） |
 | `src/lib/tv-cast.ts` | 送過去的資料長什麼樣子；`castUrl` 從本站轉送的網址拆出片源網址，電視讀不到的回 `null` |
-| `src/app/api/tv-cast/route.ts` | `GET` 列出自己的電視，`POST` 送影片 |
+| `src/app/api/tv-cast/route.ts` | `GET` 列出自己的電視，`POST` 送影片，`PATCH` 遙控 |
 | `src/app/api/tv-cast/token/route.ts` | 電視拿 30 分鐘的播放通行碼 |
 | `src/lib/server/tv-cast-policy.ts`、`src/components/admin/tv-cast.tsx` | 整站開關與停用的帳號，後台「網站 → 投到電視」 |
 | `src/lib/server/device-limit.ts` | 每台電視最多同時 6 條、每分鐘 600 次，超過回 429 |
+| `src/hooks/useCastTV.ts` | 這一頁投出去的那一次：送影片、遙控、每 2 秒問電視播到哪 |
+| `src/components/play/CastRemote.tsx` | 蓋在播放器那一格的遙控，和電視的設定面板 |
 | `src/components/play/CastSheet.tsx` | 選電視的面板；只有一台就直接送 |
 
 ### 修改的上游檔案
 
-`server.js`（`tv-cast:register`）、`src/app/play/page.tsx`（工具列的按鈕、`playRecordBase`、`castMedia`、`resumeFromTV`、`<CastSheet>`，投出去後 `saveCurrentPlayProgress` 不寫）、
-`src/hooks/useMine.ts`（看得到頁面時每 15 秒再讀一次播放紀錄）、`src/lib/db.client.ts`（匯出 `keepMarks`）、
+`server.js`（`tv-cast:register`）、`src/app/play/page.tsx`（工具列的按鈕、`playRecordBase`、`castMedia`、`onTV`、`attachTV`、`followTV`、`<CastRemote>`、`<CastSheet>`，投出去後 `saveCurrentPlayProgress` 不寫）、
+`src/hooks/useMine.ts`（看得到頁面時每 15 秒再讀一次播放紀錄）、`src/lib/db.client.ts`（匯出 `keepMarks`；`getLatestPlayRecords` 讓播放頁一打開先問伺服器，這台手機的快取可能比電視寫的舊）、
 `src/components/play/MoreSheet.tsx`、`src/components/play/PlayerBar.tsx`（AirPlay 改名），其餘見上面的衝突熱檔。
 
 ### 必守
@@ -593,13 +596,20 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - **電視的清單要留 `#EXT-X-DISCONTINUITY`**：剪掉廣告後片段的時間會跳，沒有這個標記，Fire TV 會停在同一格或整個卡死（2026-12-27 實測）。
   站長自己寫的去廣告規則把它拿掉的話，電視就會這樣
 - **換通行碼要對資料庫驗**（`verifyRefreshToken`）：登入的簽章沒有包含裝置代號，只看 cookie 會被換成別台
-- **投出去以後，手機不寫進度**（`castRef`），離開頁面時也不寫，不然會用投出去那一刻的秒數蓋掉電視的。
-  手機又按播放時先接到電視的進度（`resumeFromTV`，聽的是 `video:play`），接好才恢復寫
+- **投出去以後，手機的播放器收掉，也不寫進度**（`onTVRef`），離開頁面時也不寫，不然會用投出去那一刻的秒數蓋掉電視的。
+  按「在這裡接著看」才用電視的秒數重建播放器
+- **換來源的紀錄等電視真的換到那一集再搬**（`castMoveRef`，記著是哪一集的）：電視還在寫原本那一筆，
+  先搬的話，沒換成就會把原本的紀錄刪掉
+- **投放和停止排同一條隊，遙控記著要給哪一次投放**（`useCastTV.ts` 的 `inTurn`、`queue`）：換集還在路上就按停止，要停的是換過去的那一集。
+  測試在 `src/hooks/useCastTV.test.tsx`
+- **狀態只聽電視說的**（`tv-cast:state`），電視先送狀態再回「收到了」，所以拿到回覆時狀態已經是新的。
+  `now` 是 `null` 代表沒在播，沒有這個欄位代表舊版 App、不能遙控
+- **換集帶 `replaces`**：電視已經沒在播原本那一部就不收，不會過一陣子突然換片
 - **電視連上了不等於送到**：`CastSheet` 等的是電視對這一次投放（`media.id`）的回答，放在清單的 `last`
 - **名額要跟著 `request.signal` 還**（`device-limit.ts`）：還沒回應就斷線時，Next 不會讀也不會取消回應的內容
 - `server.js` 收到 `tv-cast:register` 時電視不會要求回覆，登記不能寫在 `callback?.(…)` 的參數裡：沒有 callback 時參數不會執行
 
-測試：`src/lib/tv-cast.test.ts`、`src/lib/server/tv-playback.test.ts`。改了 `server.js` 或 `tv-cast-hub.js` 要重啟網站。
+測試：`src/lib/tv-cast.test.ts`、`src/hooks/useCastTV.test.tsx`、`src/lib/server/tv-playback.test.ts`。改了 `server.js` 或 `tv-cast-hub.js` 要重啟網站。
 
 ## 設定鍵一覽（localStorage）
 

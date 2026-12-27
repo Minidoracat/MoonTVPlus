@@ -45,6 +45,50 @@
   margin-top: 8px;
   justify-content: center;
 }
+/* 投到電視時的遙控。手機直拿時這一格只有 219px 高，要全部塞得下 */
+.ui-pl.ui-pa-tv {
+  gap: 2px;
+  padding: 10px 16px;
+}
+.ui-pa-tv .ui-acts {
+  margin-top: 4px;
+}
+.ui-pa-tv p {
+  max-width: none;
+  font-size: 0.875rem;
+}
+.ui-pa-tv-s {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 560px;
+  font-size: 0.875rem;
+}
+.ui-pa-tv-s .ui-rg {
+  flex: 1;
+  padding: 0;
+}
+.ui-pa-tv-b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ui-pa-tv-b button {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+.ui-pa-tv-b button.ui-big {
+  margin-inline: 6px;
+  background: var(--accent);
+  color: var(--onAccent);
+}
+.ui-pa-tv :is(input, .ui-pa-tv-b button):disabled {
+  opacity: 0.4;
+}
 @keyframes pa-r {
   to {
     rotate: 360deg;

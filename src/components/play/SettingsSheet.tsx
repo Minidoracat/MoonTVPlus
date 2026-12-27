@@ -121,6 +121,38 @@ export interface SettingsSheetProps {
   };
 }
 
+export function Rates({
+  value,
+  disabled,
+  onRate,
+}: {
+  value: number;
+  disabled?: boolean;
+  onRate: (rate: number) => void;
+}) {
+  return (
+    <div
+      className='ui-pa-g ui-pa-spd'
+      role='group'
+      aria-label='倍速'
+      style={{ '--c': 4, '--s': 4 } as CSSProperties}
+    >
+      {RATES.map((rate) => (
+        <button
+          key={rate}
+          type='button'
+          className={clsx('ui-num', rate === value && 'ui-on')}
+          aria-pressed={rate === value}
+          disabled={disabled}
+          onClick={() => onRate(rate)}
+        >
+          {rate} 倍
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Body({
   art,
   guest,
@@ -153,28 +185,7 @@ function Body({
       <div className='ui-pa-c2'>
         <div>
           <h3 className='ui-lt'>倍速</h3>
-          <div
-            className='ui-pa-g ui-pa-spd'
-            role='group'
-            aria-label='倍速'
-            style={{ '--c': 4, '--s': 4 } as CSSProperties}
-          >
-            {RATES.map((rate) => {
-              const on = rate === art.playbackRate;
-              return (
-                <button
-                  key={rate}
-                  type='button'
-                  className={clsx('ui-num', on && 'ui-on')}
-                  aria-pressed={on}
-                  disabled={guest}
-                  onClick={() => onRate(rate)}
-                >
-                  {rate} 倍
-                </button>
-              );
-            })}
-          </div>
+          <Rates value={art.playbackRate} disabled={guest} onRate={onRate} />
           {guest && (
             <p className='ui-dim ui-pa-t'>一起看的時候，倍速由房主決定。</p>
           )}

@@ -74,6 +74,7 @@ import {
   getCachedPlayRecordsSnapshot,
   getDanmakuFilterConfig,
   getEpisodeFilterConfig,
+  getLatestPlayRecords,
   getSkipConfig,
   isFavorited,
   keepMarks,
@@ -150,7 +151,7 @@ import {
   CUSTOM_SUBTITLE_ACCEPT,
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
-import { type CastMedia, castUrl } from '@/lib/tv-cast';
+import { type CastMedia, type CastTV, castUrl } from '@/lib/tv-cast';
 import {
   probeTVBoxBridgePlaybackLines,
   resolveTVBoxBridgePlaybackUrl,
@@ -171,6 +172,7 @@ import {
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
 import { base58Decode, getVideoResolutionFromM3u8, processImageUrl, SpeedTestError } from '@/lib/utils';
 import { isAdultType } from '@/lib/yellow';
+import { castAt, findCastTV, useCastTV } from '@/hooks/useCastTV';
 import { useEnableAIComments } from '@/hooks/useEnableAIComments';
 import { useEnableComments } from '@/hooks/useEnableComments';
 import {
@@ -189,6 +191,7 @@ import LazyPanelBoundary from '@/components/LazyPanelBoundary';
 import PageLayout from '@/components/PageLayout';
 import PansouSearch from '@/components/PansouSearch';
 import AboutTab from '@/components/play/AboutTab';
+import CastRemote from '@/components/play/CastRemote';
 import CastSheet from '@/components/play/CastSheet';
 import { clock } from '@/components/play/clock';
 import MoreSheet from '@/components/play/MoreSheet';
@@ -342,6 +345,10 @@ const PLAYBACK_TOKEN_RETRY_COOLDOWN_MS = 60 * 1000;
 const SUBTITLE_OFF = '不顯示';
 /** 還沒有集名時共用同一份，選集才不會一直重畫 */
 const NO_TITLES: string[] = [];
+
+/** 是哪一集：來源、影片、集數、線路 */
+const spotOf = (film: SearchResult | null, index: number) =>
+  `${film?.source}|${film?.id}|${index}|${film?.activeLine || ''}`;
 
 /** 同時只開一張面板 */
 type Panel =
@@ -2513,8 +2520,41 @@ function PlayPageClient() {
   // 播放进度保存相关
   const saveIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const lastSaveTimeRef = useRef<number>(0);
-  /** 這一集交給電視播了。opening：投的時候這裡還沒載入，載入後會自己播，要停下來 */
-  const castRef = useRef<boolean | 'opening'>(false);
+  /** videoUrl 是哪一集的（spotOf）。剛換集時還是上一集的 */
+  const [videoFor, setVideoFor] = useState('');
+  /** 換來源時，紀錄等電視換到那一集再搬：電視還在寫原本那一筆 */
+  const castMoveRef = useRef<{
+    spot: string;
+    move: () => Promise<void>;
+  } | null>(null);
+  const tv = useCastTV({
+    open: panel === 'cast',
+    getMedia: () => castMedia(),
+    onSend: () => artPlayerRef.current?.pause(),
+  });
+  /** 電視在播，或停了還沒回來這裡看。這時播放器收掉，不會兩邊一起出聲，進度也只有電視在寫 */
+  const onTV = tv.casting?.phase === 'waiting' ? null : tv.casting;
+  const onTVRef = useRef(onTV);
+  onTVRef.current = onTV;
+  /** 電視播完了；不是被停掉的 */
+  const finished = Boolean(onTV?.phase === 'over' && onTV.now?.finished);
+  /** 在這裡換集、換來源就是換電視上的。停掉以後換，是要在這裡看 */
+  const tvFollows = onTV?.phase === 'on' || finished;
+  const tvFollowsRef = useRef(tvFollows);
+  tvFollowsRef.current = tvFollows;
+  /** 送出去了、等電視開始：影片這時才載好，不要自己播 */
+  const waitingTVRef = useRef(false);
+  waitingTVRef.current = tv.busy || tv.casting?.phase === 'waiting';
+  /** 打開頁面時電視正在播這部片：接手遙控，不要在這裡又播一份。回電視播到第幾集 */
+  const attachTV = (playing: CastTV | undefined, film: SearchResult) => {
+    const now = playing?.now;
+    if (!playing || !now || now.index > film.episodes.length) return null;
+    const index = now.index - 1;
+    if (index !== (film.initialEpisodeIndex ?? index)) return null;
+    resumeTimeRef.current = now.at;
+    tv.attach(playing, spotOf(film, index));
+    return index;
+  };
   const lastSavedPlayRecordKeyRef = useRef<string | null>(null);
   /** 換集後影片還沒換過來，播放器上的秒數是上一集的，這時不能存 */
   const mediaReadyRef = useRef(false);
@@ -4341,9 +4381,7 @@ function PlayPageClient() {
     }
 
     // 换线路也算一次新的播放请求（同一个源同一个集号，但地址不同）
-    const requestKey = `${detailData.source}|${detailData.id}|${episodeIndex}|${
-      detailData.activeLine || ''
-    }`;
+    const requestKey = spotOf(detailData, episodeIndex);
     const isEpisodeSwitchRequest = lastVideoRequestKeyRef.current !== requestKey;
     lastVideoRequestKeyRef.current = requestKey;
     const requestSeq = ++videoUrlRequestSeqRef.current;
@@ -4620,10 +4658,11 @@ function PlayPageClient() {
       }
     }
 
+    if (requestSeq !== videoUrlRequestSeqRef.current) {
+      return;
+    }
+    setVideoFor(requestKey);
     if (isEpisodeSwitchRequest || newUrl !== videoUrl) {
-      if (requestSeq !== videoUrlRequestSeqRef.current) {
-        return;
-      }
       setVideoUrl(newUrl);
     }
     setPlaybackSourceBadge(nextPlaybackSourceBadge);
@@ -5369,7 +5408,7 @@ function PlayPageClient() {
   // 线路选定就写记录，不等媒体开始播放；缓冲/解析失败也不会丢掉线路选择。
   const persistTVBoxPlaybackLine = async (selected: SearchResult, episodeIndex: number) => {
     const line = getActiveTVBoxBridgeLine(selected)?.name;
-    if (!line || keptSpotRef.current) return;
+    if (!line || keptSpotRef.current || onTVRef.current) return;
     try {
       const records = await getAllPlayRecords();
       const existing = records[generateStorageKey(selected.source, selected.id)];
@@ -5812,6 +5851,10 @@ function PlayPageClient() {
           params.delete('fileName');
         });
 
+        attachTV(
+          await findCastTV(generateStorageKey('directplay', currentId)),
+          directDetail
+        );
         setLoadingStage('ready');
         setTimeout(() => {
           setLoading(false);
@@ -6117,6 +6160,7 @@ function PlayPageClient() {
       setLoadingStage('ready');
 
       // 加载播放记录
+      let attached = false;
       try {
         const detailEpisodeProgressContentKey = buildEpisodeProgressContentKey({
           doubanId: detailData.douban_id,
@@ -6125,16 +6169,23 @@ function PlayPageClient() {
           year: initialEpisodeProgressYear,
           searchType,
         });
-        const allRecords = await getAllPlayRecords();
+        const key = generateStorageKey(detailData.source, detailData.id);
+        const [allRecords, playing] = await Promise.all([
+          getLatestPlayRecords(),
+          findCastTV(key),
+        ]);
         const keptKey = searchParams.get('kept') ?? '';
         const keptFrom = allRecords[keptKey] && splitKey(keptKey);
-        const key = generateStorageKey(detailData.source, detailData.id);
         const record = allRecords[keptKey] ?? allRecords[key];
 
         // 确定初始集数索引
         let initialIndex = 0;
 
-        if (record) {
+        const onTVIndex = attachTV(playing, detailData);
+        attached = onTVIndex !== null;
+        if (onTVIndex !== null) {
+          initialIndex = onTVIndex;
+        } else if (record) {
           // 有播放记录
           const recordIndex = record.index - 1;
           const { length } = detailData.episodes;
@@ -6203,7 +6254,9 @@ function PlayPageClient() {
         console.error('读取播放记录失败:', err);
       }
 
-      await persistTVBoxPlaybackLine(detailData, currentEpisodeIndexRef.current);
+      if (!attached) {
+        await persistTVBoxPlaybackLine(detailData, currentEpisodeIndexRef.current);
+      }
       if (isTVBoxBridgeSource(detailData.source)) {
         printLinePreferenceLog('播放线路已应用', {
           source: detailData.source,
@@ -6508,9 +6561,14 @@ function PlayPageClient() {
       // 尝试跳转到当前正在播放的集数；集數不夠就先播別集，原本看到哪裡不能蓋掉
       const land = landOn(newDetail.episodes.length, spot);
       const targetIndex = land.index;
+      // 電視在播的話，紀錄是電視寫的那一筆
+      const onTVKey = onTVRef.current?.now?.key;
+      const watching = onTVKey
+        ? splitKey(onTVKey)
+        : { source: currentSourceRef.current, id: currentIdRef.current };
       const [previousSource, previousId] = kept?.from ?? [
-        currentSourceRef.current,
-        currentIdRef.current,
+        watching.source,
+        watching.id,
       ];
 
       // 如果新源的集数跟旧源的集数不一致，清除当前剧集的所有弹幕缓存
@@ -6575,7 +6633,11 @@ function PlayPageClient() {
 
       if (!land.kept && resumeTime && resumeTime > 1) {
         // 換回原本那一集時，播放器裡還是別集，長度不能拿來用
-        const currentDuration = kept ? 0 : artPlayerRef.current?.duration || 0;
+        const currentDuration = kept
+          ? 0
+          : artPlayerRef.current?.duration ||
+            onTVRef.current?.now?.duration ||
+            0;
         saveLocalEpisodeProgress(
           newEpisodeProgressContentKey,
           targetIndex,
@@ -6600,17 +6662,21 @@ function PlayPageClient() {
             is_adult: isAdultType(newDetail.type_name) || undefined,
           };
 
-          if (previousSource && previousId) {
-            await migratePlayRecord(
-              previousSource,
-              previousId,
-              newSource,
-              newId,
-              migratedRecord
-            );
-          } else {
-            await savePlayRecord(newSource, newId, migratedRecord);
-          }
+          const move = () =>
+            previousSource && previousId
+              ? migratePlayRecord(
+                  previousSource,
+                  previousId,
+                  newSource,
+                  newId,
+                  migratedRecord
+                )
+              : savePlayRecord(newSource, newId, migratedRecord);
+          // 換到電視上的，等電視真的換過去再搬
+          castMoveRef.current = null;
+          if (tvFollowsRef.current) {
+            castMoveRef.current = { spot: spotOf(newDetail, targetIndex), move };
+          } else await move();
         } catch (error) {
           console.warn('[Play] Failed to migrate source-switch play record:', error);
         }
@@ -6769,7 +6835,8 @@ function PlayPageClient() {
         )
       );
 
-      if (land.kept) return;
+      // 電視在播的話，線路和秒數由電視寫
+      if (land.kept || tvFollowsRef.current) return;
       // 立即把线路写进播放记录：选集沿用原记录，只换线路。
       // 放在換好之後：讀紀錄可能要等，這時又按別條線路，看到哪裡才不會算錯
       try {
@@ -6821,12 +6888,19 @@ function PlayPageClient() {
   // 集数切换
   // ---------------------------------------------------------------------------
   const saveCurrentEpisodeLocalProgressOnly = () => {
-    if (!artPlayerRef.current || !mediaReadyRef.current) {
+    const casting = onTVRef.current;
+    const casted =
+      casting?.now?.index === currentEpisodeIndexRef.current + 1 && casting;
+    if (!casted && (!artPlayerRef.current || !mediaReadyRef.current)) {
       return;
     }
 
-    const currentTime = artPlayerRef.current.currentTime || 0;
-    const duration = artPlayerRef.current.duration || 0;
+    const currentTime = casted
+      ? castAt(casted)
+      : artPlayerRef.current.currentTime || 0;
+    const duration = casted
+      ? casted.now?.duration
+      : artPlayerRef.current.duration || 0;
 
     if (currentTime < 1 || !duration) {
       return;
@@ -6866,9 +6940,8 @@ function PlayPageClient() {
       lastVolumeRef.current =
         artPlayerRef.current.volume || lastVolumeRef.current;
       playbackRateRestoreWindowUntilRef.current = Date.now() + 8000;
-
-      saveCurrentEpisodeLocalProgressOnly();
     }
+    saveCurrentEpisodeLocalProgressOnly();
 
     suppressPlayRecordJumpOnNextEpisodeChangeRef.current = true;
     setVideoLoadingStage('episodeChanging');
@@ -7656,7 +7729,7 @@ function PlayPageClient() {
       !videoTitleRef.current ||
       !detailRef.current?.source_name ||
       keptSpotRef.current ||
-      castRef.current // 電視在寫，這裡是舊的
+      onTVRef.current // 電視在寫，這裡是舊的
     ) {
       return;
     }
@@ -7860,6 +7933,12 @@ function PlayPageClient() {
   };
 
   useEffect(() => {
+    if (onTV) {
+      mediaReadyRef.current = false;
+      setIsVideoLoading(false);
+      if (artPlayerRef.current) void cleanupPlayer();
+      return;
+    }
     if (
       !videoUrl ||
       loading ||
@@ -8195,6 +8274,9 @@ function PlayPageClient() {
           () => currentSourceRef.current,
           () => customAdFilterCodeRef.current
         );
+
+        // 等的時候已經投到電視了
+        if (onTVRef.current) return;
 
         // 创建新的播放器实例
         Artplayer.PLAYBACK_RATE = PLAYBACK_RATE_OPTIONS;
@@ -8792,11 +8874,6 @@ function PlayPageClient() {
           requestWakeLock();
         });
 
-        // 鎖定畫面、iPhone 內建播放器按的播放不會發 play，只有 video:play
-        artPlayerRef.current.on('video:play', () => {
-          if (castRef.current === true) void resumeFromTV();
-        });
-
         artPlayerRef.current.on('pause', () => {
           releaseWakeLock();
           saveCurrentPlayProgress();
@@ -9200,6 +9277,12 @@ function PlayPageClient() {
 
         artPlayerRef.current.on('video:loadedmetadata', () => {
           mediaReadyRef.current = true;
+          // 投的時候這裡還沒載入，載入後會自己播；電視等一下就接手了
+          if (waitingTVRef.current) {
+            artPlayerRef.current.once('video:canplay', () =>
+              artPlayerRef.current?.pause()
+            );
+          }
         });
 
         // 监听视频可播放事件，这时恢复播放进度更可靠
@@ -9222,10 +9305,6 @@ function PlayPageClient() {
             }
           }
           resumeTimeRef.current = null;
-          if (castRef.current === 'opening') {
-            castRef.current = true;
-            artPlayerRef.current.pause();
-          }
 
           const shouldResumePlaying =
             resumePlayingAfterHlsModeSwitchRef.current;
@@ -9695,6 +9774,7 @@ function PlayPageClient() {
     nativeHlsAdBlockEnabled,
     netdiskHlsPlaybackMode,
     playbackTokenVersion,
+    Boolean(onTV),
   ]);
 
   // 当组件卸载时清理定时器、Wake Lock 和播放器资源
@@ -9734,17 +9814,30 @@ function PlayPageClient() {
     if (videoError) qualityFailedRef.current?.();
   }, [videoError]);
 
+  /** 頁面上是哪一集 */
+  const spot = spotOf(detail, currentEpisodeIndex);
+  /** 投過去從第幾秒開始 */
+  const castStart = () => {
+    // 同一集換來源、換線路，接電視現在的地方
+    if (onTV?.now?.index === currentEpisodeIndex + 1) {
+      return finished ? 0 : castAt(onTV);
+    }
+    return mediaReadyRef.current
+      ? currentSpot().at
+      : (resumeTimeRef.current ?? 0);
+  };
   /** 交給電視播的這一集。電視讀不到這個來源就是 null */
-  const castMedia = (): Omit<CastMedia, 'id'> | null => {
-    // 剛換集時，videoUrl 和播放器的秒數都還是上一集的
-    const ready = mediaReadyRef.current;
+  const castMedia = () => {
     const url = castUrl(
-      [detail?.episodes?.[currentEpisodeIndex], ready ? videoUrl : ''],
+      [
+        detail?.episodes?.[currentEpisodeIndex],
+        videoFor === spot ? videoUrl : '',
+      ],
       window.location.origin
     );
     if (!url) return null;
     const key = generateStorageKey(currentSource, currentId);
-    return {
+    const media: Omit<CastMedia, 'id'> = {
       // 這個來源集數不夠、先看別集的，不能蓋掉原本看到哪
       key: keptSpotRef.current ? '' : key,
       source: currentSource,
@@ -9754,26 +9847,47 @@ function PlayPageClient() {
         : /\.m3u/i.test(url) || !/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/i.test(url),
       adblock: blockAdEnabled,
       episode: episodeText,
-      start: ready ? currentSpot().at : resumeTimeRef.current ?? 0,
+      start: castStart(),
       record: keepMarks(playRecordBase(), getCachedPlayRecordsSnapshot()[key]),
     };
+    return { spot, media };
   };
-  /** 投出去以後又在這裡按播放：先接到電視看到的地方，才不會拿舊的進度蓋掉 */
-  const resumeFromTV = async () => {
-    const response = await fetch('/api/playrecords').catch(() => null);
-    const records = response?.ok ? await response.json() : {};
-    castRef.current = false;
-    const record =
-      records[
-        generateStorageKey(currentSourceRef.current, currentIdRef.current)
-      ];
-    if (
-      artPlayerRef.current &&
-      record?.index === currentEpisodeIndexRef.current + 1
-    ) {
-      artPlayerRef.current.currentTime = record.play_time;
+  /** 頁面上的這一集送到正在遙控的那台 */
+  const followTV = async () => {
+    const sent = await tv.follow();
+    if (!sent) return;
+    switchedToastRef.current = '';
+    await moveRecord(sent);
+  };
+  /** 換到這一集了，把原本來源的紀錄搬過去 */
+  const moveRecord = async (to: string) => {
+    const kept = castMoveRef.current;
+    if (kept?.spot !== to) return;
+    castMoveRef.current = null;
+    await kept.move();
+  };
+
+  // 換來源、停止投放之後都從這裡接，要一直是電視的秒數
+  useEffect(() => {
+    if (onTV?.now && onTV.spot === spot) resumeTimeRef.current = castAt(onTV);
+  }, [onTV]);
+
+  /** 已經叫電視換到這一集了。網址晚一步解出來的時候不要再叫一次 */
+  const askedSpotRef = useRef('');
+  // 換到一半又換回來，電視收下的會和這裡不同，所以電視換了也要再對一次
+  useEffect(() => {
+    if (!onTV || onTV.spot === spot) askedSpotRef.current = '';
+    else if (askedSpotRef.current === spot) return;
+    else if (!tvFollows) tv.leave();
+    else if (castMedia()) {
+      askedSpotRef.current = spot;
+      void followTV();
     }
-  };
+    // 要先解出網址的來源，解出來才知道電視能不能播
+    else if (videoFor === spot) {
+      tv.fail('這個來源的影片電視讀不到，換一個來源。');
+    }
+  }, [spot, videoFor, onTV?.spot]);
 
   const inRoom = playSync.isInRoom;
   const room = watchRoomContext?.currentRoom;
@@ -9871,7 +9985,31 @@ function PlayPageClient() {
   };
 
   let notice: ReactNode = null;
-  if (loading) {
+  if (onTV && !loading) {
+    notice = (
+      <CastRemote
+        tv={tv}
+        casting={onTV}
+        finished={finished}
+        moving={onTV.spot !== spot}
+        problem={videoError || tv.error}
+        onRetry={videoError ? retry : () => void followTV()}
+        onPrev={currentEpisodeIndex > 0 ? handlePreviousEpisode : undefined}
+        onNext={
+          currentEpisodeIndex < totalEpisodes - 1
+            ? handleNextEpisode
+            : undefined
+        }
+        onHere={() => {
+          setVideoError(null);
+          setVideoLoadingStage('initing');
+          setIsVideoLoading(true);
+          tv.leave();
+          void moveRecord(spot);
+        }}
+      />
+    );
+  } else if (loading) {
     notice =
       loadingStage === 'preferring' ? (
         <PlayerNotice title='正在找最快的來源'>
@@ -10523,7 +10661,8 @@ function PlayPageClient() {
               {!inRoom && (
                 <Tool
                   icon={ScreenShare}
-                  disabled={!videoUrl}
+                  on={Boolean(onTV)}
+                  disabled={!videoUrl || Boolean(onTV)}
                   onClick={() =>
                     castMedia()
                       ? setPanel('cast')
@@ -10535,7 +10674,7 @@ function PlayPageClient() {
                   投到電視
                 </Tool>
               )}
-              {watchRoomContext?.isEnabled && (
+              {watchRoomContext?.isEnabled && !tv.casting && (
                 <Tool
                   icon={Users}
                   on={Boolean(room)}
@@ -10926,11 +11065,7 @@ function PlayPageClient() {
       <CastSheet
         open={panel === 'cast'}
         onClose={closePanel}
-        getMedia={castMedia}
-        onPlaying={() => {
-          artPlayerRef.current?.pause();
-          castRef.current = mediaReadyRef.current || 'opening';
-        }}
+        tv={tv}
       />
       <TogetherSheet
         open={panel === 'together'}

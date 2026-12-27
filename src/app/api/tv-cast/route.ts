@@ -3,8 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getUserDevices } from '@/lib/refresh-token';
 import { canCastToTV } from '@/lib/server/tv-cast-policy';
-import { isCastMedia } from '@/lib/tv-cast';
-import { castToTV, listCastTVs } from '@/lib/tv-cast-hub';
+import { isCastMedia, isCastOrder } from '@/lib/tv-cast';
+import { castToTV, controlTV, listCastTVs } from '@/lib/tv-cast-hub';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,10 +25,13 @@ export async function GET(request: NextRequest) {
     username,
     new Set(devices.map((device) => device.tokenId))
   );
-  return NextResponse.json({ tvs }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json(
+    { tvs },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }
 
-/** 把一部片送到電視：{ id, media } → { status, error? }，status 的意思寫在 castToTV */
+/** 把一部片送到電視：{ id, media } → { status, error?, tv? }，status 的意思寫在 castToTV */
 export async function POST(request: NextRequest) {
   const username = getAuthInfoFromCookie(request)?.username;
   if (!username) return fail('未登录', 401);
@@ -39,4 +42,17 @@ export async function POST(request: NextRequest) {
     return fail('参数错误', 400);
   }
   return NextResponse.json(await castToTV(username, id, media));
+}
+
+/** 遙控：{ id, cast, set } → { status, error?, tv? }，status 的意思寫在 controlTV */
+export async function PATCH(request: NextRequest) {
+  const username = getAuthInfoFromCookie(request)?.username;
+  if (!username) return fail('未登录', 401);
+  if (!(await canCastToTV(username))) return fail('站長沒有開放投到電視', 403);
+
+  const { id, cast, set } = (await request.json().catch(() => null)) ?? {};
+  if (typeof id !== 'string' || typeof cast !== 'string' || !isCastOrder(set)) {
+    return fail('参数错误', 400);
+  }
+  return NextResponse.json(await controlTV(username, id, cast, set));
 }

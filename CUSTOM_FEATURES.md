@@ -681,6 +681,18 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 測試：`src/lib/dub.test.ts`、`src/lib/dub-clips.test.ts`、`src/components/play/next-source.test.ts`、`src/components/tv/loadDetail.test.ts`，
 以及 `film-title-match`、`tv-search`、`play-panel`、`src/app/tv/play/play.test.tsx` 裡的配音情境。
 
+## 28. 騰訊轉檔的影片在新版 Chrome、Edge 播不出來（2026-12-28）
+
+騰訊的轉檔工具每 30 秒在畫面資料裡塞一個自家標記（SEI 5 號，內容 `tx-video`），標準規定至少 16 個位元組，它只有 8 個。
+新版 Chrome、Edge 讀到就報 `PIPELINE_ERROR_DECODE … Failed to send video packet`，hls.js 一直重來，停在 0 秒。連線和檔案都沒問題，`ffmpeg` 直接解也沒有錯誤。
+
+`src/lib/hls-sei-fix.ts` 的 `seiFixLoader` 接在 hls.js 的 `fLoader`，片段抓到後把這種標記改成沒有人用的編號，解碼器就會跳過。
+`play/page.tsx`、`duanju/play/page.tsx`、`TVNativeVideo.tsx`、`offline/Saved.tsx` 的 `new Hls()` 都有帶；新增會播點播影片的 `new Hls()` 也要帶。
+直播頁沒帶；AES 加密的片段在 loader 這一步還沒解密，改不到。Fire TV App 用自己的播放器，不經過這裡。
+
+實測（2026-12-28，影視工廠《可愛巧虎島》）：第 1、50、101、201 集修正前停在 0 秒，修正後從頭播到尾沒有錯誤；第 301、399 集的標記合規，前後都正常。
+測試：`src/lib/hls-sei-fix.test.ts`
+
 ## 設定鍵一覽（localStorage）
 
 | Key | 功能 | 預設 |

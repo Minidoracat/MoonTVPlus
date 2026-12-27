@@ -52,6 +52,7 @@ import {
   createAdFilteringHlsLoader,
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
+import { seiFixLoader } from '@/lib/hls-sei-fix';
 import { goBack } from '@/lib/layers';
 import { resumeSpot } from '@/lib/play-link';
 import {
@@ -195,6 +196,7 @@ function EpisodeSlide({
           hls = new Hls({
             maxBufferLength: 30,
             ...(loader ? { loader: loader as any } : {}),
+            fLoader: seiFixLoader(Hls),
           });
           hlsRef.current = hls;
           hls.on(Hls.Events.ERROR, (_e: unknown, data: { fatal?: boolean }) => {

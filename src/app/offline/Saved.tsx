@@ -10,6 +10,7 @@ import {
   listCachedBookFiles,
 } from '@/lib/book-cache.client';
 import { type CompletedTask, downloadDB } from '@/lib/download-db';
+import { seiFixLoader } from '@/lib/hls-sei-fix';
 import {
   getIndexedDBVideoPlaybackUrl,
   isIndexedDBVideoDownloaded,
@@ -43,7 +44,7 @@ function Player({ task }: { task: CompletedTask }) {
       } else if (!url || !video.current) {
         setFailed(true);
       } else if (Hls.isSupported()) {
-        hls = new Hls();
+        hls = new Hls({ fLoader: seiFixLoader(Hls) });
         hls.on(Hls.Events.ERROR, (_, { fatal }) => fatal && setFailed(true));
         hls.loadSource(url);
         hls.attachMedia(video.current);

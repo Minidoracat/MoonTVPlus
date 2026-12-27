@@ -110,6 +110,7 @@ import {
   createAdFilteringHlsLoader,
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
+import { seiFixLoader } from '@/lib/hls-sei-fix';
 import { getIndexedDBVideoPlaybackUrl } from '@/lib/indexeddb-video-cache';
 import {
   isIOSDevice,
@@ -8528,6 +8529,7 @@ function PlayPageClient() {
 
                 /* 自定义loader */
                 loader: loaderClass as any,
+                fLoader: seiFixLoader(Hls),
               });
 
               const kickStartHlsPlayback = () => {

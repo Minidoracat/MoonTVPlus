@@ -6,6 +6,7 @@ import {
   createAdFilteringHlsLoader,
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
+import { seiFixLoader } from '@/lib/hls-sei-fix';
 
 declare global {
   interface HTMLVideoElement {
@@ -205,6 +206,7 @@ export default function TVNativeVideo({
               backBufferLength: live ? 10 : 30,
               maxBufferLength: live ? 18 : 45,
               ...(CustomLoader ? { loader: CustomLoader } : {}),
+              fLoader: seiFixLoader(Hls),
             });
             // hls.js 重試完還是失敗時，<video> 不會有 error 事件，要自己通知
             hls.on(Hls.Events.ERROR, (_event, data) => {

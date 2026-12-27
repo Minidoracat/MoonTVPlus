@@ -9,6 +9,9 @@ public/screenshot1.png
 public/screenshot2.png
 public/screenshot3.png
 
+# 本機的暫存成果。裡面的 HLS 分片副檔名是 .ts，會被當成 TypeScript 編譯而建置失敗
+temp/
+
 # Android/TV native app sources are not needed in Docker image builds
 apps/
 mocks/

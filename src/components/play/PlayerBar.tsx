@@ -60,7 +60,7 @@ export const PLAYER_WORDS = {
   'Switch Subtitle': '字幕已換成',
   'PIP Not Supported': '這個瀏覽器不能開小視窗',
   'Fullscreen Not Supported': '這個瀏覽器不能放大到全螢幕',
-  AirPlay: '投到電視',
+  AirPlay: '用 AirPlay 投放',
   'AirPlay Not Available': '找不到可以投放的電視',
 };
 

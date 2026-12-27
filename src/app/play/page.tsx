@@ -14,6 +14,7 @@ import {
   Pencil,
   RefreshCw,
   Replace,
+  ScreenShare,
   Search,
   SearchX,
   Tv,
@@ -70,10 +71,12 @@ import {
   deleteSkipConfig,
   generateStorageKey,
   getAllPlayRecords,
+  getCachedPlayRecordsSnapshot,
   getDanmakuFilterConfig,
   getEpisodeFilterConfig,
   getSkipConfig,
   isFavorited,
+  keepMarks,
   migratePlayRecord,
   saveFavorite,
   savePlayRecord,
@@ -147,6 +150,7 @@ import {
   CUSTOM_SUBTITLE_ACCEPT,
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
+import { type CastMedia, castUrl } from '@/lib/tv-cast';
 import {
   probeTVBoxBridgePlaybackLines,
   resolveTVBoxBridgePlaybackUrl,
@@ -185,6 +189,7 @@ import LazyPanelBoundary from '@/components/LazyPanelBoundary';
 import PageLayout from '@/components/PageLayout';
 import PansouSearch from '@/components/PansouSearch';
 import AboutTab from '@/components/play/AboutTab';
+import CastSheet from '@/components/play/CastSheet';
 import { clock } from '@/components/play/clock';
 import MoreSheet from '@/components/play/MoreSheet';
 import { findNextSource } from '@/components/play/next-source';
@@ -341,6 +346,7 @@ const NO_TITLES: string[] = [];
 /** 同時只開一張面板 */
 type Panel =
   | 'more'
+  | 'cast'
   | 'settings'
   | 'episodes'
   | 'episodeSettings'
@@ -2507,6 +2513,8 @@ function PlayPageClient() {
   // 播放进度保存相关
   const saveIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const lastSaveTimeRef = useRef<number>(0);
+  /** 這一集交給電視播了。opening：投的時候這裡還沒載入，載入後會自己播，要停下來 */
+  const castRef = useRef<boolean | 'opening'>(false);
   const lastSavedPlayRecordKeyRef = useRef<string | null>(null);
   /** 換集後影片還沒換過來，播放器上的秒數是上一集的，這時不能存 */
   const mediaReadyRef = useRef(false);
@@ -7614,6 +7622,30 @@ function PlayPageClient() {
   // ---------------------------------------------------------------------------
   // 播放记录相关
   // ---------------------------------------------------------------------------
+  /** 播放紀錄裡除了時間以外的欄位；投到電視時交給電視寫 */
+  const playRecordBase = () => ({
+    title: videoTitleRef.current,
+    source_name: detailRef.current?.source_name || '',
+    year: detailRef.current?.year || '',
+    cover: detailRef.current?.poster || '',
+    index: currentEpisodeIndexRef.current + 1, // 转换为1基索引
+    total_episodes: detailRef.current?.episodes.length || 1,
+    search_title: searchTitle,
+    is_anime: isAnimeCategoryText(
+      detailRef.current?.type_name,
+      detailRef.current?.class
+    ),
+    // 短剧内容在这里也打标，免得续看记录被普通页写掉后回不到竖屏页；
+    // 判断不出就不表态（undefined），别把竖屏页打的标记冲掉
+    is_duanju:
+      isDuanjuTypeName(
+        detailRef.current?.type_name || detailRef.current?.class || ''
+      ) || undefined,
+    is_adult: isAdultType(detailRef.current?.type_name) || undefined,
+    // 记住线路，下次续播还从这条线路进
+    line: getActiveTVBoxBridgeLine(detailRef.current ?? {})?.name,
+  });
+
   // 保存播放进度
   const saveCurrentPlayProgress = async () => {
     if (
@@ -7623,7 +7655,8 @@ function PlayPageClient() {
       !currentIdRef.current ||
       !videoTitleRef.current ||
       !detailRef.current?.source_name ||
-      keptSpotRef.current
+      keptSpotRef.current ||
+      castRef.current // 電視在寫，這裡是舊的
     ) {
       return;
     }
@@ -7655,29 +7688,10 @@ function PlayPageClient() {
       );
 
       await savePlayRecord(currentSourceRef.current, currentIdRef.current, {
-        title: videoTitleRef.current,
-        source_name: detailRef.current?.source_name || '',
-        year: detailRef.current?.year,
-        cover: detailRef.current?.poster || '',
-        index: currentEpisodeIndexRef.current + 1, // 转换为1基索引
-        total_episodes: detailRef.current?.episodes.length || 1,
+        ...playRecordBase(),
         play_time: playTime,
         total_time: Math.floor(duration),
         save_time: Date.now(),
-        search_title: searchTitle,
-        is_anime: isAnimeCategoryText(
-          detailRef.current?.type_name,
-          detailRef.current?.class
-        ),
-        // 短剧内容在这里也打标，免得续看记录被普通页写掉后回不到竖屏页；
-        // 判断不出就不表态（undefined），别把竖屏页打的标记冲掉
-        is_duanju:
-          isDuanjuTypeName(
-            detailRef.current?.type_name || detailRef.current?.class || ''
-          ) || undefined,
-        is_adult: isAdultType(detailRef.current?.type_name) || undefined,
-        // 记住线路，下次续播还从这条线路进
-        line: getActiveTVBoxBridgeLine(detailRef.current)?.name,
       });
 
       lastSavedPlayRecordKeyRef.current = saveKey;
@@ -8778,6 +8792,11 @@ function PlayPageClient() {
           requestWakeLock();
         });
 
+        // 鎖定畫面、iPhone 內建播放器按的播放不會發 play，只有 video:play
+        artPlayerRef.current.on('video:play', () => {
+          if (castRef.current === true) void resumeFromTV();
+        });
+
         artPlayerRef.current.on('pause', () => {
           releaseWakeLock();
           saveCurrentPlayProgress();
@@ -9203,6 +9222,10 @@ function PlayPageClient() {
             }
           }
           resumeTimeRef.current = null;
+          if (castRef.current === 'opening') {
+            castRef.current = true;
+            artPlayerRef.current.pause();
+          }
 
           const shouldResumePlaying =
             resumePlayingAfterHlsModeSwitchRef.current;
@@ -9710,6 +9733,47 @@ function PlayPageClient() {
   useEffect(() => {
     if (videoError) qualityFailedRef.current?.();
   }, [videoError]);
+
+  /** 交給電視播的這一集。電視讀不到這個來源就是 null */
+  const castMedia = (): Omit<CastMedia, 'id'> | null => {
+    // 剛換集時，videoUrl 和播放器的秒數都還是上一集的
+    const ready = mediaReadyRef.current;
+    const url = castUrl(
+      [detail?.episodes?.[currentEpisodeIndex], ready ? videoUrl : ''],
+      window.location.origin
+    );
+    if (!url) return null;
+    const key = generateStorageKey(currentSource, currentId);
+    return {
+      // 這個來源集數不夠、先看別集的，不能蓋掉原本看到哪
+      key: keptSpotRef.current ? '' : key,
+      source: currentSource,
+      url,
+      hls: videoMediaTypeRef.current
+        ? videoMediaTypeRef.current === 'hls'
+        : /\.m3u/i.test(url) || !/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/i.test(url),
+      adblock: blockAdEnabled,
+      episode: episodeText,
+      start: ready ? currentSpot().at : resumeTimeRef.current ?? 0,
+      record: keepMarks(playRecordBase(), getCachedPlayRecordsSnapshot()[key]),
+    };
+  };
+  /** 投出去以後又在這裡按播放：先接到電視看到的地方，才不會拿舊的進度蓋掉 */
+  const resumeFromTV = async () => {
+    const response = await fetch('/api/playrecords').catch(() => null);
+    const records = response?.ok ? await response.json() : {};
+    castRef.current = false;
+    const record =
+      records[
+        generateStorageKey(currentSourceRef.current, currentIdRef.current)
+      ];
+    if (
+      artPlayerRef.current &&
+      record?.index === currentEpisodeIndexRef.current + 1
+    ) {
+      artPlayerRef.current.currentTime = record.play_time;
+    }
+  };
 
   const inRoom = playSync.isInRoom;
   const room = watchRoomContext?.currentRoom;
@@ -10456,6 +10520,21 @@ function PlayPageClient() {
               >
                 下載
               </Tool>
+              {!inRoom && (
+                <Tool
+                  icon={ScreenShare}
+                  disabled={!videoUrl}
+                  onClick={() =>
+                    castMedia()
+                      ? setPanel('cast')
+                      : toast('這個來源的影片電視讀不到，換一個來源再投', {
+                          bad: true,
+                        })
+                  }
+                >
+                  投到電視
+                </Tool>
+              )}
               {watchRoomContext?.isEnabled && (
                 <Tool
                   icon={Users}
@@ -10843,6 +10922,15 @@ function PlayPageClient() {
         aria-label='選擇字幕檔'
         hidden
         onChange={handleCustomSubtitleFileChange}
+      />
+      <CastSheet
+        open={panel === 'cast'}
+        onClose={closePanel}
+        getMedia={castMedia}
+        onPlaying={() => {
+          artPlayerRef.current?.pause();
+          castRef.current = mediaReadyRef.current || 'opening';
+        }}
       />
       <TogetherSheet
         open={panel === 'together'}

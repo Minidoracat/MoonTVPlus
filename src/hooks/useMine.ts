@@ -18,7 +18,9 @@ export type SavedFavorite = Keyed<Favorite>;
 const useSaved = <T extends { save_time: number }>(
   event: CacheUpdateEvent,
   load: () => Promise<Record<string, T>>,
-  cached?: () => Record<string, T>
+  cached?: () => Record<string, T>,
+  /** 每隔幾毫秒再讀一次，給別台裝置會改的 */
+  every?: number
 ) => {
   const [items, setItems] = useState<Keyed<T>[] | null>(null);
   useEffect(() => {
@@ -31,8 +33,17 @@ const useSaved = <T extends { save_time: number }>(
     const snapshot = cached?.() ?? {};
     if (Object.keys(snapshot).length) show(snapshot);
     void load().then(show);
-    return subscribeToDataUpdates(event, show);
-  }, [event, load, cached]);
+    // 有變的話 load 會發 event；看不到這一頁時不用讀
+    const again = () => void (document.visibilityState === 'visible' && load());
+    const timer = every && window.setInterval(again, every);
+    if (every) document.addEventListener('visibilitychange', again);
+    const stop = subscribeToDataUpdates(event, show);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', again);
+      stop();
+    };
+  }, [event, load, cached, every]);
   return items;
 };
 
@@ -41,7 +52,8 @@ export const usePlayRecords = () =>
   useSaved<PlayRecord>(
     'playRecordsUpdated',
     getAllPlayRecords,
-    getCachedPlayRecordsSnapshot
+    getCachedPlayRecordsSnapshot,
+    15_000 // 電視也是每 15 秒寫一次，加起來 30 秒內看得到
   );
 
 export const useFavorites = () =>

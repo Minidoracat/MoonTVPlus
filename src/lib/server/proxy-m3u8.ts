@@ -33,16 +33,19 @@ export async function handleProxyM3u8(
     const adBlockEnabled = searchParams.get('adblock') !== 'false';
     const proxySegments = searchParams.get('proxySegments') === 'true';
     let playbackToken: string | null = null;
+    let forTV = false;
 
     if (requirePlaybackToken) {
       // 签名令牌取代 NEXT_PUBLIC_PROXY_M3U8_TOKEN：接收端只拿得到 URL 里的 pt
       playbackToken = searchParams.get('pt');
-      if (!verifyPlaybackToken(playbackToken)) {
+      const payload = verifyPlaybackToken(playbackToken);
+      if (!payload) {
         return NextResponse.json(
           { error: '无效或已过期的播放令牌' },
           { status: 401 }
         );
       }
+      forTV = Boolean(payload.sub);
     } else {
       // Token 鉴权：如果环境变量设置了 token，则必须验证
       const envToken = process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN;
@@ -191,18 +194,19 @@ export async function handleProxyM3u8(
         } catch (err) {
           console.error('执行自定义去广告代码失败,使用默认规则:', err);
           // 继续使用默认规则
-          m3u8Content = filterAdsFromM3U8Default(source, m3u8Content);
+          m3u8Content = filterAdsFromM3U8Default(source, m3u8Content, forTV);
         }
       } else {
         // 使用默认去广告规则
-        m3u8Content = filterAdsFromM3U8Default(source, m3u8Content);
+        m3u8Content = filterAdsFromM3U8Default(source, m3u8Content, forTV);
       }
     }
 
     // 处理 m3u8 中的相对链接
     m3u8Content = resolveM3u8Links(
       m3u8Content,
-      m3u8Url,
+      // 被轉到別的網址時，相對連結要從最後那個網址算
+      response.url || m3u8Url,
       source,
       origin,
       token || '',
@@ -233,8 +237,13 @@ export async function handleProxyM3u8(
  * 注意：前端 page.tsx 中的 filterAdsFromM3U8 是客户端侧的去广告逻辑（用于直连模式下由 HLS.js 的自定义 loader 拦截）。
  * 本函数用于代理模式下，在服务端对 m3u8 内容进行去广告处理后再返回给客户端。
  * 两套逻辑需要保持同步更新。
+ * keepBreaks：留著 #EXT-X-DISCONTINUITY。電視的播放器靠它接上時間重新算起的下一段
  */
-function filterAdsFromM3U8Default(type: string, m3u8Content: string): string {
+export function filterAdsFromM3U8Default(
+  type: string,
+  m3u8Content: string,
+  keepBreaks = false
+): string {
   if (!m3u8Content) return '';
 
   // 广告关键字列表
@@ -257,7 +266,7 @@ function filterAdsFromM3U8Default(type: string, m3u8Content: string): string {
     const line = lines[i];
 
     // 跳过 #EXT-X-DISCONTINUITY 标识
-    if (line.includes('#EXT-X-DISCONTINUITY')) {
+    if (!keepBreaks && line.includes('#EXT-X-DISCONTINUITY')) {
       i++;
       continue;
     }
@@ -295,7 +304,7 @@ function filterAdsFromM3U8Default(type: string, m3u8Content: string): string {
  * - 带 playbackToken（AirPlay 全量代理）→ 子列表指向 /api/proxy-m3u8/index.m3u8，
  *   分片/密钥/EXT-X-MAP 一律指向 /api/proxy-m3u8/segment
  */
-function resolveM3u8Links(
+export function resolveM3u8Links(
   m3u8Content: string,
   baseUrl: string,
   source: string,
@@ -308,16 +317,8 @@ function resolveM3u8Links(
   const lines = m3u8Content.split('\n');
   const resolvedLines = [];
 
-  // 解析基础URL
-  const base = new URL(baseUrl);
-  const baseDir = base.href.substring(0, base.href.lastIndexOf('/') + 1);
-
-  const toAbsoluteUrl = (uri: string) => {
-    if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
-    // 以 / 开头相对于域名根目录，否则相对于当前目录
-    if (uri.startsWith('/')) return `${base.protocol}//${base.host}${uri}`;
-    return new URL(uri, baseDir).href;
-  };
+  const toAbsoluteUrl = (uri: string) =>
+    /^https?:\/\//.test(uri) ? uri : new URL(uri, baseUrl).href;
 
   const signedProxyUrl = (path: 'index.m3u8' | 'segment', url: string) => {
     const params = new URLSearchParams({ url, source, pt: playbackToken || '' });

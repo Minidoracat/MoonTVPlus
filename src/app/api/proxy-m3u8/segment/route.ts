@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { limitDevice } from '@/lib/server/device-limit';
 import { verifyPlaybackToken } from '@/lib/server/playback-token';
 import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 
@@ -23,6 +24,10 @@ const FORWARDED_HEADERS = [
  * GET /api/proxy-m3u8/segment?url=<原始地址>&source=<播放源>&pt=<签名令牌>
  */
 export async function GET(request: NextRequest) {
+  return limitDevice(request, () => proxySegment(request));
+}
+
+async function proxySegment(request: NextRequest): Promise<Response> {
   const { searchParams } = request.nextUrl;
 
   if (!verifyPlaybackToken(searchParams.get('pt'))) {

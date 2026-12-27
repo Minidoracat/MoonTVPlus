@@ -121,6 +121,8 @@ export interface AdminConfig {
       permissions?: string[];
     }[];
   };
+  /** 投到電視（moontv-firetv）。沒設過就是全部開放；DenyUsers 一行一個帳號 */
+  TVCastConfig?: { Enabled: boolean; DenyUsers: string };
   SpecialSourceApis?: string[]; // 特殊源 key 列表，默认对普通入口隐藏
   VideoSourceOrder?: string[]; // 视频源管理中的统一排序，包含 tvbox:<siteKey>
   SourceConfig: {

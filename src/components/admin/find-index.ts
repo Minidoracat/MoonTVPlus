@@ -289,6 +289,14 @@ const GROUPS: [title: string, pages: Page[]][] = [
         's=user&p=group',
         [['群組', '誰能用哪些功能和來源', '權限 分組 限制功能', 'at=新增群組']],
       ],
+      [
+        '投到電視',
+        's=cast',
+        [
+          ['開放投到電視', 'Fire TV 的 MoonTV App', '投放 投屏 電視 Fire TV'],
+          ['不能投的帳號', '', '投放 投屏 禁止'],
+        ],
+      ],
     ],
   ],
   [

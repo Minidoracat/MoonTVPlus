@@ -1055,7 +1055,10 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
  * 來源沒寫是短劇或成人的，播放頁認不出來就不會說。伺服器是整筆換掉，不沿用上一筆的標記，
  * 短劇下次就回不到直式播放頁，成人影片開著安全模式也看得到
  */
-const keepMarks = (record: PlayRecord, previous?: PlayRecord): PlayRecord => ({
+export const keepMarks = <T extends Partial<PlayRecord>>(
+  record: T,
+  previous?: PlayRecord
+): T => ({
   ...record,
   is_duanju: record.is_duanju ?? previous?.is_duanju,
   is_adult: record.is_adult ?? previous?.is_adult,

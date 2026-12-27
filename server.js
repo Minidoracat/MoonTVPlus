@@ -14,6 +14,7 @@ const {
   removeTVRemoteSocket,
   updateTVRemoteDevice,
 } = require('./src/lib/tv-remote-hub.js');
+const { registerCastTV } = require('./src/lib/tv-cast-hub.js');
 
 function shouldInitSQLite() {
   const isCloudflare = process.env.CF_PAGES === '1' || process.env.BUILD_TARGET === 'cloudflare';
@@ -884,6 +885,11 @@ class TVRemoteServer {
         const auth = parseSocketAuth(socket);
         if (!auth?.username) return;
         updateTVRemoteDevice(socket.id, auth.username, data);
+      });
+
+      // 電視的 App 連上來報到，之後手機可以把影片送過去
+      socket.on('tv-cast:register', (data) => {
+        registerCastTV(socket, parseSocketAuth(socket), data);
       });
 
       socket.on('disconnect', () => {

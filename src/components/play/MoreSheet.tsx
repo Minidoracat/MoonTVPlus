@@ -86,7 +86,7 @@ export default function MoreSheet({
             {native && (
               <Sw
                 name='用內建方式播放'
-                sub='iPhone 一直轉圈，或要投到電視時打開'
+                sub='iPhone 一直轉圈，或要用 AirPlay 時打開'
                 checked={native.on}
                 onChange={native.onChange}
               />
@@ -177,8 +177,8 @@ export default function MoreSheet({
             {onAirplay && (
               <Li
                 icon={Airplay}
-                name='投到電視'
-                sub='用 AirPlay 送到電視上'
+                name='AirPlay'
+                sub='送到支援 AirPlay 的電視'
                 onClick={then(onAirplay)}
               />
             )}

@@ -35,6 +35,8 @@
 | `src/app/douban/page.tsx`、`src/components/film/filters.tsx` | Netflix／TMDB 榜與時刻表是分頁（第 5 節）；篩選條件的值是豆瓣認得的簡體字，只能改畫面上的字 |
 | `next.config.js` | **不要**把 server `opencc-js` alias 成 identity；`next-pwa` 的 `runtimeCaching`（`/api/` 一律 NetworkOnly）與上游 `publicExcludes` 並存；`next-pwa` 的 `register: false`；`headers()` 給外站內容轉交網址加的 `sandbox`（後兩項見第 25 節） |
 | `server.js`、`src/worker/watch-room-hub.ts`、`cloudflare-worker.ts`、`src/lib/watch-room-socket.ts` | 觀影室連線先驗登入、密碼與房主憑證不送出去；前兩個檔各有一份同樣的規則，要改一起改（第 25 節） |
+| `src/lib/server/playback-token.ts`、`src/lib/server/proxy-m3u8.ts`、`src/app/api/proxy-m3u8/` | 投到電視用的通行碼綁一台裝置（`sub`），登出就失效；兩支路由帶這種通行碼時先過 `limitDevice`；電視的清單去廣告時 `keepBreaks`；清單裡的相對網址用轉址後的 `response.url` 算（第 26 節） |
+| `Dockerfile`、`Dockerfile.lite` | 多複製 `src/lib/tv-cast-hub.js`，少了網站起不來（第 26 節） |
 | `src/middleware.ts` | matcher 排除 `offline`；`/api/auth/qr/` 除了 `confirm` 免登入；`isTVModePath` 的電視配對網址 |
 | `src/app/api/auth/qr/confirm/route.ts`、`src/app/api/auth/qr/status/route.ts` | 掃碼登入的電視拿自己的一份登入，上游是整份手機的 cookie（電視登出會連手機一起登出）。電視的身分只能來自 `getAuthInfoFromCookie`，直接讀 cookie 可以塞假的站長身分；發之前先用 `verifyRefreshToken` 確認手機還沒被登出 |
 | `src/app/admin/page.tsx`、`src/components/admin/` | 後台是一頁一個設定，清單只寫在 `src/components/admin/frame.tsx`；加設定要同時在 `src/components/admin/find-index.ts` 補一列，「找設定」才找得到 |
@@ -560,6 +562,44 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - **一次只有一個聲音**：會出聲的新功能呼叫 `claimMediaFocus`，並用 `onMediaFocusLost` 讓開（`src/lib/media-focus.ts`）
 - 站內連結用 `Act` 或 `<Link prefetch={false}>`：一頁上百個連結時，預取會先把伺服器塞滿
 - **字型用專案裡的檔案（`next/font/local`），不要用 `next/font/google`**：Google 有時回沒有副檔名的網址，Next 14 會整站建不起來
+
+## 26. 投到電視（2026-12-27）
+
+播放頁的「投到電視」把這一集送到 Fire TV 上的 MoonTV App（另一個專案 `moontv-firetv`），從手機看到的地方接著播，
+進度由電視寫回同一筆播放紀錄。原本的 AirPlay 留在播放器裡，叫「AirPlay」。
+
+### 新增檔案
+
+| 檔案 | 作用 |
+|---|---|
+| `src/lib/tv-cast-hub.js` | 在線的電視。`server.js` 收連線、`/api/tv-cast` 送影片，共用 `globalThis` 上的同一份（和 `tv-remote-hub.js` 同一個做法） |
+| `src/lib/tv-cast.ts` | 送過去的資料長什麼樣子；`castUrl` 從本站轉送的網址拆出片源網址，電視讀不到的回 `null` |
+| `src/app/api/tv-cast/route.ts` | `GET` 列出自己的電視，`POST` 送影片 |
+| `src/app/api/tv-cast/token/route.ts` | 電視拿 30 分鐘的播放通行碼 |
+| `src/lib/server/tv-cast-policy.ts`、`src/components/admin/tv-cast.tsx` | 整站開關與停用的帳號，後台「網站 → 投到電視」 |
+| `src/lib/server/device-limit.ts` | 每台電視最多同時 6 條、每分鐘 600 次，超過回 429 |
+| `src/components/play/CastSheet.tsx` | 選電視的面板；只有一台就直接送 |
+
+### 修改的上游檔案
+
+`server.js`（`tv-cast:register`）、`src/app/play/page.tsx`（工具列的按鈕、`playRecordBase`、`castMedia`、`resumeFromTV`、`<CastSheet>`，投出去後 `saveCurrentPlayProgress` 不寫）、
+`src/hooks/useMine.ts`（看得到頁面時每 15 秒再讀一次播放紀錄）、`src/lib/db.client.ts`（匯出 `keepMarks`）、
+`src/components/play/MoreSheet.tsx`、`src/components/play/PlayerBar.tsx`（AirPlay 改名），其餘見上面的衝突熱檔。
+
+### 必守
+
+- **只投電視不用登入就讀得到的網址**（`castUrl`）：電視的播放器不帶登入。網盤、小雅、OpenList 要等手機解出外部直鏈才投得出去，
+  直鏈過期後電視不會換新的，要從手機再投一次。觀影室裡不顯示按鈕
+- **電視的清單要留 `#EXT-X-DISCONTINUITY`**：剪掉廣告後片段的時間會跳，沒有這個標記，Fire TV 會停在同一格或整個卡死（2026-12-27 實測）。
+  站長自己寫的去廣告規則把它拿掉的話，電視就會這樣
+- **換通行碼要對資料庫驗**（`verifyRefreshToken`）：登入的簽章沒有包含裝置代號，只看 cookie 會被換成別台
+- **投出去以後，手機不寫進度**（`castRef`），離開頁面時也不寫，不然會用投出去那一刻的秒數蓋掉電視的。
+  手機又按播放時先接到電視的進度（`resumeFromTV`，聽的是 `video:play`），接好才恢復寫
+- **電視連上了不等於送到**：`CastSheet` 等的是電視對這一次投放（`media.id`）的回答，放在清單的 `last`
+- **名額要跟著 `request.signal` 還**（`device-limit.ts`）：還沒回應就斷線時，Next 不會讀也不會取消回應的內容
+- `server.js` 收到 `tv-cast:register` 時電視不會要求回覆，登記不能寫在 `callback?.(…)` 的參數裡：沒有 callback 時參數不會執行
+
+測試：`src/lib/tv-cast.test.ts`、`src/lib/server/tv-playback.test.ts`。改了 `server.js` 或 `tv-cast-hub.js` 要重啟網站。
 
 ## 設定鍵一覽（localStorage）
 

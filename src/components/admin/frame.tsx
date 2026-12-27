@@ -21,6 +21,7 @@ import {
   Music,
   Palette,
   Search,
+  ScreenShare,
   SearchX,
   Send,
   Server,
@@ -80,6 +81,7 @@ export const ADMIN_GROUPS: { title: string; items: AdminSection[] }[] = [
       section('reg', UserPlus, '註冊'),
       section('theme', Palette, '外觀'),
       section('user', Users, '使用者'),
+      section('cast', ScreenShare, '投到電視'),
     ],
   },
   {

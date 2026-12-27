@@ -142,6 +142,7 @@ import {
 } from '@/components/admin/rows';
 import { type SiteSettings, SiteForm } from '@/components/admin/site';
 import { type ThemeSettings, ThemeForm } from '@/components/admin/theme';
+import { TVCastPage } from '@/components/admin/tv-cast';
 import { type AdminUser, UsersPage } from '@/components/admin/users';
 import { useSourceCheck } from '@/components/admin/useSourceCheck';
 import {
@@ -6714,6 +6715,7 @@ function AdminPageClient() {
         setUserSearch={setUserSearch}
       />
     ),
+    cast: () => <TVCastPage {...shared} />,
     music: () => <MusicConfigComponent {...shared} />,
     manga: () =>
       page === 'sources' ? (

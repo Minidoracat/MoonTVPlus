@@ -151,7 +151,7 @@ export default function CastRemote({
     (now?.status === 'error' &&
       !moving &&
       `按播放再試一次，或換一個來源。（${now.error}）`);
-  const heights = now?.heights ?? [];
+  const qualities = now?.qualities ?? [];
 
   return (
     <div className='ui ui-pl ui-pa-m ui-pa-tv'>
@@ -233,18 +233,18 @@ export default function CastRemote({
           <div className='ui-stack'>
             <div>
               <h3 className='ui-lt'>
-                {now.height ? `畫質（現在 ${now.height}p）` : '畫質'}
+                {now.label ? `畫質（現在 ${now.label}）` : '畫質'}
               </h3>
-              {heights.length > 1 ? (
+              {qualities.length > 1 ? (
                 <Opts
                   label='電視的畫質'
                   value={String(now.quality)}
                   options={[
                     { value: '0', label: '自動', sub: '跟著網路快慢換' },
                     { value: '-1', label: '最高' },
-                    ...heights.map((height) => ({
+                    ...qualities.map(({ height, label }) => ({
                       value: String(height),
-                      label: `${height}p`,
+                      label,
                     })),
                   ]}
                   onChange={(value) => order({ quality: Number(value) })}

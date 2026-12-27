@@ -47,8 +47,8 @@ const playing = (id: string, spot = id): CastNow => ({
   speed: 1,
   volume: 1,
   quality: 0,
-  height: 720,
-  heights: [720],
+  label: '720p',
+  qualities: [{ height: 720, label: '720p' }],
 });
 
 const tvWith = (now: CastNow | null, more?: Partial<CastTV>): CastTV => ({

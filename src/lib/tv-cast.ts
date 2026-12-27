@@ -42,10 +42,10 @@ export interface CastNow {
   volume: number;
   /** 0 自動、-1 最高、其他是畫面高度 */
   quality: number;
-  /** 現在的畫面高度 */
-  height: number;
-  /** 這部片有哪些高度 */
-  heights: number[];
+  /** 現在的畫質，叫法同來源清單（1080p）。還沒有畫面是空的 */
+  label: string;
+  /** 這部片有哪些畫質 */
+  qualities: { height: number; label: string }[];
 }
 
 export interface CastTV {

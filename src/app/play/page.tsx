@@ -2537,8 +2537,13 @@ function PlayPageClient() {
   /** 換來源時，紀錄等電視換到那一集再搬：電視還在寫原本那一筆 */
   const castMoveRef = useRef<{
     spot: string;
+    from: KeptSpot['from'];
     move: () => Promise<void>;
   } | null>(null);
+  /** 換來源後還沒播出來，紀錄還放在這個來源底下；真的播了、第一次存進度時才搬 */
+  const movingRef = useRef<KeptSpot['from']>(null);
+  /** 換來源、換線路的號碼牌：後來又換了別的，先前那次就不算數 */
+  const switchRef = useRef(0);
   const tv = useCastTV({
     open: panel === 'cast',
     getMedia: () => castMedia(),
@@ -2578,6 +2583,11 @@ function PlayPageClient() {
   useEffect(() => {
     mediaReadyRef.current = false;
   }, [currentEpisodeIndex, videoUrl]);
+  /** 和 videoFor 一樣，但等上面收掉「已經讀好」才更新，舊影片不會被當成新的 */
+  const videoForRef = useRef('');
+  useEffect(() => {
+    videoForRef.current = videoFor;
+  }, [videoFor]);
 
   // 下集预缓存相关
   const nextEpisodePreCacheTriggeredRef = useRef<boolean>(false);
@@ -5425,7 +5435,14 @@ function PlayPageClient() {
   // 线路选定就写记录，不等媒体开始播放；缓冲/解析失败也不会丢掉线路选择。
   const persistTVBoxPlaybackLine = async (selected: SearchResult, episodeIndex: number) => {
     const line = getActiveTVBoxBridgeLine(selected)?.name;
-    if (!line || keptSpotRef.current || onTVRef.current) return;
+    if (
+      !line ||
+      keptSpotRef.current ||
+      movingRef.current ||
+      onTVRef.current
+    ) {
+      return;
+    }
     try {
       const records = await getAllPlayRecords();
       const existing = records[generateStorageKey(selected.source, selected.id)];
@@ -6228,6 +6245,7 @@ function PlayPageClient() {
           initialIndex = onTVIndex;
         } else if (record) {
           // 有播放记录
+          movingRef.current = keptFrom && [keptFrom.source, keptFrom.id];
           const recordIndex = record.index - 1;
           const { length } = detailData.episodes;
           // 看完一種配音，下次不接另一種
@@ -6268,6 +6286,7 @@ function PlayPageClient() {
             const land = landOn(length, spot);
             initialIndex = land.index;
             resumeTimeRef.current = land.startTime;
+            if (land.kept) movingRef.current = null;
             keepSpot(
               land.kept && {
                 ...land.kept,
@@ -6346,6 +6365,14 @@ function PlayPageClient() {
 
     const urlSource = normalizeNetdiskSource(searchParams.get('source'));
     const urlId = searchParams.get('id');
+    // 自己剛換了來源、改了網址，searchParams 晚一步才更新：這不是別人要換，更新了會再進來
+    const address = new URLSearchParams(window.location.search);
+    if (
+      address.get('source') !== searchParams.get('source') ||
+      address.get('id') !== urlId
+    ) {
+      return;
+    }
 
     // 只在URL参数存在且与当前状态不同时才处理
     if (urlSource && urlId && (urlSource !== currentSource || urlId !== currentId)) {
@@ -6425,12 +6452,13 @@ function PlayPageClient() {
 
   /**
    * 記住或忘掉「先播別集之前看到哪裡」。那段時間不存紀錄，所以也寫進網址：
-   * 重新整理（手機切出去再回來也會）才找得回原本那一筆。
+   * 重新整理（手機切出去再回來也會）才找得回原本那一筆。還沒搬的紀錄（movingRef）也一樣。
    */
   const keepSpot = (kept: KeptSpot | null) => {
     keptSpotRef.current = kept;
+    const from = kept ? kept.from : movingRef.current;
     rewriteUrl((params) => {
-      if (kept?.from) params.set('kept', generateStorageKey(...kept.from));
+      if (from) params.set('kept', generateStorageKey(...from));
       else params.delete('kept');
     });
   };
@@ -6446,21 +6474,16 @@ function PlayPageClient() {
 
   const getSourceSwitchResumeTime = async (
     episodeIndex: number,
-    currentPlayTime: number
+    currentPlayTime: number,
+    recordKey: string
   ): Promise<number | null> => {
     if (currentPlayTime > 1) {
       return currentPlayTime;
     }
 
-    if (!currentSourceRef.current || !currentIdRef.current) {
-      return null;
-    }
-
     try {
       const allRecords = await getAllPlayRecords();
-      const currentRecord = allRecords[
-        generateStorageKey(currentSourceRef.current, currentIdRef.current)
-      ];
+      const currentRecord = allRecords[recordKey];
 
       if (
         currentRecord &&
@@ -6516,6 +6539,7 @@ function PlayPageClient() {
     /** 播第幾個檔（0 起算）；沒寫就是同一集 */
     newFile?: number
   ) => {
+    const mine = (switchRef.current += 1);
     try {
       // 标记正在换源，防止 title 变化触发页面刷新
       isSourceChangingRef.current = true;
@@ -6558,6 +6582,7 @@ function PlayPageClient() {
           throw new Error('获取视频详情失败，请重试');
         }
       }
+      if (mine !== switchRef.current) return;
 
       // 再次确认 newDetail 不为空（类型守卫）
       if (!newDetail) {
@@ -6584,19 +6609,6 @@ function PlayPageClient() {
 
       if (!Array.isArray(newDetail.episodes) || newDetail.episodes.length === 0) {
         throw new Error('该播放源没有可播放的剧集');
-      }
-
-      // 详情有效后再迁移配置，失败时保留当前源的播放状态。
-      if (currentSourceRef.current && currentIdRef.current) {
-        try {
-          await deleteSkipConfig(
-            currentSourceRef.current,
-            currentIdRef.current
-          );
-          await saveSkipConfig(newSource, newId, skipConfigRef.current);
-        } catch (err) {
-          console.error('清除跳过片头片尾配置失败:', err);
-        }
       }
 
       const newEpisodeProgressContentKey = buildEpisodeProgressContentKey({
@@ -6629,10 +6641,8 @@ function PlayPageClient() {
       const watching = onTVKey
         ? splitKey(onTVKey)
         : { source: currentSourceRef.current, id: currentIdRef.current };
-      const [previousSource, previousId] = kept?.from ?? [
-        watching.source,
-        watching.id,
-      ];
+      const [previousSource, previousId] = kept?.from ??
+        movingRef.current ?? [watching.source, watching.id];
       // 接手別人投的：自己原本那一筆不是電視在寫的，留著不搬
       const othersCast =
         kept?.from === null || Boolean(onTVRef.current?.now?.by);
@@ -6650,8 +6660,25 @@ function PlayPageClient() {
 
       const resumeTime = land.kept
         ? loadLocalEpisodeProgress(newEpisodeProgressContentKey, targetIndex)
-        : await getSourceSwitchResumeTime(targetIndex, spot.at);
+        : await getSourceSwitchResumeTime(
+            targetIndex,
+            spot.at,
+            generateStorageKey(previousSource, previousId)
+          );
+      if (mine !== switchRef.current) return;
+
+      // 片頭片尾先抄一份過去，原本那份跟著紀錄一起搬（moveSaved）
+      saveSkipConfig(newSource, newId, skipConfigRef.current).catch((err) =>
+        console.error('保存跳过片头片尾配置失败:', err)
+      );
       resumeTimeRef.current = resumeTime;
+      movingRef.current =
+        land.kept ||
+        othersCast ||
+        tvFollowsRef.current ||
+        (previousSource === newSource && previousId === newId)
+          ? null
+          : [previousSource, previousId];
       keepSpot(
         land.kept && {
           ...land.kept,
@@ -6714,7 +6741,9 @@ function PlayPageClient() {
           currentDuration
         );
 
-        try {
+        // 換到電視上的，等電視真的換過去再搬；在這裡播的，播出來第一次存進度時搬
+        castMoveRef.current = null;
+        if (tvFollowsRef.current) {
           const migratedRecord = {
             title: finalTitle,
             source_name: newDetail.source_name || '',
@@ -6732,22 +6761,19 @@ function PlayPageClient() {
           };
 
           const move = () =>
-            previousSource && previousId && !othersCast
-              ? migratePlayRecord(
-                  previousSource,
-                  previousId,
+            othersCast
+              ? savePlayRecord(newSource, newId, migratedRecord)
+              : moveSaved(
+                  [previousSource, previousId],
                   newSource,
                   newId,
                   migratedRecord
-                )
-              : savePlayRecord(newSource, newId, migratedRecord);
-          // 換到電視上的，等電視真的換過去再搬
-          castMoveRef.current = null;
-          if (tvFollowsRef.current) {
-            castMoveRef.current = { spot: spotOf(newDetail, targetIndex), move };
-          } else await move();
-        } catch (error) {
-          console.warn('[Play] Failed to migrate source-switch play record:', error);
+                );
+          castMoveRef.current = {
+            spot: spotOf(newDetail, targetIndex),
+            from: othersCast ? null : [previousSource, previousId],
+            move,
+          };
         }
       }
 
@@ -6785,8 +6811,9 @@ function PlayPageClient() {
     } catch (err) {
       // 换源失败只影响播放器；保留详情、URL 和换源面板，并重试失败的目标源。
       console.error('换源失败:', err);
-      isSourceChangingRef.current = false;
       failedSourcesRef.current.add(buildSourceTestKey(newSource, newId));
+      if (mine !== switchRef.current) return;
+      isSourceChangingRef.current = false;
       videoErrorRetryRef.current = () =>
         handleSourceChange(newSource, newId, newTitle, newLine, newFile);
       setIsVideoLoading(false);
@@ -6807,6 +6834,7 @@ function PlayPageClient() {
   ) => {
     if (!isTVBoxBridgeSource(source)) return;
 
+    const mine = (switchRef.current += 1);
     videoErrorRetryRef.current = null;
     setVideoError(null);
     setVideoLoadingStage('sourceChanging');
@@ -6837,6 +6865,7 @@ function PlayPageClient() {
           throw new Error('获取线路失败，请重试');
         }
       }
+      if (mine !== switchRef.current) return;
 
       if (!target) {
         throw new Error('未找到匹配结果');
@@ -6864,10 +6893,12 @@ function PlayPageClient() {
       // 还要走一遍切集的准备（保存单集进度、显示加载、恢复音量倍速），
       // 否则重建播放器后进度停在 0、音量回到 0.7。
       prepareEpisodeSwitch();
+      const from = kept ? kept.from : movingRef.current ?? undefined;
+      movingRef.current = land.kept ? null : from;
       keepSpot(
         land.kept && {
           ...land.kept,
-          from: onTVRef.current?.now?.by ? null : kept?.from,
+          from: onTVRef.current?.now?.by ? null : from,
         }
       );
       resumeTimeRef.current =
@@ -6909,19 +6940,17 @@ function PlayPageClient() {
         )
       );
 
-      // 電視在播的話，線路和秒數由電視寫
-      if (land.kept || tvFollowsRef.current) return;
+      // 電視在播的話，線路和秒數由電視寫；紀錄還在別的來源的，播出來才搬
+      if (land.kept || tvFollowsRef.current || movingRef.current) return;
       // 立即把线路写进播放记录：选集沿用原记录，只换线路。
       // 放在換好之後：讀紀錄可能要等，這時又按別條線路，看到哪裡才不會算錯
       try {
         const allRecords = await getAllPlayRecords();
-        // 先播別集的時候沒有存過紀錄，紀錄還在換過來之前的那個來源
-        const [fromSource, fromId] = kept?.from ?? [source, id];
-        const existing = allRecords[generateStorageKey(fromSource, fromId)];
+        const existing = allRecords[generateStorageKey(source, id)];
         // 看完自動接下一集但還沒播的時候，紀錄還是上一集的，秒數不能沿用
         const watched =
           existing?.index === targetIndex + 1 ? existing : undefined;
-        await migratePlayRecord(fromSource, fromId, source, id, {
+        await savePlayRecord(source, id, {
           ...(existing || {
             title: target.title || videoTitleRef.current,
             year: target.year || '',
@@ -6945,6 +6974,7 @@ function PlayPageClient() {
       }
     } catch (err) {
       console.error('切换线路失败:', err);
+      if (mine !== switchRef.current) return;
       videoErrorRetryRef.current = () => handleLineChange(source, id, line);
       setIsVideoLoading(false);
       setVideoError('拿不到這條線路的影片。');
@@ -7795,6 +7825,35 @@ function PlayPageClient() {
     line: getActiveTVBoxBridgeLine(detailRef.current ?? {})?.name,
   });
 
+  /** 紀錄和跳過片頭片尾的設定，從原本的來源搬到新的 */
+  const moveSaved = async (
+    [source, id]: [source: string, id: string],
+    newSource: string,
+    newId: string,
+    record: Parameters<typeof savePlayRecord>[2]
+  ) => {
+    await migratePlayRecord(source, id, newSource, newId, record);
+    if (source !== newSource || id !== newId) {
+      await deleteSkipConfig(source, id);
+    }
+  };
+  /** 看到這裡了：存進現在的來源。剛換來源的話，這時才把原本那一筆搬過來 */
+  const saveSpot = async (at: number, duration: number) => {
+    const record = {
+      ...playRecordBase(),
+      play_time: Math.floor(at),
+      total_time: Math.floor(duration),
+      save_time: Date.now(),
+    };
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    const from = movingRef.current;
+    if (!from) return savePlayRecord(source, id, record);
+    movingRef.current = null;
+    keepSpot(null);
+    await moveSaved(from, source, id, record);
+  };
+
   // 保存播放进度
   const saveCurrentPlayProgress = async () => {
     if (
@@ -7805,6 +7864,10 @@ function PlayPageClient() {
       !videoTitleRef.current ||
       !detailRef.current?.source_name ||
       keptSpotRef.current ||
+      // 剛換來源，播放器裡還是原本那個來源的影片
+      (movingRef.current &&
+        videoForRef.current !==
+          spotOf(detailRef.current, currentEpisodeIndexRef.current)) ||
       onTVRef.current // 電視在寫，這裡是舊的
     ) {
       return;
@@ -7836,12 +7899,7 @@ function PlayPageClient() {
         duration
       );
 
-      await savePlayRecord(currentSourceRef.current, currentIdRef.current, {
-        ...playRecordBase(),
-        play_time: playTime,
-        total_time: Math.floor(duration),
-        save_time: Date.now(),
-      });
+      await saveSpot(currentTime, duration);
 
       lastSavedPlayRecordKeyRef.current = saveKey;
       lastSaveTimeRef.current = Date.now();
@@ -9970,6 +10028,15 @@ function PlayPageClient() {
   useEffect(() => {
     if (onTV?.now && onTV.spot === spot) {
       resumeTimeRef.current = finished ? 0 : castAt(onTV);
+      // 換了來源、在這裡還沒播出來就投到電視：電視播出來也算
+      if (
+        movingRef.current &&
+        !onTV.now.by &&
+        onTV.now.id === onTV.id &&
+        onTV.now.status === 'playing'
+      ) {
+        void saveSpot(castAt(onTV), onTV.now.duration);
+      }
     }
   }, [onTV]);
   // 電視自己接到下一集了：頁面跟過去，不用再叫它換
@@ -10119,7 +10186,12 @@ function PlayPageClient() {
           setVideoLoadingStage('initing');
           setIsVideoLoading(true);
           tv.leave();
-          void moveRecord(spot);
+          // 電視還沒換過去就回這裡看：改等這裡播出來再搬
+          if (castMoveRef.current?.spot === spot) {
+            movingRef.current = castMoveRef.current.from;
+            castMoveRef.current = null;
+            keepSpot(null);
+          }
         }}
       />
     );

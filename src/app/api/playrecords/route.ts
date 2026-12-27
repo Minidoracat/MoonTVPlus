@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import { splitKey } from '@/lib/film';
 import { hideAdultVideos } from '@/lib/permissions';
 import { readCastTicket } from '@/lib/server/playback-token';
+import { canCastToTV, canUseTVOf } from '@/lib/server/tv-cast-policy';
 import { PlayRecord } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -138,7 +139,12 @@ export async function POST(request: NextRequest) {
         console.error('异步清理播放记录失败:', err);
       });
 
-    return NextResponse.json({ success: true }, { status: 200 });
+    // 收回授權後這一集照樣寫完，但電視不能再自己接下一集
+    const shared =
+      cast &&
+      (await canCastToTV(username)) &&
+      (await canUseTVOf(authInfo.username, username));
+    return NextResponse.json({ success: true, shared }, { status: 200 });
   } catch (err) {
     console.error('保存播放记录失败', err);
     return NextResponse.json(

@@ -1,4 +1,4 @@
-import { castUrl, isCastOrder } from './tv-cast';
+import { castNexts, castUrl, isCastMedia, isCastOrder } from './tv-cast';
 import {
   castToTV,
   controlTV,
@@ -27,6 +27,32 @@ test('要登入才讀得到的、存在手機裡的不能投', () => {
   expect(
     castUrl([`/api/proxy-m3u8?url=${encodeURIComponent(`${SITE}/api/admin/config`)}`], SITE)
   ).toBeNull();
+});
+
+test('電視自己接的集數：藏起來的跳過，要先解出網址的那集就停', () => {
+  const files = ['a.m3u8', 'b.m3u8', 'c.mp4', 'd'].map((name) => `https://cdn.example.net/${name}`);
+  const list = [...files, '/api/openlist/play?folder=e', files[0]];
+  const nexts = castNexts(list, 0, SITE, (index) => index === 1, (index) => `第 ${index + 1} 集`);
+  expect(nexts).toEqual([
+    { url: files[2], hls: false, episode: '第 3 集', index: 3 },
+    { url: files[3], hls: true, episode: '第 4 集', index: 4 },
+  ]);
+  expect(castNexts(files, 3, SITE, () => false, String)).toEqual([]);
+  // 後面有一集的網址是壞的，前面的照樣排；網址很長就少排幾集
+  const broken = [files[0], files[1], '/api/proxy-m3u8?url=https%3A%2F%2F', files[2]];
+  expect(castNexts(broken, 0, SITE, () => false, String)).toHaveLength(1);
+  const huge = Array(200).fill(`${files[0]}?${'x'.repeat(7000)}`);
+  expect(castNexts(huge, 0, SITE, () => false, String)).toHaveLength(71);
+
+  const media = { id: 'a', key: '', source: '', url: RAW, start: 0, record: { title: '片' } };
+  const long = castNexts(Array(500).fill(RAW), 0, SITE, () => false, String);
+  for (const good of [undefined, [], nexts, long]) {
+    expect(isCastMedia({ ...media, nexts: good })).toBe(true);
+  }
+  const tooMany = Array.from({ length: 201 }, (_, i) => ({ url: RAW, index: i + 2 }));
+  for (const bad of ['x', [null], [{ url: '/api/logout', index: 2 }], [{ url: RAW }], [{ url: RAW, index: 0 }], [...nexts].reverse(), tooMany]) {
+    expect(isCastMedia({ ...media, nexts: bad })).toBe(false);
+  }
 });
 
 interface Sent {
@@ -287,7 +313,8 @@ test('遙控送到選的那台，電視說不行就告訴手機', async () => {
 
 test('遙控的值要在範圍裡', () => {
   expect(isCastOrder({ paused: true, at: 0, speed: 1.5, volume: 0, quality: -1 })).toBe(true);
-  for (const bad of [null, [], {}, { at: -1 }, { at: '5' }, { at: NaN }, { volume: 2 }, { stop: 1 }, { constructor: 1 }]) {
+  expect(isCastOrder({ next: false, at: 5, index: 2 })).toBe(true);
+  for (const bad of [null, [], {}, { next: 1 }, { index: 0 }, { at: -1 }, { at: '5' }, { at: NaN }, { volume: 2 }, { stop: 1 }, { constructor: 1 }]) {
     expect(isCastOrder(bad)).toBe(false);
   }
 });

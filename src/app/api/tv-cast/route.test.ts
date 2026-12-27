@@ -211,11 +211,22 @@ test('家人投的寫進家人的紀錄，票換一部、換一個主人、改�
   const record = { title: '片', source_name: '來源', index: 1, play_time: 9 };
   const save = (who: string, key: string, pass?: string) =>
     call(SAVE as any, who, { key, record, ticket: pass });
-  expect(await save('dad', KEY, ticket)).toMatchObject({ code: 200 });
+  expect(await save('dad', KEY, ticket)).toMatchObject({
+    code: 200,
+    shared: true,
+  });
   expect(mockSaved).toEqual(['kid src+1']);
   expect(await save('dad', 'src+2', ticket)).toMatchObject({ code: 403 });
   expect(await save('mom', KEY, ticket)).toMatchObject({ code: 403 });
   expect(await save('dad', KEY, `${ticket}x`)).toMatchObject({ code: 403 });
+  // 收回以後這一集照樣寫，但跟電視說不要再接下一集；主人自己的不會說
+  await call(DELETE, 'dad', { user: 'kid' });
+  expect(await save('dad', KEY, ticket)).toMatchObject({
+    code: 200,
+    shared: false,
+  });
+  expect((await save('dad', KEY)).shared).toBeUndefined();
+  expect(mockSaved.splice(1)).toEqual(['kid src+1', 'dad src+1']);
   // 帳號刪掉後有人用同名註冊，舊的票寫不進去
   mockUsers.kid = { role: 'user', banned: false, created_at: 99 };
   expect(await save('dad', KEY, ticket)).toMatchObject({ code: 403 });

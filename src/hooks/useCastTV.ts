@@ -61,6 +61,8 @@ export interface CastRemote {
   stop: () => void;
   /** 打開頁面時，電視正在播這部片的話接手遙控；spot 是播到的那一集 */
   attach: (tv: CastTV, spot: string) => void;
+  /** 電視自己接到下一集，頁面也跟過去了 */
+  sync: (spot: string) => void;
   leave: () => void;
 }
 
@@ -183,6 +185,18 @@ export function useCastTV(options: {
         now: ended ?? (was.now && { ...was.now, at: castAt(was) }),
         why: tv.now ? `電視改播「${tv.now.title}」了` : '',
       });
+    } else if (was.phase === 'over') {
+      // 手機剛解鎖還連不上就先當成停了，連上才知道電視自己播到後面哪一集
+      const ended = tv?.ended?.id === was.id ? tv.ended : null;
+      if (
+        ended &&
+        (ended.index !== was.now?.index ||
+          ended.at !== was.now.at ||
+          ended.finished !== was.now.finished)
+      ) {
+        const why = tv?.now ? `電視改播「${tv.now.title}」了` : '';
+        keep({ ...was, now: ended, why });
+      }
     } else if (was.phase === 'waiting') {
       const answer = tv?.last?.id === was.id ? tv.last : undefined;
       if (answer?.status === 'playing' && tv?.now === undefined) {
@@ -337,8 +351,14 @@ export function useCastTV(options: {
       // 已經換到別集了，給上一集的就不要了
       if (mine.current?.id !== id) break;
       const reply = await send('PATCH', { id: mine.current.tv, cast: id, set });
-      // 又按了別的，等那個也送到再看結果，畫面才不會跳回去
-      if (queue.current || mine.current?.id !== id) continue;
+      // 又按了別的，等那個也送到再看結果，畫面才不會跳回去；已經停止的，這是停止前的
+      if (
+        queue.current ||
+        mine.current?.id !== id ||
+        mine.current.phase !== 'on'
+      ) {
+        continue;
+      }
       take(reply.tv);
       if (reply.status !== 'ok') toast(reply.error || OFFLINE, { bad: true });
     }
@@ -412,7 +432,11 @@ export function useCastTV(options: {
       }
       keep({ ...was, now, nowAt: performance.now() });
       const more = queue.current?.id === was.id ? queue.current.set : {};
-      queue.current = { id: was.id, set: { ...more, ...set } };
+      const { index } = was.now;
+      queue.current = {
+        id: was.id,
+        set: { ...more, ...set, ...(set.at !== undefined && { index }) },
+      };
       if (!flushing.current) void flush();
     },
     stop: () => {
@@ -433,6 +457,9 @@ export function useCastTV(options: {
         nowAt: performance.now() - ago,
         why: '',
       });
+    },
+    sync: (spot) => {
+      if (mine.current) keep({ ...mine.current, spot });
     },
     leave: () => keep(null),
   };

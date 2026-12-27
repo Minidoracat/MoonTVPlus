@@ -116,6 +116,69 @@ it('給上一集的遙控，換集以後就不送了', async () => {
   expect(take('PATCH').body).toMatchObject({ cast: id, set: { at: 30 } });
 });
 
+it('電視自己接到下一集：還是同一次投放，頁面跟上去，拖進度寫明給第幾集', async () => {
+  const { result } = start();
+  await act(async () => result.current.order({ next: true }));
+  const patch = take('PATCH');
+  expect(patch.body.set).toEqual({ next: true });
+  await patch.reply({
+    status: 'ok',
+    tv: tvWith({ ...playing('a'), index: 3, at: 0 }),
+  });
+  expect(result.current.casting).toMatchObject({ phase: 'on', spot: '1' });
+  expect(result.current.casting?.now?.index).toBe(3);
+
+  act(() => result.current.sync('3'));
+  expect(result.current.casting).toMatchObject({ id: 'a', spot: '3' });
+  await act(async () => result.current.order({ at: 40 }));
+  expect(take('PATCH').body).toMatchObject({
+    cast: 'a',
+    set: { at: 40, index: 3 },
+  });
+  expect(calls.filter(({ method }) => method === 'POST')).toEqual([]);
+});
+
+it('手機解鎖後第一次沒連上，之後還是知道電視播完了後面哪一集', async () => {
+  jest.useFakeTimers();
+  try {
+    const { result } = start();
+    await act(async () => jest.advanceTimersByTime(62_000));
+    await take('GET').reply({});
+    expect(result.current.casting?.phase).toBe('over');
+    await act(async () => jest.advanceTimersByTime(2_000));
+    const ended = { ...playing('a'), index: 4, finished: true };
+    await take('GET').reply({ tvs: [{ ...tvWith(null), ended }] });
+    expect(result.current.casting).toMatchObject({
+      phase: 'over',
+      now: { index: 4, finished: true },
+      why: '',
+    });
+    // 同一份再來，不用重畫
+    const before = result.current.casting;
+    await act(async () => jest.advanceTimersByTime(2_000));
+    await take('GET').reply({
+      tvs: [{ ...tvWith(null), ended: { ...ended } }],
+    });
+    expect(result.current.casting).toBe(before);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('停止以後才回來的遙控，不會讓電視看起來還在播前一集', async () => {
+  const { result } = start();
+  await act(async () => result.current.order({ volume: 0.5 }));
+  const slow = take('PATCH');
+  await act(async () => result.current.stop());
+  const ended = { ...playing('a'), index: 2 };
+  await take('PATCH').reply({ status: 'ok', tv: tvWith(null, { ended }) });
+  await slow.reply({ status: 'ok', tv: tvWith(playing('a')) });
+  expect(result.current.casting).toMatchObject({
+    phase: 'over',
+    now: { index: 2 },
+  });
+});
+
 it('電視斷線時停止，斷線前的狀態不會讓遙控又跑回來', async () => {
   jest.useFakeTimers();
   try {

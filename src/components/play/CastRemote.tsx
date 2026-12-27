@@ -14,7 +14,7 @@ import { type Casting, type CastRemote as Tv, castAt } from '@/hooks/useCastTV';
 
 import { clock } from '@/components/play/clock';
 import { Rates } from '@/components/play/SettingsSheet';
-import { Btn, Note, Opts, Range, Sheet } from '@/components/ui';
+import { Btn, List, Note, Opts, Range, Sheet, Sw } from '@/components/ui';
 
 /** 手離開進度條、停下來不再按快轉多久才送：每跳一次電視都要重新讀取 */
 const SETTLE_MS = 400;
@@ -96,7 +96,8 @@ export default function CastRemote({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看有沒有再動；換了一部就不算了
   }, [aim]);
-  useEffect(() => setAim(null), [casting.id]);
+  // 電視自己接到下一集時 id 不變
+  useEffect(() => setAim(null), [casting.id, now?.index]);
 
   if (phase === 'over') {
     const stopped = now ? `電視停在 ${clock(now.at)}` : '電視沒有在播';
@@ -224,7 +225,7 @@ export default function CastRemote({
           </Btn>
         ) : (
           <Btn sm disabled={stuck} onClick={() => setOpen(true)}>
-            畫質、倍速、音量
+            電視設定
           </Btn>
         )}
         <Btn sm onClick={stop}>
@@ -235,6 +236,17 @@ export default function CastRemote({
       <Sheet open={open} onClose={() => setOpen(false)} title='電視設定'>
         {now && (
           <div className='ui-stack'>
+            {now.next !== undefined && (
+              <List>
+                <Sw
+                  name='自動播下一集'
+                  sub='這台電視會記住'
+                  checked={now.next}
+                  disabled={!online}
+                  onChange={(next) => order({ next })}
+                />
+              </List>
+            )}
             <div>
               <h3 className='ui-lt'>
                 {now.label ? `畫質（現在 ${now.label}）` : '畫質'}

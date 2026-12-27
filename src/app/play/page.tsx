@@ -152,7 +152,13 @@ import {
   CUSTOM_SUBTITLE_ACCEPT,
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
-import { type CastMedia, type CastTV, castUrl } from '@/lib/tv-cast';
+import {
+  type CastMedia,
+  type CastTV,
+  castNexts,
+  castUrl,
+  looksHls,
+} from '@/lib/tv-cast';
 import {
   probeTVBoxBridgePlaybackLines,
   resolveTVBoxBridgePlaybackUrl,
@@ -6522,10 +6528,6 @@ function PlayPageClient() {
       setCorsFailedUrl(null);
       proxyAttemptedRef.current = false;
 
-      // 记录当前播放进度（仅在同一集数切换时恢复）
-      const kept = keptSpotRef.current;
-      const now = kept ?? currentSpot();
-
       let newDetail: SearchResult | undefined = availableSources.find(
         (source) => source.source === newSource && source.id === newId
       );
@@ -6603,6 +6605,10 @@ function PlayPageClient() {
         year: initialEpisodeProgressYear,
         searchType,
       });
+
+      // 记录当前播放进度（仅在同一集数切换时恢复）。等資料時電視可能自己接到下一集了，現在才看
+      const kept = keptSpotRef.current;
+      const now = kept ?? currentSpot();
 
       // 尝试跳转到当前正在播放的集数；集數不夠就先播別集，原本看到哪裡不能蓋掉
       const spot = {
@@ -9909,6 +9915,11 @@ function PlayPageClient() {
     );
     if (!url) return null;
     const key = generateStorageKey(currentSource, currentId);
+    const record = keepMarks(
+      playRecordBase(),
+      getCachedPlayRecordsSnapshot()[key]
+    );
+    const titles = detail?.episodes_titles ?? [];
     const media: Omit<CastMedia, 'id'> = {
       // 這個來源集數不夠、先看別集的，不能蓋掉原本看到哪
       key: keptSpotRef.current ? '' : key,
@@ -9916,11 +9927,25 @@ function PlayPageClient() {
       url,
       hls: videoMediaTypeRef.current
         ? videoMediaTypeRef.current === 'hls'
-        : /\.m3u/i.test(url) || !/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/i.test(url),
+        : looksHls(url),
       adblock: blockAdEnabled,
       episode: episodeText,
       start: castStart(),
-      record: keepMarks(playRecordBase(), getCachedPlayRecordsSnapshot()[key]),
+      record,
+      // 後面的檔是另一種配音就不是下一集
+      nexts:
+        keptSpotRef.current || isDubSet(titles)
+          ? []
+          : castNexts(
+              detail?.episodes ?? [],
+              currentEpisodeIndex,
+              window.location.origin,
+              (index) =>
+                Boolean(titles[index]) &&
+                isEpisodeFilteredByTitle(titles[index]),
+              episodeTextOf
+            ),
+      short: searchParams.get('duanju') === '1' || record.is_duanju,
     };
     return { spot, media };
   };
@@ -9941,8 +9966,26 @@ function PlayPageClient() {
 
   // 換來源、停止投放之後都從這裡接，要一直是電視的秒數
   useEffect(() => {
-    if (onTV?.now && onTV.spot === spot) resumeTimeRef.current = castAt(onTV);
+    if (onTV?.now && onTV.spot === spot) {
+      resumeTimeRef.current = finished ? 0 : castAt(onTV);
+    }
   }, [onTV]);
+  // 電視自己接到下一集了：頁面跟過去，不用再叫它換
+  useEffect(() => {
+    const index = (onTV?.now?.index ?? 0) - 1;
+    if (
+      onTV?.spot !== spot ||
+      onTV.now?.id !== onTV.id ||
+      index <= currentEpisodeIndex ||
+      !detail?.episodes[index]
+    ) {
+      return;
+    }
+    suppressPlayRecordJumpOnNextEpisodeChangeRef.current = true;
+    setVideoError(null);
+    setCurrentEpisodeIndex(index);
+    tv.sync(spotOf(detail, index));
+  }, [spot, onTV?.now?.index]);
 
   /** 已經叫電視換到這一集了。網址晚一步解出來的時候不要再叫一次 */
   const askedSpotRef = useRef('');
@@ -9968,20 +10011,17 @@ function PlayPageClient() {
   const series = totalEpisodes > 1;
   const title = videoTitle || detail?.title || searchTitle || '播放';
 
-  const episodeNumber = episodeLabel(
-    detail?.episodes_titles?.[currentEpisodeIndex],
-    currentEpisodeIndex + 1
-  );
-  const episodeName = richEpisodeNames?.[currentEpisodeIndex]?.trim();
-  // 預告、花絮沒有集號，直接用原本的標題
-  const episodeText = series
-    ? [
-        /^\d/.test(episodeNumber) ? `第 ${episodeNumber} 集` : episodeNumber,
-        episodeName,
-      ]
-        .filter(Boolean)
-        .join('　')
-    : '';
+  const episodeTextOf = (index: number) => {
+    const number = episodeLabel(detail?.episodes_titles?.[index], index + 1);
+    // 預告、花絮沒有集號，直接用原本的標題
+    return [
+      /^\d/.test(number) ? `第 ${number} 集` : number,
+      richEpisodeNames?.[index]?.trim(),
+    ]
+      .filter(Boolean)
+      .join('　');
+  };
+  const episodeText = series ? episodeTextOf(currentEpisodeIndex) : '';
 
   const known = (text?: string) => (text && text !== '未知' ? text : '');
   const quality = known(currentSourceVideoInfo?.quality);

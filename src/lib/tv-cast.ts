@@ -18,6 +18,18 @@ export interface CastMedia {
   start: number;
   /** 電視看到哪就補上時間寫回去 */
   record: Omit<PlayRecord, 'play_time' | 'total_time' | 'save_time'>;
+  /** 後面還有哪些集。電視播完自己接下去，投放的 id 不變；舊版 App 不會看 */
+  nexts?: CastNext[];
+  /** 短劇：一集本來就短，很快播完不是只播了廣告 */
+  short?: boolean;
+}
+
+export interface CastNext {
+  url: string;
+  hls: boolean;
+  episode: string;
+  /** 第幾集，從 1 起 */
+  index: number;
 }
 
 /** 主人讓誰用他的電視 */
@@ -57,6 +69,8 @@ export interface CastNow {
   speed: number;
   /** 0 到 1，只管 App 的聲音 */
   volume: number;
+  /** 播完自動接下一集，記在電視上；舊版 App 沒有 */
+  next?: boolean;
   /** 0 自動、-1 最高、其他是畫面高度 */
   quality: number;
   /** 現在的畫質，叫法同來源清單（1080p）。還沒有畫面是空的 */
@@ -88,6 +102,9 @@ export interface CastTV {
 export interface CastOrder {
   paused?: boolean;
   at?: number;
+  /** at 是給第幾集的。電視已經自己接到別集就不跳 */
+  index?: number;
+  next?: boolean;
   speed?: number;
   volume?: number;
   quality?: number;
@@ -96,6 +113,7 @@ export interface CastOrder {
 
 const LIMITS = {
   at: [0, 1_000_000],
+  index: [1, 100_000],
   speed: [0.25, 4],
   volume: [0, 1],
   quality: [-1, 10_000],
@@ -106,13 +124,29 @@ export const isCastOrder = (value: unknown): value is CastOrder =>
   value !== null &&
   Object.keys(value).length > 0 &&
   Object.entries(value).every(([name, to]) => {
-    if (name === 'paused' || name === 'stop') return typeof to === 'boolean';
+    if (['paused', 'stop', 'next'].includes(name)) {
+      return typeof to === 'boolean';
+    }
     const limit = LIMITS[name as keyof typeof LIMITS];
     return typeof to === 'number' && limit && to >= limit[0] && to <= limit[1];
   });
 
 const isHttp = (url: unknown): url is string =>
   typeof url === 'string' && url.length <= 8192 && /^https?:\/\//i.test(url);
+
+/** shortcut: 再多就停在最後那一集，要在手機上按下一集；有人真的一次連看這麼多集再放寬 */
+const MAX_NEXTS = 200;
+
+const isNexts = (nexts: unknown) =>
+  nexts === undefined ||
+  (Array.isArray(nexts) &&
+    nexts.length <= MAX_NEXTS &&
+    nexts.every(
+      (next, i) =>
+        isHttp(next?.url) &&
+        Number.isInteger(next.index) &&
+        next.index > (nexts[i - 1]?.index ?? 0)
+    ));
 
 export const isCastMedia = (value: unknown): value is CastMedia => {
   const media = value as Partial<CastMedia> | null;
@@ -122,7 +156,8 @@ export const isCastMedia = (value: unknown): value is CastMedia => {
     typeof media.key === 'string' &&
     typeof media.source === 'string' &&
     Number.isFinite(media.start) &&
-    typeof media.record?.title === 'string'
+    typeof media.record?.title === 'string' &&
+    isNexts(media.nexts)
   );
 };
 
@@ -136,19 +171,43 @@ const WRAPPERS = ['/api/proxy-m3u8', '/api/proxy/vod/m3u8'];
 export const castUrl = (urls: (string | undefined)[], origin: string) => {
   for (const raw of urls) {
     if (!raw || /^(blob|data):/i.test(raw)) continue;
-    let url: URL;
     try {
-      url = new URL(raw, origin);
+      const url = new URL(raw, origin);
+      if (url.origin !== origin) {
+        if (isHttp(url.href)) return url.href;
+        continue;
+      }
+      if (!WRAPPERS.some((path) => url.pathname.startsWith(path))) continue;
+      const inner = url.searchParams.get('url');
+      if (isHttp(inner) && new URL(inner).origin !== origin) return inner;
     } catch {
-      continue;
+      // 網址寫壞了，試下一個
     }
-    if (url.origin !== origin) {
-      if (isHttp(url.href)) return url.href;
-      continue;
-    }
-    if (!WRAPPERS.some((path) => url.pathname.startsWith(path))) continue;
-    const inner = url.searchParams.get('url');
-    if (isHttp(inner) && new URL(inner).origin !== origin) return inner;
   }
   return null;
+};
+
+/** 網址看不出來的當成 HLS */
+export const looksHls = (url: string) =>
+  /\.m3u/i.test(url) || !/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/i.test(url);
+
+/** 第 at 集（0 起算）後面電視可以自己接的。藏起來的跳過 */
+export const castNexts = (
+  episodes: string[],
+  at: number,
+  origin: string,
+  hidden: (index: number) => boolean,
+  text: (index: number) => string
+) => {
+  const nexts: CastNext[] = [];
+  // 網址特別長的來源少排幾集，不能大到連現在這一集都送不出去
+  let room = 500_000;
+  for (let i = at + 1; i < episodes.length && nexts.length < MAX_NEXTS; i++) {
+    if (hidden(i)) continue;
+    const url = castUrl([episodes[i]], origin);
+    // 網址要播到才解得出來的來源：停在這裡，不能跳過它去播再後面的
+    if (!url || (room -= url.length) < 0) break;
+    nexts.push({ url, hls: looksHls(url), episode: text(i), index: i + 1 });
+  }
+  return nexts;
 };

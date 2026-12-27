@@ -14,6 +14,7 @@ import type {
   DanmakuEpisode,
   DanmakuSelection,
 } from '@/lib/danmaku/types';
+import { type Play, playsOf } from '@/lib/dub';
 import { compareSources, speedKBps } from '@/lib/play-panel';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { probeTVBoxBridgePlaybackLines } from '@/lib/tvbox-bridge.client';
@@ -32,6 +33,7 @@ import type {
 } from '@/lib/types';
 import type { SpeedTestErrorType } from '@/lib/utils';
 import { getVideoResolutionFromM3u8, SpeedTestError } from '@/lib/utils';
+import { useDubs } from '@/hooks/useDubs';
 import { useEpisodeLook } from '@/hooks/useEpisodeLook';
 
 import DanmakuPanel, { type DanmakuControls } from '@/components/DanmakuPanel';
@@ -99,7 +101,9 @@ interface EpisodeSelectorProps {
     source: string,
     id: string,
     title: string,
-    line?: string
+    line?: string,
+    /** 播第幾個檔（0 起算）；沒寫就是同一集 */
+    file?: number
   ) => void;
   /** 切换线路（同一源内的线路，tvbox 源可用） */
   onLineChange?: (source: string, id: string, line: string) => void;
@@ -806,12 +810,13 @@ export default function EpisodeSelector({
   );
   // tvbox 一源一卡，卡内当前选中的线路随换源一起带过去
   const pickSource = useCallback(
-    (source: SearchResult) =>
+    (source: SearchResult, file?: number) =>
       latest.current.onSourceChange?.(
         source.source,
         source.id,
         source.title,
-        getActiveTVBoxBridgeLine(source)?.name
+        getActiveTVBoxBridgeLine(source)?.name,
+        file
       ),
     []
   );
@@ -878,11 +883,28 @@ export default function EpisodeSelector({
     isRetestingAll ||
     (autoTest && !initialTestingCompleted) ||
     (waiting && optimizationEnabled);
+  const plays = useMemo(
+    () =>
+      displayedSources.flatMap((item) =>
+        playsOf(item, value - 1, episodes_titles).map(
+          (play): Play & { item: SearchResult } => ({ ...play, item })
+        )
+      ),
+    [displayedSources, value, episodes_titles]
+  );
+  const { heard, listening } = useDubs(
+    plays,
+    activeTab === 'sources' && !waiting && !testing && !isRoomMember
+  );
   const order = useRef<string[]>([]);
   const rows = useMemo(() => {
-    const keyOf = ({ source }: SourceRow) => `${source.source}-${source.id}`;
-    const built = displayedSources.map((source): SourceRow => {
-      const current = source.source === currentSource && source.id === currentId;
+    const keyOf = ({ source, file }: SourceRow) =>
+      `${source.source}-${source.id}-${file ?? ''}`;
+    const built = plays.map(({ item: source, file, dub, listen }): SourceRow => {
+      const current =
+        source.source === currentSource &&
+        source.id === currentId &&
+        (file === undefined || file === value - 1);
       const testable = isTestable(source);
       const busy =
         testable &&
@@ -898,12 +920,17 @@ export default function EpisodeSelector({
           info,
         };
       });
+      // 一列就是一個檔的電影，不用說有幾集
       const episodes =
-        getActiveTVBoxBridgeLine(source)?.episodes.length ??
-        source.episodes?.length ??
-        0;
+        file !== undefined
+          ? 0
+          : getActiveTVBoxBridgeLine(source)?.episodes.length ??
+            source.episodes?.length ??
+            0;
       return {
         source,
+        file,
+        dub: dub ?? heard.get(listen ?? '') ?? undefined,
         current,
         testable,
         episodes,
@@ -918,16 +945,20 @@ export default function EpisodeSelector({
       };
     });
 
-    if (order.current.length > 0 && (testing || retestingSources.size > 0)) {
+    if (
+      order.current.length > 0 &&
+      (testing || listening || retestingSources.size > 0)
+    ) {
       const placeOf = (row: SourceRow) => {
         const place = order.current.indexOf(keyOf(row));
         return place < 0 ? order.current.length : place;
       };
       built.sort((a, b) => placeOf(a) - placeOf(b));
     } else {
-      const rankOf = ({ bad, missing, line }: SourceRow) => ({
+      const rankOf = ({ bad, missing, dub, line }: SourceRow) => ({
         bad,
         missing,
+        mandarin: dub === 'zh',
         kbps: speedKBps(line.info?.loadSpeed),
       });
       built.sort((a, b) => compareSources(rankOf(a), rankOf(b)));
@@ -938,7 +969,9 @@ export default function EpisodeSelector({
     const pin = (row: SourceRow) => (row.current ? (failed ? 1 : -1) : 0);
     return built.sort((a, b) => pin(a) - pin(b));
   }, [
-    displayedSources,
+    plays,
+    heard,
+    listening,
     currentSource,
     currentId,
     failed,
@@ -1034,6 +1067,7 @@ export default function EpisodeSelector({
                 error={sourceSearchError}
                 searching={backgroundSourcesLoading}
                 testingAll={testing || retestingSources.size > 0}
+                listening={listening}
                 onPick={pickSource}
                 onLine={pickLine}
                 onRetest={handleRetestSource}

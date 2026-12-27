@@ -627,6 +627,25 @@ body:has(.ui-tv-nav nav) :is(.ui-toast, .ui-vt) {
   color: var(--ink2);
   margin-left: 0.375rem;
 }
+.ui-tv-srcs .ui-tv-li b {
+  white-space: nowrap;
+}
+.ui-tv-dub {
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--surface2);
+  color: var(--ink);
+  font-size: 1.5rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+:is(.ui-tv-li:focus, .ui-tv-li.ui-on) .ui-tv-dub {
+  background: var(--surface);
+}
+.ui-tv-app .ui-tv-li .ui-tv-dub.ui-on {
+  background: var(--accent);
+  color: var(--onAccent);
+}
 .ui-tv-app .ui-tv-li.ui-bad b {
   color: var(--ink2);
   font-weight: 400;

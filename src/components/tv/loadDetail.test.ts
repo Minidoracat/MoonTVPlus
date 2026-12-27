@@ -115,6 +115,39 @@ it('每個來源都沒有同名的，用別的譯名找到就播；片型不同�
   expect(onFound).toHaveBeenLastCalledWith([renamed], false);
 });
 
+it('先找到國語版時先不交，免得自動播國語；真的只有國語版才用', async () => {
+  const plain = { ...film('b'), title: '爱宠大机密', year: '2016' };
+  const mandarin = { ...plain, source: 'a', title: '爱宠大机密国语' };
+  const ask = async (all: SearchResult[]) => {
+    jest.mocked(searchTV).mockImplementation(async (_query, onResults) => {
+      onResults([mandarin]);
+      return all;
+    });
+    jest.mocked(fetchSearchResults).mockResolvedValue([]);
+    global.fetch = jest.fn().mockResolvedValue({ ok: false });
+    const seen: string[] = [];
+    await loadTVDetail(
+      {
+        source: null,
+        id: null,
+        title: '爱宠大机密',
+        fileName: null,
+        line: null,
+        year: '2016',
+        stype: null,
+        searchQuery: null,
+      },
+      (list) => seen.push(list.map((item) => item.source).join()),
+      new AbortController().signal
+    );
+    return seen;
+  };
+  expect(await ask([mandarin, plain])).toEqual(['b,a']);
+  expect(await ask([mandarin])).toEqual(['a']);
+  // 同名不同年的是別部，不能搶在同一年的國語版前面
+  expect(await ask([mandarin, { ...plain, year: '2019' }])).toEqual(['a']);
+});
+
 it('別的來源也沒有時，等到原本的來源回話才算找不到', async () => {
   const { done, fail } = load([]);
   jest.advanceTimersByTime(5000);

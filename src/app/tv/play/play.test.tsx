@@ -282,6 +282,41 @@ it('詳情頁換了來源才進來，播出來也要把原本那筆搬過來', a
   expect(mockMove.mock.calls[0].slice(0, 4)).toEqual(['z', '9', 'a', '7']);
 });
 
+it('一筆放了兩種配音：換到另一個檔接著同一秒，換回第一個檔也行；播完不接著播另一種', async () => {
+  mockRecords = {};
+  const two = {
+    ...sourceOf(2),
+    episodes_titles: ['HD中字', 'HD国语'],
+  };
+  mockSource = two;
+  mockSearch = 'source=a&id=7&title=長片';
+  render(<TVPlayPage />);
+  await act(() => new Promise((done) => setTimeout(done)));
+  expect(video?.url).toContain('/1.mp4');
+  await play(750);
+  openPane();
+  expect(sources?.file).toBe(0);
+  await act(async () => sources?.onPick(two, 1));
+  expect([video?.url, video?.startTime]).toEqual(['http://x/2.mp4', 750]);
+  await play(752);
+  openPane();
+  expect(sources?.file).toBe(1);
+  await act(async () => sources?.onPick(two, 0));
+  expect([video?.url, video?.startTime]).toEqual(['http://x/1.mp4', 752]);
+  await act(async () => sources?.onPick(two, 1));
+  await play(2699);
+  // 換到只有一個檔的來源：同一秒接著播，不是「少了第二集」
+  openPane();
+  await act(async () => sources?.onPick({ ...sourceOf(1), source: 'b' }));
+  expect([video?.url, video?.startTime]).toEqual(['http://x/1.mp4', 2699]);
+  await play(2699);
+  openPane();
+  await act(async () => sources?.onPick(two, 0));
+  await play(2699);
+  await act(async () => video?.onEnded?.());
+  expect(video?.url).toContain('/1.mp4');
+});
+
 it('設了跳過片尾，來源只給一分鐘廣告時不會一路往下跳', async () => {
   mockSkip = { enable: true, intro_time: 0, outro_time: -45 };
   await open(65);

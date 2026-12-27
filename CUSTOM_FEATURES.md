@@ -16,7 +16,7 @@
 
 | 檔案 | 必留客製 |
 |---|---|
-| `src/app/play/page.tsx` | iOS PWA PiP／`disablePictureInPicture`、PWA 全螢幕走 `fullscreenWeb = true`（第 6 節）、廣告誤跳集（短劇例外見第 6 節，v227 起不能只看 `duanju=1`）、豆瓣失敗 TMDB 補資料；哪些來源算同一部與找不到時的推薦走 `src/lib/film-title-match.ts`（第 5 節），不可換回上游的 `normalizeTitle`；同時留鴻蒙 HLS、`crossOrigin`。這個檔是上游的播放邏輯配新畫面：播放邏輯照常合併，按鈕與面板只留本 fork 的（`src/components/play/`） |
+| `src/app/play/page.tsx` | iOS PWA PiP／`disablePictureInPicture`、PWA 全螢幕走 `fullscreenWeb = true`（第 6 節）、廣告誤跳集（短劇例外見第 6 節，v227 起不能只看 `duanju=1`）、豆瓣失敗 TMDB 補資料；哪些來源算同一部與找不到時的推薦走 `src/lib/film-title-match.ts`（第 5 節），不可換回上游的 `normalizeTitle`；換配音版與檔號走 `src/lib/dub.ts`（第 27 節）；同時留鴻蒙 HLS、`crossOrigin`。這個檔是上游的播放邏輯配新畫面：播放邏輯照常合併，按鈕與面板只留本 fork 的（`src/components/play/`） |
 | `src/app/web-live/page.tsx`、`src/app/live/shared.tsx` | `disablePictureInPicture: !supportsProgrammaticPiP`；`<PwaSafariPrompt />` 掛在 `shared.tsx`，電視直播與網路直播共用 |
 | `src/app/globals.css` | PWA／mobile 控制列 safe-area、`--safe-top`、評分徽章 `.mtv-rate`、`.mtv-load`。新介面的樣式都在 `src/styles/ui/`，不要寫回這裡 |
 | `src/lib/ios-pwa.ts` | 整檔本地 |
@@ -24,7 +24,7 @@
 | `src/components/SearchPageClient.tsx`、`src/app/api/search/route.ts`、`src/app/api/search/ws/route.ts` | alias／人物模式；`privateOnly` 不送 alias。上游 v226.1 把搜尋頁本體從 `src/app/search/page.tsx` 搬到 `SearchPageClient.tsx`（`/search` 與 `/under` 共用，page 只剩 `<Suspense>` 包裝）；搜尋網址一律走 `buildSearchUrl`，前綴用 `searchBase`，別頁要連回來搜片名用 `searchHref`（`src/lib/special-source.client.ts`），不可寫死 `/search` |
 | `src/app/api/search/ws/route.ts`（TVBox 桥接） | 上游 v227.1 的 `runTVBoxBridgeSearch` 段落用 `allResults` 並自己發 complete；本 fork 改成累加 `totalResultsCount` + `maybeEmitComplete()`（git 不會標成衝突，要自己看） |
 | `src/components/settings/`（`settings.ts`、`SearchSettings.tsx`、`LookRows.tsx`） | 上游的設定面板 UserMenu 已刪，設定都在 `/settings`。上游多了本地設定時：一開始的值寫進 `buildDefaults`、開關放進對應的設定頁、要跟著帳號走的鍵加進 `src/lib/local-settings-sync.ts` 的 `LOCAL_SETTINGS_KEYS` |
-| `src/app/layout.tsx` | 整個外框的掛載點，順序見第 25 節：`<TraditionalChineseProvider />`、`<ActivityLogger />`、`<SiteProvider>`、`<RootJobs />`、`<MusicHost />`、`<UiHost />`、`<UpdateNotice />`；`<head>` 的 `paletteCss()` 與 `appearanceBootScript`；`RUNTIME_CONFIG` 的 `DEFAULT_LANGUAGE`、`UI_PALETTE`、`ADULT_VIEW` |
+| `src/app/layout.tsx` | 整個外框的掛載點，順序見第 25 節：`<TraditionalChineseProvider />`、`<ActivityLogger />`、`<SiteProvider>`、`<RootJobs />`、`<MusicHost />`、`<UiHost />`、`<UpdateNotice />`；`<head>` 的 `paletteCss()` 與 `appearanceBootScript`；`RUNTIME_CONFIG` 的 `DEFAULT_LANGUAGE`、`UI_PALETTE`、`ADULT_VIEW`、`DUB_LISTENER`（第 27 節） |
 | `src/components/TopProgressBar.tsx` | 整檔本地。`router.push`／`router.replace` 都轉給 `src/lib/layers.ts` 的 `navigate`，做完或被取消時呼叫 `finishNavigation`。拿掉的話面板開著時換頁，返回鍵會多退或少退一頁 |
 | `src/components/PageLayout.tsx`、`src/components/shell/` | 全站唯一的外框與導覽。上游在側欄、頂欄、底部導覽加的入口，一律改成在 `src/components/shell/nav.ts` 的 `ITEMS` 加一筆 |
 | `src/components/VideoCard.tsx` | 點擊先開詳情（第 4 節）；`LazyPanelBoundary` 包住 `DetailPanel`；播放網址一律走 `src/lib/play-link.ts` 的 `playHref`／`goPlay`，上游加在卡片網址上的參數（例：TVBox 線路 `line`）放那裡；`isInvalid`、`isUpcoming` 只影響點了做什麼；榜單名次 `rank` 寫在圖上，評分改寫在字那行，沒有名次才用站長選的評分徽章（`RATE_BADGE_STYLE`：flag／medal／default） |
@@ -41,7 +41,7 @@
 | `src/app/api/auth/qr/confirm/route.ts`、`src/app/api/auth/qr/status/route.ts` | 掃碼登入的電視拿自己的一份登入，上游是整份手機的 cookie（電視登出會連手機一起登出）。電視的身分只能來自 `getAuthInfoFromCookie`，直接讀 cookie 可以塞假的站長身分；發之前先用 `verifyRefreshToken` 確認手機還沒被登出 |
 | `src/app/admin/page.tsx`、`src/components/admin/` | 後台是一頁一個設定，清單只寫在 `src/components/admin/frame.tsx`；加設定要同時在 `src/components/admin/find-index.ts` 補一列，「找設定」才找得到 |
 | `src/app/api/books/sources/route.ts` | 只回 `id`、`name`、`type`、`capabilities`，用挑的不用刪的；帳密、網址、抓取規則不送到瀏覽器（第 25 節） |
-| `docker-compose.yml` | 保留 `moontv-shared`（MoonTV 建立、Suwayomi 以 external 加入）與 core 的 `networks` |
+| `docker-compose.yml` | 保留 `moontv-shared`（MoonTV 建立、Suwayomi 以 external 加入）與 core 的 `networks`；聽配音的 `moontvplus-dub`、internal 網路 `moontv-dub`、core 的 `DUB_LISTENER_URL`（第 27 節） |
 | `src/app/api/douban-comments/route.ts` | 整檔改寫：先讀 Kvrocks 落地，不足才爬；存儲不支援時 `passthrough` 直連 |
 | `src/lib/douban-anti-crawler.ts` | 頂部豆瓣請求閘門（`throughGate`／`localResponse`／`markRateLimited`／`isDoubanBlocked`）；`fetchDoubanWithVerification` 薄包裝 + `fetchDoubanOnce`；每個 fetch 的 `AbortSignal.timeout` |
 | `src/lib/redis-base.db.ts`、`src/lib/types.ts` | `dc:*` 短評落地方法與 `IStorage` 可選方法／`DoubanComment*` 型別 |
@@ -630,6 +630,48 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 
 測試：`src/lib/tv-cast.test.ts`、`src/hooks/useCastTV.test.tsx`、`src/app/api/tv-cast/route.test.ts`、`src/lib/server/tv-playback.test.ts`。改了 `server.js` 或 `tv-cast-hub.js` 要重啟網站。
 
+## 27. 換來源標出國語或原音（2026-12-27）
+
+「換來源」清單的每一列標出這個來源在說國語、英語還是原音，國語的排在「可以換成」最前面，給小朋友找配音用。
+片名或檔名寫了配音就照字標；沒寫的由 core 抓幾小段片段，送進 `moontvplus-dub` 容器聽（開源的 Whisper `tiny`，不用付費、聲音不離開這台），
+聽過存進資料庫。以前「片名國語」「片名(普通話版)」因為片名對不上會被藏起來，現在也列進來。
+
+### 新增檔案
+
+| 檔案 | 作用 |
+|---|---|
+| `src/lib/dub.ts` | 從片名、檔名認配音（`splitDub`、`dubIn`）；`playsOf` 決定一筆來源在清單上是幾列、要聽哪個檔；`isDubSet` 認出「HD中字、HD國語」是同一部電影的兩種配音，不是兩集 |
+| `src/lib/dub-clips.ts` | 從播放清單挑要抓的片段（`pickClip`）；把幾段的結果合成一個答案（`verdict`） |
+| `src/lib/server/dub-listen.ts` | 抓片段、送去聽、排隊、記住結果（`dub:<網址的 sha1>`） |
+| `src/app/api/dub/route.ts` | `POST { source, url }` → `{ lang }`；聽不出來是 `null`，現在抓不到回 503 |
+| `src/hooks/useDubs.ts` | 清單打開時一次問兩個；`knownPlays`、`dubPlaying` 讓「換下一個來源」也用得到聽出來的結果 |
+| `services/dub-listener/` | 聽聲音的容器：收一段 MPEG-TS，回語言和把握 |
+
+### 修改的上游檔案
+
+`src/app/play/page.tsx`（`isSameDub`、`orPicked`、`searchOtherNames`、`pickedFileRef`、`handleSourceChange` 的 `newFile`、播完不接 `isDubSet` 的下一個檔）、
+`src/components/EpisodeSelector.tsx`、`src/app/layout.tsx`（`RUNTIME_CONFIG` 的 `DUB_LISTENER`）、`docker-compose.yml`、`.dockerignore`（`services/`）。
+本 fork 自己的 `SourceList.tsx`、`next-source.ts`、`TVSources.tsx`、`loadDetail.ts`、`tv-search.ts`、`film-title-match.ts`（`otherDubs`）、`play-panel.ts` 也一起改了。
+
+### 必守
+
+- **不自動換成國語版**（使用者 2026-12-27 決定）：自動挑來源、「換下一個來源」只在同一種配音裡挑，要換配音得自己選。整站只找得到國語版時才直接播國語版
+- **一筆來源放兩種配音時，檔號不是集數**：清單拆成兩列、各帶 `file`；播完一種不接著播另一種；換到只有一個檔的來源用 `sameFile`，不能說「少了第二集」
+- **配音版要同一年才算同一部**（`otherDubs`）：兩邊都要寫年份。正在看「普通話版」時，別家的「國語」也要找得到
+- **聽出來要有把握才標**：最多聽七段，把握 0.8 以上的段數要比其他語言加起來多兩段。英文版裡約 1% 的段落是插播的中文廣告，只聽一兩段會標錯；
+  同一段聲音只算一次。聽不出來就不標，30 天後再聽
+- **「現在抓不到」和「聽不出來」要分開**：前者回 503，前端不記住，10 分鐘後可以再試
+- **檔名寫「中文版」不能直接當國語**：19 個實測有 18 個國語、1 個日語，所以用聽的。國產片不聽
+- **聽聲音的容器不能連外**（`moontv-dub` 是 internal 網路），也不收網址；片段由 core 抓，走 `fetchVodUpstream` 擋掉內部網址
+- 沒設 `DUB_LISTENER_URL` 就只照字標，不會報錯。加密、fMP4、`BYTERANGE` 的來源不聽；影集只聽第一集；TVBox 的來源只看片名；短劇頁沒接
+- 清單開著、焦點停在裡面時不重排，電視遙控器選到一半才不會跳走；下次打開才把剛聽出來的國語排到前面
+
+實測（2026-12-27）：42 個真實檔標出 32 個，和人工確認過的答案比對沒有標錯；沒標的是片源斷線 5、沒有音軌 2、聽不出來 2、404 1。
+一部片的清單第一次約 80 秒內標完，之後直接讀記住的結果。粵語沒測過，可能被標成國語。
+
+測試：`src/lib/dub.test.ts`、`src/lib/dub-clips.test.ts`、`src/components/play/next-source.test.ts`、`src/components/tv/loadDetail.test.ts`，
+以及 `film-title-match`、`tv-search`、`play-panel`、`src/app/tv/play/play.test.tsx` 裡的配音情境。
+
 ## 設定鍵一覽（localStorage）
 
 | Key | 功能 | 預設 |
@@ -667,6 +709,8 @@ pnpm test -- src/lib/layers.test.tsx src/lib/layers.reload.test.ts src/app/books
 pnpm test -- src/app/api/admin/config/route.test.ts src/lib/config-save.test.ts src/lib/play-link.test.ts src/lib/film.test.ts src/lib/downloads.test.ts src/lib/sql.db.test.ts src/app/tv/play/play.test.tsx --runInBand
 # 時刻表與找來源認片名
 pnpm test -- src/lib/film-title-match.test.ts src/lib/tv-search.test.ts src/lib/bangumi-names.server.test.ts src/lib/anilist-schedule.client.test.ts src/components/film/AnimeWeek.test.tsx src/app/api/bangumi/names/route.test.ts --runInBand
+# 換來源的國語、原音
+pnpm test -- src/lib/dub.test.ts src/lib/dub-clips.test.ts src/lib/play-panel.test.ts src/components/play/next-source.test.ts src/components/tv/loadDetail.test.ts --runInBand
 ```
 
 本機有 `.open-next/`（CF build 產物，已 gitignore）時，上游 v227 的 `cloudflare-worker.ts` 會經 `allowJs` 把它拉進型別檢查，
@@ -709,7 +753,7 @@ PORT=3200 OFFLINE_DOWNLOAD_DIR=/tmp/moontv-dl pnpm dev
 ```
 
 dev server 在 `:3200`，與 `:3100` 的 production 容器共用同一份 kvrocks 與
-Suwayomi 資料，兩邊可並存。
+Suwayomi 資料，兩邊可並存。要連聽配音一起試，啟動時加 `DUB_LISTENER_URL=http://<moontvplus-dub 容器的 IP>:8000`。
 
 ### 仍然必須跑 docker build 的情況
 

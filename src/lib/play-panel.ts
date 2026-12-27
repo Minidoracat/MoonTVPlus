@@ -179,11 +179,14 @@ export interface SourceRank {
   bad: boolean;
   /** 沒有現在要看的那一集 */
   missing: boolean;
+  /** 國語的 */
+  mandarin?: boolean;
   kbps: number;
 }
 
-/** 快的在前；沒有這一集的往後放，連不上的一律最後 */
+/** 國語的在前，再來是快的；沒有這一集的往後放，連不上的一律最後 */
 export const compareSources = (a: SourceRank, b: SourceRank): number =>
   Number(a.bad) - Number(b.bad) ||
   Number(a.missing) - Number(b.missing) ||
+  Number(b.mandarin ?? false) - Number(a.mandarin ?? false) ||
   b.kbps - a.kbps;

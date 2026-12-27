@@ -10,12 +10,14 @@ import {
   useState,
 } from 'react';
 
+import { dubLabel, playsOf } from '@/lib/dub';
 import {
   type TVBoxBridgeLine,
   getTVBoxBridgeLines,
   isTVBoxBridgeSource,
 } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
+import { useDubs } from '@/hooks/useDubs';
 
 import { Act } from '@/components/ui';
 
@@ -234,6 +236,7 @@ export const sortSources = (
 export default function TVSources({
   sources,
   current,
+  file = 0,
   open = current,
   tests,
   testing,
@@ -249,11 +252,14 @@ export default function TVSources({
   sources: SearchResult[];
   /** 現在用的來源（sourceKey） */
   current?: string;
+  /** 現在用的是它的第幾個檔（0 起算） */
+  file?: number;
   open?: string;
   tests: Map<string, SourceTest>;
   testing: boolean;
   onRetest: () => void;
-  onPick: (source: SearchResult) => void;
+  /** file：同一筆來源放了幾種配音時，選的是第幾個檔 */
+  onPick: (source: SearchResult, file?: number) => void;
   lines?: TVBoxBridgeLine[];
   /** 現在用的線路 */
   line?: string;
@@ -264,27 +270,57 @@ export default function TVSources({
   note?: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  // 順序開面板時排一次。測好了再排，但人正停在清單裡就不動，免得按到別的
-  const [order, setOrder] = useState(() =>
-    sortSources(sources, tests).map(sourceKey)
+  const playing = sources.find((item) => sourceKey(item) === current);
+  const plays = sources.flatMap((item) =>
+    playsOf(item, file, playing?.episodes_titles).map((play) => ({
+      ...play,
+      item,
+      key: [sourceKey(item), play.file]
+        .filter((one) => one !== undefined)
+        .join('-'),
+    }))
   );
-  const wasTesting = useRef(testing);
+  const { heard, listening } = useDubs(plays, !testing);
+  const rows = plays.map((play) => ({
+    ...play,
+    dub: play.dub ?? heard.get(play.listen ?? ''),
+  }));
+  /** 國語的在前面，連不上的還是在最後 */
+  const arrange = () => {
+    const smooth = sortSources(sources, tests).map(sourceKey);
+    const rank = ({ item, dub }: (typeof rows)[number]) =>
+      (tests.get(sourceKey(item))?.status === 'bad' ? 2 : 0) +
+      (dub === 'zh' ? 0 : 1);
+    return [...rows]
+      .sort(
+        (a, b) =>
+          rank(a) - rank(b) ||
+          smooth.indexOf(sourceKey(a.item)) - smooth.indexOf(sourceKey(b.item))
+      )
+      .map(({ key }) => key);
+  };
+  // 順序開面板時排一次。測好、聽好了再排，但人正停在清單裡就不動，免得按到別的
+  const [order, setOrder] = useState(arrange);
+  const busy = testing || listening;
+  const wasBusy = useRef(busy);
   useEffect(() => {
     if (
-      wasTesting.current &&
-      !testing &&
+      wasBusy.current &&
+      !busy &&
       !list.current?.contains(document.activeElement)
     ) {
-      setOrder(sortSources(sources, tests).map(sourceKey));
+      setOrder(arrange());
     }
-    wasTesting.current = testing;
-  }, [testing, sources, tests]);
+    wasBusy.current = busy;
+    // 只看忙完了沒，排的時候用當下的
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
 
-  const place = (item: SearchResult) => {
-    const at = order.indexOf(sourceKey(item));
+  const place = (key: string) => {
+    const at = order.indexOf(key);
     return at < 0 ? order.length : at;
   };
-  const sorted = [...sources].sort((a, b) => place(a) - place(b));
+  const sorted = [...rows].sort((a, b) => place(a.key) - place(b.key));
   const good = sources.filter(
     (item) => tests.get(sourceKey(item))?.status === 'ok'
   ).length;
@@ -307,31 +343,45 @@ export default function TVSources({
         </TVBtn>
       </div>
       <div ref={list} className='ui-tv-srcs'>
-        {sorted.map((item) => {
+        {sorted.map(({ item, key: rowKey, file: at, dub }) => {
           const key = sourceKey(item);
           const test = tests.get(key);
           const { text, bad } = speedText(test);
-          const on = key === current;
+          const on = key === current && (at === undefined || at === file);
+          // 標了配音就不用再寫檔名，一列放不下
+          const name =
+            at !== undefined &&
+            !dub &&
+            item.episodes.length > 1 &&
+            item.episodes_titles[at];
           return (
-            <div key={key}>
+            <div key={rowKey}>
               <Act
                 aria-current={on || undefined}
                 data-tv-first={on || undefined}
-                data-tv-key={key}
+                data-tv-key={rowKey}
                 className={clsx('ui-tv-li', on && 'ui-on', bad && 'ui-bad')}
-                onClick={() => onPick(item)}
+                onClick={() => onPick(item, at)}
               >
                 <span className='ui-tv-tick'>
                   <Check className='ui-ic' aria-hidden />
                 </span>
                 <b>{item.source_name || item.source}</b>
+                {dub && (
+                  <span className={clsx('ui-tv-dub', dub === 'zh' && 'ui-on')}>
+                    {dubLabel(dub)}
+                  </span>
+                )}
                 {test?.quality && (
                   <span className='ui-tv-q'>{test.quality}</span>
                 )}
                 <small>
                   {[
+                    name,
                     text,
-                    test?.speed && `每秒 ${(test.speed / 1024).toFixed(1)} MB`,
+                    !name &&
+                      test?.speed &&
+                      `每秒 ${(test.speed / 1024).toFixed(1)} MB`,
                   ]
                     .filter(Boolean)
                     .join('　')}

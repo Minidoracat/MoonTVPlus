@@ -1,10 +1,35 @@
-import { closeness, sameTitles } from './film-title-match';
+import { closeness, otherDubs, sameTitles } from './film-title-match';
 
 const same = (found: string[], wanted: string, year?: string) =>
   sameTitles(
     found.map((title) => ({ title, year })),
     { title: wanted, year }
   ).map(({ title }) => title);
+
+it('配音版要同一年、片名只差配音；別部片不會混進來', () => {
+  const find = (wanted: string) =>
+    otherDubs(
+      [
+        { title: '爱宠大机密', year: '2016' },
+        { title: '爱宠大机密国语', year: '2016' },
+        { title: '爱宠大机密(普通话版)', year: '2016' },
+        { title: '爱宠大机密2国语', year: '2016' },
+        { title: '爱宠大机密国语', year: '2019' },
+        { title: '爱宠大机密国语', year: '' },
+        { title: '[电影解说]爱宠大机密国语', year: '2016' },
+      ],
+      { title: wanted, year: '2016' }
+    ).map(({ title }) => title);
+  expect(find('爱宠大机密')).toEqual([
+    '爱宠大机密国语',
+    '爱宠大机密(普通话版)',
+  ]);
+  expect(find('爱宠大机密国语')).toEqual([
+    '爱宠大机密',
+    '爱宠大机密国语',
+    '爱宠大机密(普通话版)',
+  ]);
+});
 
 describe('從搜到的挑同一部', () => {
   it('沒有漢字的片名不會把別部當成同一部', () => {

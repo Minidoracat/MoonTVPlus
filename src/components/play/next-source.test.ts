@@ -52,6 +52,31 @@ describe('換下一個來源', () => {
     ]);
   });
 
+  it('配音不一樣的不推薦；同一筆有兩種配音的挑對的那個檔', () => {
+    const mandarin = { ...film('b', 1), title: '片子国语' };
+    const both = {
+      ...film('c', 2),
+      episodes_titles: ['HD中字', 'HD国语'],
+    };
+    const next = (sources: SearchResult[], dub?: string) =>
+      findNextSource({
+        sources: [film('one', 1), ...sources],
+        source: 'one',
+        id: '7',
+        episodeIndex: 0,
+        dub,
+        tests: new Map(),
+        failed: new Set(),
+      });
+    expect(next([mandarin])).toBeUndefined();
+    expect(next([mandarin], 'zh')?.item.source).toBe('b');
+    expect(next([mandarin, both])).toMatchObject({
+      item: { source: 'c' },
+      file: 0,
+    });
+    expect(next([both], 'zh')?.file).toBe(1);
+  });
+
   it('有這一集的先挑', () => {
     const list = [film('one', 3), film('two', 1), film('three', 3)];
     expect(pick(list, { episodeIndex: 2 })).toEqual(['three', undefined]);

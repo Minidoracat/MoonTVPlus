@@ -1,3 +1,4 @@
+import { splitDub } from './dub';
 import { chineseNumberToInt } from './season-parser';
 
 interface Named {
@@ -67,6 +68,21 @@ export const sameTitles = <T extends Named>(items: T[], wanted: Named): T[] => {
     if (same.length) return same;
   }
   return [];
+};
+
+/**
+ * 同一部的配音版：片名只差最後的「国语」「(普通话版)」，兩邊都寫明同一年。
+ * 正在看「普通话版」時，別家的「国语」也要找得到
+ */
+export const otherDubs = <T extends Named>(items: T[], wanted: Named): T[] => {
+  const mine = splitDub(wanted.title);
+  const key = seasonKey(mine.title);
+  return items.filter((item) => {
+    const { title, dub } = splitDub(item.title);
+    return (
+      (dub || mine.dub) && isSameYear(item, wanted) && seasonKey(title) === key
+    );
+  });
 };
 
 const withoutSeason = (key: string) => key.replace(/第\d+(?:季|部分)/g, '');

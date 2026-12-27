@@ -365,6 +365,7 @@ export default async function RootLayout({
     BANGUMI_CUSTOM_IMAGE_BASE_URL: bangumiCustomImageBaseUrl,
     BANGUMI_API_BASE_URL: bangumiApiBaseUrl,
     BANGUMI_IMAGE_BASE_URL: bangumiImageBaseUrl,
+    DUB_LISTENER: Boolean(process.env.DUB_LISTENER_URL),
     ENABLE_TV_MODE: process.env.ENABLE_TV_MODE !== 'false',
     ENABLE_TVBOX_SUBSCRIBE: process.env.ENABLE_TVBOX_SUBSCRIBE === 'true',
     ENABLE_OFFLINE_DOWNLOAD:

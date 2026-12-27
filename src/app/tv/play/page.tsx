@@ -30,6 +30,7 @@ import {
   savePlayRecord,
 } from '@/lib/db.client';
 import { isDuanjuTypeName } from '@/lib/duanju.client';
+import { isDubSet, isOtherVoice, sameFile } from '@/lib/dub';
 import { isRemake, spaced, splitKey } from '@/lib/film';
 import { goBack, replaceUrl } from '@/lib/layers';
 import { type Spot, fewerText, landOn, resumeSpot } from '@/lib/play-link';
@@ -49,6 +50,7 @@ import {
 } from '@/lib/tvbox-bridge.shared';
 import type { SearchResult } from '@/lib/types';
 import { isAdultType } from '@/lib/yellow';
+import { dubPlaying, knownPlays } from '@/hooks/useDubs';
 import { useTVFavorite } from '@/hooks/useTVFavorite';
 
 import { useTVKeys } from '@/components/tv/keys';
@@ -141,6 +143,8 @@ function TVPlayClient() {
   const [target, setTarget] = useState<SearchResult | null>(null);
   /** 換不過去的來源；現在用的還是 detail */
   const [missed, setMissed] = useState<SearchResult | null>(null);
+  /** 換過去要播第幾個檔（一筆來源放了幾種配音時）；再試一次也播這個 */
+  const fileRef = useRef<number>();
   /** 播不出來、或使用者不想等的來源，找下一個時跳過 */
   const [tried, setTried] = useState<string[]>([]);
   /** 進頁時看到第幾集，前面的都算看完 */
@@ -269,13 +273,21 @@ function TVPlayClient() {
   const others = sources.filter((item) => sourceKey(item) !== brokenKey);
   /** 換不過去，但原本那個還好好的：先換回去 */
   const back = Boolean(missed && detail && !tried.includes(activeKey));
-  const next =
-    (back && detail) ||
-    sortSources(others, tests).find(
+  const playing = detail?.episodes_titles;
+  const dub = dubPlaying(detail ?? { title: title ?? '' }, episodeIndex);
+  /** 推薦的下一個；配音不一樣的不推薦，那要自己選 */
+  const better = sortSources(others, tests)
+    .filter(
       (item) =>
         !tried.includes(sourceKey(item)) &&
         tests.get(sourceKey(item))?.status !== 'bad'
-    );
+    )
+    .flatMap((item) =>
+      knownPlays(item, episodeIndex, playing).map((play) => ({ ...play, item }))
+    )
+    .find((play) => !isOtherVoice(play.dub, dub));
+  const next = (back && detail) || better?.item;
+  const nextFile = back ? undefined : better?.file;
   /** 原本的來源連不上時，找到的可能是同名的翻拍 */
   const isOther = (item: SearchResult) =>
     isRemake(detail ? detail.year : year, item.year);
@@ -372,7 +384,13 @@ function TVPlayClient() {
       }
       if (mine !== switchRef.current) return;
       const count = ready.episodes.length;
-      const last = record?.index ? resumeSpot(record, count) : undefined;
+      // 看完一種配音，下次不接另一種
+      const last = record?.index
+        ? resumeSpot(
+            record,
+            isDubSet(ready.episodes_titles) ? record.index : count
+          )
+        : undefined;
       const seen = last?.index ?? 0;
       const land = landOn(
         count,
@@ -562,7 +580,8 @@ function TVPlayClient() {
       outroStart > 0 &&
       current >= outroStart &&
       (isDuanju || !isTooShort(current)) &&
-      skippedOutroRef.current !== episodeKey
+      skippedOutroRef.current !== episodeKey &&
+      !isDubSet(playing)
     ) {
       skippedOutroRef.current = episodeKey;
       switchEpisode(episodeIndex + 1);
@@ -571,6 +590,8 @@ function TVPlayClient() {
 
   const onEnded = () => {
     const { current, duration } = timeRef.current;
+    // 後面那個檔是另一種配音，不是下一集
+    if (isDubSet(playing)) return;
     // 只播了廣告就結束的不接
     if (isDuanju || !shouldBlockSuspiciousAutoNext(current, duration)) {
       switchEpisode(episodeIndex + 1);
@@ -731,9 +752,10 @@ function TVPlayClient() {
   };
 
   /** 換好來源或線路：同一集、同一個時間接著播 */
-  const playFrom = (item: SearchResult, label: string) => {
+  const playFrom = (item: SearchResult, label: string, file?: number) => {
     const count = item.episodes.length;
-    const spot = placeIn(item);
+    const now = placeIn(item);
+    const spot = { ...now, index: file ?? sameFile(count, now.index, playing) };
     const land = landOn(count, spot);
     const old = detail ?? { source, id };
     // 翻拍另外記一筆，原本那部看到哪裡不能動
@@ -792,8 +814,13 @@ function TVPlayClient() {
     );
   };
 
-  const switchSource = async (item: SearchResult) => {
+  const switchSource = async (item: SearchResult, file?: number) => {
     const same = detail && sourceKey(detail) === sourceKey(item);
+    if (same && file !== undefined && file !== episodeIndex) {
+      beginSwitch();
+      playFrom(detail, detail.source_name || detail.source, file);
+      return;
+    }
     if (same && !target && !failed) {
       setPane(null);
       return;
@@ -808,6 +835,7 @@ function TVPlayClient() {
       return;
     }
     const mine = switchRef.current;
+    fileRef.current = file;
     setTarget(item);
     try {
       const whole = await loadPlayable(
@@ -820,7 +848,7 @@ function TVPlayClient() {
       );
       if (mine !== switchRef.current) return;
       setTarget(null);
-      playFrom(ready, ready.source_name || ready.source);
+      playFrom(ready, ready.source_name || ready.source, file);
     } catch (err) {
       if (mine !== switchRef.current) return;
       // 現在用的還是原本那個來源，它的線路才選得到
@@ -831,7 +859,7 @@ function TVPlayClient() {
   };
 
   const retry = () => {
-    if (broken) void switchSource(broken);
+    if (broken) void switchSource(broken, missed ? fileRef.current : undefined);
     else setReloadNonce((value) => value + 1);
   };
 
@@ -1232,7 +1260,7 @@ function TVPlayClient() {
             <TVBtn
               icon={Replace}
               data-tv-first
-              onClick={() => void switchSource(next)}
+              onClick={() => void switchSource(next, nextFile)}
             >
               不等了，換下一個來源
             </TVBtn>
@@ -1260,7 +1288,7 @@ function TVPlayClient() {
             <TVBtn
               icon={Replace}
               data-tv-first
-              onClick={() => void switchSource(next)}
+              onClick={() => void switchSource(next, nextFile)}
             >
               {back
                 ? `換回${next.source_name || '原本的來源'}`
@@ -1276,9 +1304,13 @@ function TVPlayClient() {
           >
             再試一次
           </TVBtn>
-          {(others.length > 0 || bridgeLines.length > 1) && (
+          {(others.length > 0 ||
+            bridgeLines.length > 1 ||
+            isDubSet(playing)) && (
             <TVBtn onClick={() => openPane('source')}>
-              {others.length ? '自己選來源' : '自己選線路'}
+              {bridgeLines.length > 1 && !others.length
+                ? '自己選線路'
+                : '自己選來源'}
             </TVBtn>
           )}
           <TVBtn onClick={() => goBack(router, '/tv')}>返回</TVBtn>
@@ -1330,6 +1362,7 @@ function TVPlayClient() {
             <TVSources
               sources={sources}
               current={activeKey}
+              file={episodeIndex}
               tests={tests}
               testing={testing}
               note={

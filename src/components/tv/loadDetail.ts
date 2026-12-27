@@ -1,9 +1,10 @@
+import { isDubSet, isOtherDub, splitDub } from '@/lib/dub';
 import { searchAgain } from '@/lib/search-again';
 import {
   getTVSearchYear,
   inferTVSearchType,
   selectTVSearchSources,
-  uniqueTVSearchSources,
+  uniqueTVPlaySources,
 } from '@/lib/tv-search';
 import type { SearchResult } from '@/lib/types';
 
@@ -40,7 +41,10 @@ const matching = (
     {
       title: selected.title,
       year: year || getTVSearchYear(selected),
-      stype: stype || inferTVSearchType(selected),
+      // 看過的紀錄有兩個檔就當影集；其實是兩種配音的話，要找的是電影
+      stype: isDubSet(selected.episodes_titles)
+        ? 'movie'
+        : stype || inferTVSearchType(selected),
     },
     direct ?? selected
   );
@@ -62,10 +66,14 @@ export const loadTVDetail = async (
   let list: SearchResult[] = [];
   let pending = false;
   let problem = new Error('找不到這部片的來源，等一下再試，或用別的片名搜尋');
-  const show = (wanted = asked) => {
+  /** 第一個會自動播。只找到其他配音版時先不交，全部問完真的沒有別的才用 */
+  const show = (wanted = asked, anyDub = false) => {
     const sources = matching(list, wanted, direct);
-    if (sources.length && !signal.aborted) onFound(sources, pending);
-    return sources.length > 0;
+    if (!sources.length) return false;
+    if (!direct && !anyDub && isOtherDub(sources[0], wanted.title ?? ''))
+      return false;
+    if (!signal.aborted) onFound(sources, pending);
+    return true;
   };
 
   let pointed = Promise.resolve();
@@ -93,7 +101,10 @@ export const loadTVDetail = async (
   }
   if (signal.aborted) return;
 
-  const query = asked.searchQuery || asked.title || direct?.title;
+  // 片名帶著「国语」去找，只找得到國語版
+  const query = splitDub(
+    asked.searchQuery || asked.title || direct?.title
+  ).title;
   if (!query) {
     throw source && id
       ? problem
@@ -116,8 +127,10 @@ export const loadTVDetail = async (
   if (show()) return;
   await pointed;
   if (direct || signal.aborted) return;
+  /** 同一年的其他配音版；有的話年份就是對的，同名不同年的是別部 */
+  const dubs = matching(list, asked);
   // 片單寫的年份常跟來源差一兩年，全部找完還是沒有就不管年份
-  if (show({ ...asked, year: null })) return;
+  if (!dubs.length && show({ ...asked, year: null })) return;
   // 每個來源都沒有同名的，換別的譯名再找一次
   if (!source && asked.title) {
     const { same, more } = await searchAgain(
@@ -134,11 +147,13 @@ export const loadTVDetail = async (
     );
     if (signal.aborted) return;
     if (same.length) {
-      onFound(uniqueTVSearchSources(same), false);
+      onFound(uniqueTVPlaySources([...same, ...dubs]), false);
       const all = await more;
-      if (!signal.aborted) onFound(uniqueTVSearchSources(all), false);
+      if (!signal.aborted)
+        onFound(uniqueTVPlaySources([...all, ...dubs]), false);
       return;
     }
   }
+  if (show(asked, true)) return;
   throw problem;
 };

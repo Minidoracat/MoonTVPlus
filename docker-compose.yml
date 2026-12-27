@@ -16,13 +16,32 @@ services:
       NEXT_PUBLIC_STORAGE_TYPE: kvrocks
       KVROCKS_URL: redis://moontvplus-kvrocks:6666
       OFFLINE_DOWNLOAD_DIR: /data
+      # 拿掉這行就只照片名、檔名標配音，不聽聲音
+      DUB_LISTENER_URL: http://moontvplus-dub:8000
     volumes:
       - ./data/downloads:/data
     depends_on:
       - moontvplus-kvrocks
+      - moontvplus-dub
     networks:
       - default
       - moontv-shared
+      - moontv-dub
+
+  # 聽影片片段在說哪種語言。片段由 core 送進來，這個容器自己不能連外
+  moontvplus-dub:
+    build: ./services/dub-listener
+    image: moontvplus-dub:local
+    container_name: moontvplus-dub
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    networks:
+      - moontv-dub
 
   moontvplus-kvrocks:
     image: apache/kvrocks:latest
@@ -41,3 +60,5 @@ volumes:
 networks:
   moontv-shared:
     name: moontv-shared
+  moontv-dub:
+    internal: true

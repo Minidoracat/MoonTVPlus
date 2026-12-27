@@ -1,4 +1,5 @@
-import { sameSeasonStyle } from './film-title-match';
+import { isDubSet, isOtherDub, splitDub } from './dub';
+import { otherDubs, sameSeasonStyle } from './film-title-match';
 import { parseTVBoxBridgeEpisodeCount } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
 
@@ -47,6 +48,7 @@ export function inferTVSearchType(
     item.episodes_titles?.some((text) => /第\d+集|第\d+话|EP?\d+/i.test(text))
   )
     return 'tv';
+  if (isDubSet(item.episodes_titles)) return 'movie';
   const episodeCount = Math.max(
     item.episodes?.length || 0,
     item.vod_total || 0,
@@ -70,16 +72,32 @@ export function getTVSearchGroupKey(item: SearchResult) {
 }
 
 /** 一个站点只占一个播放源；多线路由该站点的详情提供。 */
-export function uniqueTVSearchSources(items: SearchResult[]) {
+export function uniqueTVSearchSources(
+  items: SearchResult[],
+  keyOf = (item: SearchResult) => item.source
+) {
   const seen = new Set<string>();
   return items.filter((item) => {
-    if (seen.has(item.source)) return false;
-    seen.add(item.source);
+    const key = keyOf(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
 
-/** 搜索卡片、详情和播放页使用相同的影片匹配规则。 */
+/** 可以換的來源：國語版另外算一個；電影在同一站有兩筆同名的，常是兩種配音，都留著 */
+export const uniqueTVPlaySources = (items: SearchResult[]) =>
+  uniqueTVSearchSources(
+    items,
+    (item) =>
+      `${item.source}+${
+        inferTVSearchType(item) === 'movie'
+          ? item.id
+          : splitDub(item.title).dub ?? ''
+      }`
+  );
+
+/** 搜索卡片、详情和播放页使用相同的影片匹配规则。國語版排在後面 */
 export function selectTVSearchSources(
   items: SearchResult[],
   selector: TVSearchSelector,
@@ -91,18 +109,24 @@ export function selectTVSearchSources(
     selector.stype === 'movie' || selector.stype === 'tv'
       ? selector.stype
       : null;
+  const dubs = otherDubs(items, {
+    title: selector.title,
+    year: selector.year ?? undefined,
+  });
   const matches = items.filter((item) => {
     const itemYear = getTVSearchYear(item);
     const itemType = inferTVSearchType(item);
     return (
-      normalizeTVSearchTitle(item.title) === title &&
+      (normalizeTVSearchTitle(item.title) === title || dubs.includes(item)) &&
       (!year ||
         itemYear === year ||
         (year !== 'unknown' && itemYear === 'unknown')) &&
       (!stype || !itemType || itemType === stype)
     );
   });
-  return uniqueTVSearchSources(
-    currentDetail ? [currentDetail, ...matches] : matches
-  );
+  return uniqueTVPlaySources([
+    ...(currentDetail ? [currentDetail] : []),
+    ...matches.filter((item) => !isOtherDub(item, selector.title)),
+    ...matches.filter((item) => isOtherDub(item, selector.title)),
+  ]);
 }

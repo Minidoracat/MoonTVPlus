@@ -72,17 +72,19 @@ describe('播放頁面板的計算', () => {
       from: '騰訊',
     });
   });
-  it('來源：快的在前，沒有這一集的往後，連不上的最後', () => {
+  it('來源：國語的在前，再來是快的，沒有這一集的往後，連不上的最後', () => {
     expect(speedKBps('1.5 MB/s')).toBe(1536);
     expect(speedKBps('未知')).toBe(0);
     expect([1536, 860, 210].map(speedWord)).toEqual(['快', '普通', '慢']);
     const rows = [
-      { id: '連不上', bad: true, missing: false, kbps: 0 },
+      { id: '連不上', bad: true, missing: false, mandarin: true, kbps: 0 },
+      { id: '國語', bad: false, missing: false, mandarin: true, kbps: 210 },
       { id: '少這集', bad: false, missing: true, kbps: 3000 },
       { id: '沒測', bad: false, missing: false, kbps: 0 },
       { id: '快', bad: false, missing: false, kbps: 1536 },
     ];
     expect(rows.sort(compareSources).map((r) => r.id)).toEqual([
+      '國語',
       '快',
       '沒測',
       '少這集',

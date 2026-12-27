@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { memo, useState } from 'react';
 
+import { dubLabel } from '@/lib/dub';
 import { speedKBps, speedWord } from '@/lib/play-panel';
 import { searchHref } from '@/lib/special-source.client';
 import type { SearchResult, SourceVideoInfo } from '@/lib/types';
@@ -31,6 +32,10 @@ export interface SourceLine {
 
 export interface SourceRow {
   source: SearchResult;
+  /** 一筆來源放了幾種配音時一種一列，這是第幾個檔（0 起算） */
+  file?: number;
+  /** 哪種語言；還不知道就沒有 */
+  dub?: string;
   current: boolean;
   /** 換過去會用的那條線路 */
   line: SourceLine;
@@ -62,7 +67,9 @@ interface SourceListProps {
   /** 背景還在找更多來源 */
   searching: boolean;
   testingAll: boolean;
-  onPick: (source: SearchResult) => void;
+  /** 正在聽沒寫配音的是哪種語言 */
+  listening?: boolean;
+  onPick: (source: SearchResult, file?: number) => void;
   onLine: (source: SearchResult, line: string) => void;
   onRetest: (source: SearchResult) => void;
   onRetestAll: () => void;
@@ -136,6 +143,7 @@ export default memo(function SourceList({
   error,
   searching,
   testingAll,
+  listening,
   onPick,
   onLine,
   onRetest,
@@ -155,15 +163,17 @@ export default memo(function SourceList({
 
   const draw = (row: SourceRow) => {
     const { source, line, lines, bad, episodes, missing, testable } = row;
+    const { file, dub } = row;
     const on = row === playing;
     const name = source.source_name || source.source;
+    const titles = source.episodes_titles ?? [];
     let problem = '';
     if (bad) problem = row.current ? '剛剛連不上' : '連不上';
     else if (line.info?.hasError && !on) problem = '這條線路連不上';
 
     return (
       <div
-        key={`${source.source}-${source.id}`}
+        key={`${source.source}-${source.id}-${file ?? ''}`}
         className={clsx('ui-pa-s', bad && 'ui-bad')}
       >
         <Li
@@ -174,6 +184,11 @@ export default memo(function SourceList({
             <>
               {name}
               {on && <Badge kind='on'>使用中</Badge>}
+              {dub && (
+                <Badge kind={dub === 'zh' ? 'on' : undefined}>
+                  {dubLabel(dub)}
+                </Badge>
+              )}
             </>
           }
           sub={
@@ -206,6 +221,9 @@ export default memo(function SourceList({
               {source.title && source.title !== videoTitle && (
                 <span className='ui-pa-l3'>片名寫「{source.title}」</span>
               )}
+              {file !== undefined && titles.length > 1 && (
+                <span className='ui-pa-l3'>檔名寫「{titles[file]}」</span>
+              )}
             </>
           }
           right={
@@ -217,7 +235,7 @@ export default memo(function SourceList({
               </span>
             )
           }
-          onClick={on ? undefined : () => onPick(source)}
+          onClick={on ? undefined : () => onPick(source, file)}
         />
         {bad && testable && (
           <Btn
@@ -291,7 +309,15 @@ export default memo(function SourceList({
       )}
       {playing && <List>{draw(playing)}</List>}
       {others.length > 0 && (
-        <List title={waiting ? undefined : '可以換成，快的在前面'}>
+        <List
+          title={
+            waiting
+              ? undefined
+              : `可以換成，${
+                  others.some((row) => row.dub === 'zh') ? '國語的、' : ''
+                }快的在前面`
+          }
+        >
           {others.map(draw)}
         </List>
       )}
@@ -308,6 +334,9 @@ export default memo(function SourceList({
         </div>
       )}
 
+      {listening && (
+        <Wait>有的來源沒寫是哪種語言，正在聽，聽出來會標上去。</Wait>
+      )}
       {(loading || searching) && (
         <Wait>
           {rows.length > 0

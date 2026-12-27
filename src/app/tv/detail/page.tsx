@@ -18,6 +18,7 @@ import {
   generateStorageKey,
   saveFavorite,
 } from '@/lib/db.client';
+import { isDubSet, isOtherDub, sameFile } from '@/lib/dub';
 import { isRemake } from '@/lib/film';
 import { goBack } from '@/lib/layers';
 import { recordProgress, resumeSpot } from '@/lib/play-link';
@@ -78,6 +79,8 @@ function TVDetail() {
   const [badArt, setBadArt] = useState<string[]>([]);
   /** 自己挑的來源和線路；沒挑就用看過的那個，再來是測起來最順的（best） */
   const [picked, setPicked] = useState('');
+  /** 那個來源放了幾種配音時，挑的是第幾個檔 */
+  const [pickedFile, setPickedFile] = useState<number>();
   const [best, setBest] = useState('');
   const [pickedLine, setPickedLine] = useState('');
   const [pane, setPane] = useState(false);
@@ -102,6 +105,7 @@ function TVDetail() {
     setSearching(true);
     setError('');
     setPicked('');
+    setPickedFile(undefined);
     setPickedLine('');
     setBest('');
     setSegment(null);
@@ -156,7 +160,9 @@ function TVDetail() {
   const record = records?.find(({ key }) => keys.includes(key));
   const saved = favorites?.filter(({ key }) => keys.includes(key)) ?? [];
 
-  const [smoothest] = sortSources(sources, tests);
+  // 其他配音版列出來給人選，不自動換過去
+  const same = sources.filter((item) => !isOtherDub(item, title));
+  const [smoothest] = sortSources(same.length ? same : sources, tests);
   const smoothestKey = smoothest && sourceKey(smoothest);
   useEffect(() => {
     // 正在選集數的時候不換來源，集數才不會在眼前變掉
@@ -195,12 +201,26 @@ function TVDetail() {
   /** 電影只有一個檔案，不用選集 */
   const solo = film && episodes.length < 2;
   const first = current?.initialEpisodeIndex ?? 0;
-  const watched = record ? record.index - 1 : -1;
-  const spot = record && resumeSpot(record, episodes.length || undefined);
+  /** 紀錄裡的第幾集，在現在選的來源是第幾個檔 */
+  const fileOf = (index: number) =>
+    sameFile(
+      episodes.length,
+      index,
+      sources.find((item) => savedKey(item) === record?.key)?.episodes_titles
+    );
+  const watched = record ? fileOf(record.index - 1) : -1;
+  // 看完一種配音，下次不接另一種
+  const last =
+    record &&
+    resumeSpot(
+      record,
+      isDubSet(names) ? record.index : episodes.length || undefined
+    );
+  const spot = last && { ...last, index: fileOf(last.index) };
   /** 上次那一集看完了：打勾，從下一集開始 */
   const done = spot?.done;
   // 影庫裡點的是某一個檔案，就播那一個，不管上次看到哪
-  const wanted = spot && !asked.fileName ? spot.index : first;
+  const wanted = pickedFile ?? (spot && !asked.fileName ? spot.index : first);
   // 換到的來源集數可能比較少
   const start = episodes.length
     ? Math.min(wanted, episodes.length - 1)
@@ -229,12 +249,13 @@ function TVDetail() {
     if (latestOpen.current === key) setLinesState(state);
   };
 
-  const pick = (item: SearchResult, name = '') => {
+  const pick = (item: SearchResult, name = '', file?: number) => {
     if (isTVBoxBridgeSource(item.source) && !name) {
       void openLines(item);
       return;
     }
     setPicked(sourceKey(item));
+    setPickedFile(file);
     setPickedLine(name);
     setSegment(null);
     setPane(false);
@@ -256,10 +277,15 @@ function TVDetail() {
     });
     if (asked.searchQuery) params.set('q', asked.searchQuery);
     if (index !== undefined) params.set('index', String(index));
-    else if (spot && savedKey(current) !== record.key) {
+    else if (
+      spot &&
+      (savedKey(current) !== record.key || pickedFile !== undefined)
+    ) {
       // 換了來源，播放頁找不到它的紀錄。先寫一筆的話，來源是壞的也會留下來，所以帶在網址上
-      params.set('index', String(spot.index));
+      params.set('index', String(pickedFile ?? spot.index));
       params.set('t', String(Math.floor(spot.at)));
+    } else if (pickedFile !== undefined) {
+      params.set('index', String(pickedFile));
     }
     if (line) params.set('line', line.name);
     // 播出來之後，原本那個來源的紀錄要搬過來。這裡集數不夠、自己選了別集時不搬，原本看到哪裡要留著
@@ -497,7 +523,12 @@ function TVDetail() {
                       seen && 'ui-seen',
                       on && 'ui-on'
                     )}
-                    onClick={() => play(on && !done ? undefined : at)}
+                    onClick={() =>
+                      // 剛在換來源選了別的配音，又回來點這一個，以這一個為準
+                      play(
+                        on && !done && pickedFile === undefined ? undefined : at
+                      )
+                    }
                   >
                     {name ? (
                       <>
@@ -531,12 +562,13 @@ function TVDetail() {
           <TVSources
             sources={sources}
             current={currentKey}
+            file={start}
             open={open}
             tests={tests}
             testing={testing}
             onRetest={() => run(sources, true)}
             note={searching && `找到 ${sources.length} 個來源，還在找`}
-            onPick={pick}
+            onPick={(item, file) => pick(item, '', file)}
             lines={opened && getTVBoxBridgeLines(opened)}
             line={line?.name}
             linesState={linesState}

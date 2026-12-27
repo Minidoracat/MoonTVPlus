@@ -90,6 +90,7 @@ import {
   isDuanjuTypeName,
   isDuanjuVerticalDisabled,
 } from '@/lib/duanju.client';
+import { isDubSet, isOtherDub, sameFile, splitDub } from '@/lib/dub';
 import { isEpisodeHiddenByFilter, normalizeEpisodeFilterConfig } from '@/lib/episode-filter';
 import {
   buildEpisodeProgressContentKey,
@@ -103,7 +104,7 @@ import {
   getEpisodeTitleCorrection,
 } from '@/lib/episode-title-correction';
 import { findSaved, spaced, splitKey } from '@/lib/film';
-import { closeness, sameTitles, titleKey } from '@/lib/film-title-match';
+import { closeness, otherDubs, sameTitles, titleKey } from '@/lib/film-title-match';
 import { dropHidden } from '@/lib/hide-rules';
 import {
   createAdFilteringHlsLoader,
@@ -173,6 +174,7 @@ import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo
 import { base58Decode, getVideoResolutionFromM3u8, processImageUrl, SpeedTestError } from '@/lib/utils';
 import { isAdultType } from '@/lib/yellow';
 import { castAt, findCastTV, useCastTV } from '@/hooks/useCastTV';
+import { dubPlaying } from '@/hooks/useDubs';
 import { useEnableAIComments } from '@/hooks/useEnableAIComments';
 import { useEnableComments } from '@/hooks/useEnableComments';
 import {
@@ -2381,7 +2383,7 @@ function PlayPageClient() {
     setSourceSearchError(null);
     setSourceSearchLoading(true);
     try {
-      const sources = await fetchSourcesData(searchTitle || videoTitle);
+      const sources = await fetchSourcesData(splitDub(searchTitle || videoTitle).title);
       if (sources.length > 0) {
         setSearchedSources(applyCorrectionsToSources(sources));
       }
@@ -2448,6 +2450,8 @@ function PlayPageClient() {
 
   /** 還在挑來源時有值：呼叫它就直接用選的那一個 */
   const pickSourceRef = useRef<((picked: SearchResult) => void) | null>(null);
+  /** 等的時候點的那一列指定了第幾個檔：網址寫的集數不算了 */
+  const pickedFileRef = useRef(false);
   /** 換好來源、真的開始播時要說的話 */
   const switchedToastRef = useRef('');
   /** 這一輪試過不行的來源，「換下一個」不再換過去；播得出來就重新算 */
@@ -5450,6 +5454,7 @@ function PlayPageClient() {
     let searched: SearchResult[] | null = null;
     /** 網址指定的是成人影片，這個帳號不能看 */
     let adultBlocked = false;
+    let wantedType = searchType;
 
     const fetchSourceDetail = async (
       source: string,
@@ -5512,6 +5517,9 @@ function PlayPageClient() {
           return 'tv';
         }
       }
+
+      // 兩個檔是兩種配音，還是一部電影
+      if (isDubSet(item.episodes_titles)) return 'movie';
 
       // 2.4 兜底：使用集数（最不可靠；懒详情源 episodes 为空，退回 vod_total）
       const episodeCount = item.episodes?.length || item.vod_total || 0;
@@ -5666,18 +5674,21 @@ function PlayPageClient() {
       }
     };
 
-    const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] =>
-      sameTitles(
-        items.filter(
-          (result) =>
-            // 沒寫哪一年的來源也留著
-            (!videoYearRef.current ||
-              !/^\d{4}$/.test(result.year ?? '') ||
-              result.year === videoYearRef.current) &&
-            (!searchType || getType(result) === searchType)
-        ),
-        { title: videoTitleRef.current, year: videoYearRef.current }
+    // 片名、年份、片型都對得上的，後面再接其他配音版
+    const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] => {
+      const wanted = { title: videoTitleRef.current, year: videoYearRef.current };
+      const fits = items.filter(
+        (result) =>
+          // 沒寫哪一年的來源也留著
+          (!videoYearRef.current ||
+            !/^\d{4}$/.test(result.year ?? '') ||
+            result.year === videoYearRef.current) &&
+          (!wantedType || getType(result) === wantedType)
       );
+      return Array.from(
+        new Set([...sameTitles(fits, wanted), ...otherDubs(fits, wanted)])
+      );
+    };
 
     const searchSources = async (query: string): Promise<SearchResult[]> => {
       const response = await fetch(
@@ -5692,26 +5703,29 @@ function PlayPageClient() {
       return results;
     };
 
-    /** 每個來源都問過、都沒有同名的：換別的譯名再找一次 */
-    const searchOtherNames = async (first: SearchResult[]): Promise<SearchResult[]> => {
+    /** 每個來源都問過、都沒有同名的：換別的譯名再找一次。dubs 是已經找到的其他配音版 */
+    const searchOtherNames = async (
+      first: SearchResult[],
+      dubs: SearchResult[]
+    ): Promise<SearchResult[]> => {
       setLoadingStage('renaming');
       const { same, found, names, more } = await searchAgain(
         {
           title: videoTitleRef.current,
           year: videoYearRef.current,
           first,
-          fits: (item) => !searchType || getType(item) === searchType,
+          fits: (item) => !wantedType || getType(item) === wantedType,
         },
         searchSources
       );
       setFallbackRecommendations(buildFallbackRecommendations(found, names));
       // 只有一個來源就沒得挑，剛好連不上就播不了：等其他的補齊再開始
       const sources = same.length === 1 ? await more : same;
-      setSearchedSources(applyCorrectionsToSources(sources));
+      setSearchedSources(applyCorrectionsToSources([...sources, ...dubs]));
       if (sources.length) {
         setBackgroundSourcesLoading(true);
         more.then((all) => {
-          setSearchedSources(applyCorrectionsToSources(all));
+          setSearchedSources(applyCorrectionsToSources([...all, ...dubs]));
           setBackgroundSourcesLoading(false);
         });
       }
@@ -5781,7 +5795,7 @@ function PlayPageClient() {
     };
 
     // 等的時候自己點了一個，就不等剩下的試完
-    const orPicked = async (tested: Promise<SearchResult>) => {
+    const orPicked = async <T,>(tested: Promise<T>) => {
       const picked = new Promise<SearchResult>((resolve) => {
         pickSourceRef.current = resolve;
       });
@@ -5791,6 +5805,11 @@ function PlayPageClient() {
         pickSourceRef.current = null;
       }
     };
+
+    /** 片名帶著「国语」去找，只找得到國語版 */
+    const query = splitDub(searchTitle || videoTitle).title;
+    const isSameDub = (item: SearchResult) =>
+      !isOtherDub(item, videoTitleRef.current);
 
     const initAll = async () => {
       if (currentSource === 'directplay') {
@@ -5884,7 +5903,7 @@ function PlayPageClient() {
       let sourcesInfo: SearchResult[] = [];
 
       if (currentSource && currentId) {
-        const cachedSources = getCachedSourcesData(searchTitle || videoTitle);
+        const cachedSources = getCachedSourcesData(query);
         const cachedTarget = cachedSources.find(
           (source) => source.source === currentSource && source.id === currentId
         );
@@ -5908,6 +5927,8 @@ function PlayPageClient() {
             if (currentSourceDetail.length > 0) {
               detailData = currentSourceDetail[0];
               sourcesInfo = currentSourceDetail;
+              // 看過的紀錄有兩個檔就當影集；其實是兩種配音的話，要找的是電影
+              if (isDubSet(detailData.episodes_titles)) wantedType = 'movie';
             }
           } catch (err) {
             console.error('获取当前源详情失败:', err);
@@ -5916,7 +5937,7 @@ function PlayPageClient() {
 
         // 异步获取其他源信息，不阻塞播放
         setBackgroundSourcesLoading(true);
-        fetchSourcesData(searchTitle || videoTitle).then((sources) => {
+        fetchSourcesData(query).then((sources) => {
           // 合并当前源和搜索到的其他源。
           // 注意：命中缓存时 sourcesInfo 已经是完整源列表，直接拼接会和搜索结果重复，
           // 必须按 source+id 去重（当前源的详情保留在前，信息更全）。
@@ -5937,10 +5958,12 @@ function PlayPageClient() {
         });
       } else {
         // 没有source和id，正常搜索流程
-        sourcesInfo = await fetchSourcesData(searchTitle || videoTitle);
+        sourcesInfo = await fetchSourcesData(query);
         // 斷線的不算問過
-        if (!sourcesInfo.length && searched) {
-          sourcesInfo = await searchOtherNames(searched);
+        if (!sourcesInfo.some(isSameDub) && searched) {
+          const dubs = sourcesInfo;
+          const more = await orPicked(searchOtherNames(searched, dubs));
+          sourcesInfo = Array.isArray(more) ? [...more, ...dubs] : [more];
         }
       }
 
@@ -5953,6 +5976,10 @@ function PlayPageClient() {
         return;
       }
 
+      // 其他配音版列出來給人選，不自動播；真的沒有別的才播
+      if ((!detailData || needPreferRef.current) && sourcesInfo.some(isSameDub)) {
+        sourcesInfo = sourcesInfo.filter(isSameDub);
+      }
       if (!detailData) {
         detailData = sourcesInfo[0];
       }
@@ -6105,9 +6132,10 @@ function PlayPageClient() {
 
       // 網址指定了第幾集（首頁新集數、搜尋、下載頁、觀影室都會帶）：照指定的播，
       // 用完就從網址拿掉，之後重新整理才會回到真正看到的那一集
-      const entryEpisode = Number(
-        searchParams.get('ep') || searchParams.get('episode')
-      );
+      const entryEpisode = pickedFileRef.current
+        ? 0
+        : Number(searchParams.get('ep') || searchParams.get('episode'));
+      pickedFileRef.current = false;
       if (entryEpisode >= 1 && entryEpisode <= detailData.episodes.length) {
         detailData = {
           ...detailData,
@@ -6195,7 +6223,11 @@ function PlayPageClient() {
           // 有播放记录
           const recordIndex = record.index - 1;
           const { length } = detailData.episodes;
-          const spot = resumeSpot(record, length);
+          // 看完一種配音，下次不接另一種
+          const spot = resumeSpot(
+            record,
+            isDubSet(detailData.episodes_titles) ? record.index : length
+          );
           const recordTime = spot.at;
 
           // 如果有initialEpisodeIndex（用户从文件点击进入）
@@ -6441,7 +6473,12 @@ function PlayPageClient() {
   };
 
   /** 還在挑來源時點了其中一個：交給 initAll 接著開始播 */
-  const pickWhileWaiting = (source: string, id: string, line?: string) => {
+  const pickWhileWaiting = (
+    source: string,
+    id: string,
+    line?: string,
+    file?: number
+  ) => {
     const picked = availableSources.find(
       (item) => item.source === source && item.id === id
     );
@@ -6449,6 +6486,7 @@ function PlayPageClient() {
     const lineInfo = getTVBoxBridgeLines(picked).find(
       (item) => item.name === line
     );
+    pickedFileRef.current = file !== undefined;
     pickSourceRef.current(
       lineInfo
         ? {
@@ -6457,7 +6495,7 @@ function PlayPageClient() {
             episodes: lineInfo.episodes,
             episodes_titles: lineInfo.episodes_titles,
           }
-        : picked
+        : { ...picked, initialEpisodeIndex: file ?? picked.initialEpisodeIndex }
     );
     return true;
   };
@@ -6467,7 +6505,9 @@ function PlayPageClient() {
     newSource: string,
     newId: string,
     newTitle: string,
-    newLine?: string
+    newLine?: string,
+    /** 播第幾個檔（0 起算）；沒寫就是同一集 */
+    newFile?: number
   ) => {
     try {
       // 标记正在换源，防止 title 变化触发页面刷新
@@ -6484,7 +6524,7 @@ function PlayPageClient() {
 
       // 记录当前播放进度（仅在同一集数切换时恢复）
       const kept = keptSpotRef.current;
-      const spot = kept ?? currentSpot();
+      const now = kept ?? currentSpot();
 
       let newDetail: SearchResult | undefined = availableSources.find(
         (source) => source.source === newSource && source.id === newId
@@ -6565,6 +6605,16 @@ function PlayPageClient() {
       });
 
       // 尝试跳转到当前正在播放的集数；集數不夠就先播別集，原本看到哪裡不能蓋掉
+      const spot = {
+        ...now,
+        index:
+          newFile ??
+          sameFile(
+            newDetail.episodes.length,
+            now.index,
+            detail?.episodes_titles
+          ),
+      };
       const land = landOn(newDetail.episodes.length, spot);
       const targetIndex = land.index;
       // 電視在播的話，紀錄是電視寫的那一筆
@@ -6731,7 +6781,7 @@ function PlayPageClient() {
       isSourceChangingRef.current = false;
       failedSourcesRef.current.add(buildSourceTestKey(newSource, newId));
       videoErrorRetryRef.current = () =>
-        handleSourceChange(newSource, newId, newTitle, newLine);
+        handleSourceChange(newSource, newId, newTitle, newLine, newFile);
       setIsVideoLoading(false);
       setVideoError('拿不到這個來源的影片。');
     }
@@ -9514,7 +9564,8 @@ function PlayPageClient() {
           ) {
             if (
               currentEpisodeIndexRef.current <
-              (detailRef.current?.episodes?.length || 1) - 1
+                (detailRef.current?.episodes?.length || 1) - 1 &&
+              !isDubSet(detailRef.current?.episodes_titles)
             ) {
               handleNextEpisode();
             } else {
@@ -9622,6 +9673,8 @@ function PlayPageClient() {
           if (!d || !d.episodes || idx >= d.episodes.length - 1) {
             return;
           }
+          // 後面那個檔是另一種配音，不是下一集
+          if (isDubSet(d.episodes_titles)) return;
 
           // 查找下一个未被过滤的集数
           let nextIdx = idx + 1;
@@ -10086,6 +10139,8 @@ function PlayPageClient() {
           source: currentSource,
           id: currentId,
           episodeIndex: currentEpisodeIndex,
+          dub: dubPlaying(detail ?? { title: videoTitle }, currentEpisodeIndex),
+          playing: detail?.episodes_titles,
           tests: precomputedVideoInfo,
           failed: failedSourcesRef.current,
         });
@@ -10104,6 +10159,8 @@ function PlayPageClient() {
     } else if (next) advice = '換一個來源就能看。';
     else if (guest) advice = '等房主換一個來源，你會跟著換。';
     else if (searching) advice = '還在找別的來源，找到就可以換。';
+    else if (availableSources.length > 1)
+      advice = '沒有配音一樣的來源了，要換別種的，到「換來源」自己選。';
     notice = (
       <PlayerNotice
         bad
@@ -10115,11 +10172,11 @@ function PlayPageClient() {
                 kind='p'
                 icon={Replace}
                 onClick={() => {
-                  const { item, line } = next;
+                  const { item, line, file } = next;
                   failedSourcesRef.current.add(
                     buildSourceTestKey(currentSource, currentId)
                   );
-                  handleSourceChange(item.source, item.id, item.title, line);
+                  handleSourceChange(item.source, item.id, item.title, line, file);
                 }}
               >
                 換下一個來源
@@ -10377,10 +10434,11 @@ function PlayPageClient() {
     source,
     id,
     name,
-    line
+    line,
+    file
   ) => {
-    if (guest || pickWhileWaiting(source, id, line)) return;
-    await handleSourceChange(source, id, name, line);
+    if (guest || pickWhileWaiting(source, id, line, file)) return;
+    await handleSourceChange(source, id, name, line, file);
   };
   const fillBridgeDetail = (filled: SearchResult) => {
     // 目前就是這個來源：把線路和集數補進來。已經有線路就不動，

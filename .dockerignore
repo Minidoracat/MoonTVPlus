@@ -14,4 +14,7 @@ temp/
 
 # Android/TV native app sources are not needed in Docker image builds
 apps/
+
+# 另一個容器，自己建置
+services/
 mocks/

@@ -161,7 +161,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - `src/lib/server/vod-proxy-fetch.ts`、`src/app/api/proxy/vod/{m3u8,segment,key}/route.ts`：由伺服器抓 `https://` 碰到連線重設／TLS 錯誤／逾時時，自動退回同主機 `http://` 重試（重試前再過一次 SSRF 檢查），並優先從 `x-forwarded-proto`／`x-forwarded-host` 組合改寫後的代理網址；原本 HTTPS 正常的來源不受影響
 - **瀏覽器直接抓不到影片時，播放頁自動改由伺服器轉播**（`play/page.tsx` 的 `relayVideo`，2026-12-28）：有些影片主機會挑連線的地方，在日本連不上、台灣的伺服器抓得到。
   這三支路由因此**不看來源有沒有開「代理模式」**（上游會擋，合併時別加回來），登入與 SSRF 檢查照舊；開著代理模式的來源一樣一開始就走伺服器。
-  伺服器也抓不到時顯示直接抓那次的說明。短劇、電視版網頁、測速沒有這個備援
+  伺服器也抓不到時顯示直接抓那次的說明。短劇（`EpisodeSlide` 的 `proxyUrl`）和電視版網頁（`tv/play/page.tsx` 的 `relayRef`）也有；測速沒有，測的是直接連線
 
 **檔案（衝突時優先留本地，再整合上游）**
 - `src/lib/ios-pwa.ts`

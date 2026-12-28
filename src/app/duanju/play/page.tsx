@@ -122,13 +122,14 @@ const HLS_RE = /\.m3u8(\?|$)|\/api\/proxy\/vod\/m3u8|\/api\/proxy-m3u8/i;
 /* 一集 = 一层占满屏的 <video>。自己管 hls 实例，不做任何 UI。
    shouldPlay 由父组件按「当前集 / 正在滑入的下一集」决定。
    源地址优先浏览器直连（广告在 loader 里客户端过滤，跟 play 页一致）；
-   直连失败（多半是 CORS）再自动退到服务端 /api/proxy-m3u8。 */
+   直接連不上（跨站不給、對方挑連線的地方）時自動改由伺服器轉播。 */
 function EpisodeSlide({
   ep,
   url,
   proxyUrl,
   adFilter,
   source,
+  relayRef,
   customCodeRef,
   shouldPlay,
   speed,
@@ -140,6 +141,8 @@ function EpisodeSlide({
   proxyUrl?: string;
   adFilter: boolean;
   source: string;
+  /** 直接連不上的來源；之後的集數就不用再等一次 */
+  relayRef: React.MutableRefObject<string>;
   customCodeRef: React.MutableRefObject<string>;
   shouldPlay: boolean;
   speed: number;
@@ -150,14 +153,12 @@ function EpisodeSlide({
   const hlsRef = useRef<any>(null);
   const playRef = useRef(shouldPlay);
   playRef.current = shouldPlay;
-  const triedProxyRef = useRef(false);
   const [activeUrl, setActiveUrl] = useState(url);
 
-  // 源地址变了（换源/换集）就重置，并允许再走一次代理兜底
+  // 源地址变了（换源/换集）就重置
   useEffect(() => {
-    triedProxyRef.current = false;
-    setActiveUrl(url);
-  }, [url]);
+    setActiveUrl((relayRef.current === source && proxyUrl) || url);
+  }, [url, proxyUrl, source, relayRef]);
 
   useEffect(() => {
     register(ep, ref.current);
@@ -173,8 +174,8 @@ function EpisodeSlide({
 
     // 致命错误：能退代理就退，否则报错
     const handleFatal = () => {
-      if (!cancelled && proxyUrl && !triedProxyRef.current) {
-        triedProxyRef.current = true;
+      if (!cancelled && proxyUrl && activeUrl !== proxyUrl) {
+        if (video.readyState === 0) relayRef.current = source;
         setActiveUrl(proxyUrl);
         return true;
       }
@@ -330,6 +331,7 @@ function DuanjuPlayClient() {
 
   const frameRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const relayRef = useRef('');
   const videoRefs = useRef<Record<number, HTMLVideoElement | null>>({});
   const animatingRef = useRef(false);
   const resetNoAnimRef = useRef(false);
@@ -500,7 +502,7 @@ function DuanjuPlayClient() {
      - directplay：域名只能服务端拉，走 /api/proxy-m3u8
      - proxyMode 源：走 /api/proxy/vod/m3u8
      - 普通采集源：浏览器直连原始 m3u8（去广告由 hls.js loader 客户端做），
-       另给一个 proxy-m3u8 备胎，直连失败（多为 CORS）时自动回退
+       直接連不上時改走 proxyMode 那條（清單和片段都經過伺服器）
      之前把普通源也一律塞进服务端代理，导致服务端拉不到的源在竖屏页播不了。 */
   const resolvedSources = useMemo(() => {
     const total = detail?.episodes?.length || 0;
@@ -518,10 +520,10 @@ function DuanjuPlayClient() {
           !/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/i.test(raw);
         if (detail.source === 'directplay' && isM3u8) {
           src = `/api/proxy-m3u8?url=${encodeURIComponent(raw)}&source=directplay${tokenParam}${adblockParam}`;
-        } else if (detail.proxyMode && isM3u8) {
-          src = `/api/proxy/vod/m3u8?url=${encodeURIComponent(raw)}&source=${encodeURIComponent(detail.source)}`;
         } else if (isM3u8) {
-          proxy = `/api/proxy-m3u8?url=${encodeURIComponent(raw)}&source=${encodeURIComponent(detail.source)}${tokenParam}${adblockParam}`;
+          const relay = `/api/proxy/vod/m3u8?url=${encodeURIComponent(raw)}&source=${encodeURIComponent(detail.source)}`;
+          if (detail.proxyMode) src = relay;
+          else proxy = relay;
         }
       }
       out.push({ src, proxy });
@@ -1565,6 +1567,7 @@ function DuanjuPlayClient() {
                       proxyUrl={resolvedSources[ep]?.proxy}
                       adFilter={adFilter}
                       source={detail?.source || ''}
+                      relayRef={relayRef}
                       customCodeRef={customAdFilterCodeRef}
                       shouldPlay={ep === episodeIndex || ep === preplay}
                       speed={speed}

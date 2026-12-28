@@ -135,6 +135,27 @@ it('播出來才寫紀錄；沒播出來就離開，原本看到哪裡不會變'
   });
 });
 
+it('直接連不上時改由伺服器轉播，從同一個地方接；轉播也不行才說播不出來', async () => {
+  const fail = () => act(async () => video?.onError?.());
+  const list = Array.from({ length: 65 }, (_, i) => `https://x/${i + 1}.m3u8`);
+  const page = await open(65);
+  page.unmount();
+  mockSource = { ...sourceOf(65), episodes: list };
+  render(<TVPlayPage />);
+  await act(async () => {
+    await new Promise((done) => setTimeout(done));
+  });
+  expect(video?.url).toBe('https://x/40.m3u8');
+  await fail();
+  expect(video?.url).toBe(
+    `/api/proxy/vod/m3u8?url=${encodeURIComponent('https://x/40.m3u8')}&source=a`
+  );
+  expect(video?.startTime).toBe(600);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  await fail();
+  expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+});
+
 it('這個來源沒有原本那一集，先播別集時不寫', async () => {
   const page = await open(3);
   expect(video?.url).toContain('3.mp4');

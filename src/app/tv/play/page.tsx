@@ -203,6 +203,8 @@ function TVPlayClient() {
   const saveRef = useRef(() => undefined as void);
   /** 換來源前的那筆紀錄；新的來源真的播出來才搬過去，首頁不會同一部出現兩張 */
   const movingRef = useRef<string | null>(null);
+  /** 直接連不上、改由伺服器轉播的來源 */
+  const relayRef = useRef('');
   const lastRepeatRef = useRef(0);
   /** 換來源的號碼牌：又換了一次、或離開了，舊的就作廢 */
   const switchRef = useRef(0);
@@ -479,7 +481,7 @@ function TVPlayClient() {
         const result = await resolveTVEpisodePlayback(
           detail.episodes[episodeIndex],
           detail.source,
-          detail.proxyMode
+          detail.proxyMode || relayRef.current === sourceKey(detail)
         );
         if (alive) setPlayback(result);
       } catch (err) {
@@ -1075,7 +1077,20 @@ function TVPlayClient() {
             timeRef.current = { ...timeRef.current, duration };
             setTime(timeRef.current);
           }}
-          onError={() => setPlaybackError(true)}
+          onError={() => {
+            // 還沒播出來就失敗，多半是這裡直接連不上：改由伺服器轉播再試一次
+            if (
+              detail &&
+              !playedRef.current &&
+              relayRef.current !== sourceKey(detail) &&
+              /^https?:.*\.m3u/i.test(playback.url)
+            ) {
+              relayRef.current = sourceKey(detail);
+              setRetryNonce((value) => value + 1);
+              return;
+            }
+            setPlaybackError(true);
+          }}
         />
       )}
       {danmakuEnabled && detail && (

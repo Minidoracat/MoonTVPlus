@@ -2501,6 +2501,8 @@ function PlayPageClient() {
   const [corsFailedUrl, setCorsFailedUrl] = useState<string | null>(null);
   // 标记当前视频是否已经尝试过代理（防止 415→直连→失败→代理 的无限循环）
   const proxyAttemptedRef = useRef(false);
+  /** 直接抓不到、改由伺服器轉播時記下原因；伺服器也抓不到就顯示這句 */
+  const directErrorRef = useRef('');
   const videoUrlRequestSeqRef = useRef(0);
   const lastVideoRequestKeyRef = useRef<string | null>(null);
 
@@ -7825,6 +7827,22 @@ function PlayPageClient() {
     line: getActiveTVBoxBridgeLine(detailRef.current ?? {})?.name,
   });
 
+  /** 瀏覽器直接抓不到（對方不給這個地區、網路擋掉）：改由本站的伺服器抓了轉過來 */
+  const relayVideo = (url: string, problem: string) => {
+    const source = currentSourceRef.current;
+    if (
+      source === 'directplay' ||
+      url !== detailRef.current?.episodes?.[currentEpisodeIndexRef.current]
+    ) {
+      return false;
+    }
+    directErrorRef.current = problem;
+    setSourceProxyMode(true);
+    setVideoUrl(
+      `/api/proxy/vod/m3u8?url=${encodeURIComponent(url)}&source=${encodeURIComponent(source)}`
+    );
+    return true;
+  };
   /** 紀錄和跳過片頭片尾的設定，從原本的來源搬到新的 */
   const moveSaved = async (
     [source, id]: [source: string, id: string],
@@ -8688,22 +8706,34 @@ function PlayPageClient() {
 
                         // 原有的错误处理逻辑
                         hls.destroy();
+                        let problem = '對方沒有回應，或不讓別的網站直接播。';
                         if (statusCode === 403) {
-                          setVideoError('對方不讓我們播這部片。');
+                          problem = '對方不讓我們播這部片。';
                         } else if (statusCode === 404) {
-                          setVideoError('對方把這部片拿掉了。');
+                          problem = '對方把這部片拿掉了。';
                         } else if (statusCode === 415) {
-                          setVideoError('這種影片格式瀏覽器播不出來。');
+                          problem = '這種影片格式瀏覽器播不出來。';
                         } else if (statusCode) {
-                          setVideoError('對方的伺服器出了問題。');
-                        } else {
-                          // CORS 错误或其他网络错误
-                          // 如果是直链直连模式（URL 不含代理前缀），记录原始 URL 以便用户一键启用代理
-                          if (currentSourceRef.current === 'directplay' && !url.includes('/api/proxy-m3u8') && !url.includes('/api/proxy/vod/m3u8')) {
-                            setCorsFailedUrl(url);
-                          }
-                          setVideoError('對方沒有回應，或不讓別的網站直接播。');
+                          problem = '對方的伺服器出了問題。';
                         }
+                        if (relayVideo(url, problem)) return;
+                        // CORS 错误或其他网络错误
+                        // 如果是直链直连模式（URL 不含代理前缀），记录原始 URL 以便用户一键启用代理
+                        if (!statusCode && currentSourceRef.current === 'directplay' && !url.includes('/api/proxy-m3u8') && !url.includes('/api/proxy/vod/m3u8')) {
+                          setCorsFailedUrl(url);
+                        }
+                        const relayed =
+                          url.includes('/api/proxy/vod/m3u8') &&
+                          !detailRef.current?.proxyMode;
+                        setVideoError(relayed ? directErrorRef.current : problem);
+                        return;
+                      }
+                      // 清單拿到了、第一段影片抓不到，或一直等不到回應
+                      if (
+                        video.readyState === 0 &&
+                        relayVideo(url, '對方沒有回應，或不讓別的網站直接播。')
+                      ) {
+                        hls.destroy();
                         return;
                       }
                       // 检查其他 HTTP 错误状态码

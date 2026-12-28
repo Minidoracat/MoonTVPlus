@@ -697,6 +697,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 `src/lib/hls-sei-fix.ts` 的 `seiFixLoader` 接在 hls.js 的 `fLoader`，片段抓到後把這種標記改成沒有人用的編號，解碼器就會跳過。
 `play/page.tsx`、`duanju/play/page.tsx`、`TVNativeVideo.tsx`、`offline/Saved.tsx` 的 `new Hls()` 都有帶；新增會播點播影片的 `new Hls()` 也要帶。
 直播頁沒帶；AES 加密的片段在 loader 這一步還沒解密，改不到。Fire TV App 用自己的播放器，不經過這裡。
+**`TVNativeVideo` 要先用 hls.js**：新版 Chrome 的 `canPlayType` 也說會播 HLS，照上游先問它的話會用瀏覽器內建的播放，去廣告和這個修正都沒作用（2026-12-28 在 Chrome 156 實測巧虎島播不出來）。
 
 實測（2026-12-28，影視工廠《可愛巧虎島》）：第 1、50、101、201 集修正前停在 0 秒，修正後從頭播到尾沒有錯誤；第 301、399 集的標記合規，前後都正常。
 測試：`src/lib/hls-sei-fix.test.ts`

@@ -185,10 +185,8 @@ export default function TVNativeVideo({
       const type = getSourceType(url, sourceType);
 
       try {
-        if (
-          type === 'm3u8' &&
-          !videoEl.canPlayType('application/vnd.apple.mpegurl')
-        ) {
+        // 新版 Chrome 也說自己會播 HLS，但交給它就沒有去廣告和 seiFixLoader；hls.js 不能用時才交給瀏覽器
+        if (type === 'm3u8') {
           const HlsModule = await import('hls.js');
           if (disposed) return;
           const Hls = HlsModule.default;

@@ -319,7 +319,7 @@ const createNextConfig = (phase) => {
 
   const withPWA = require('next-pwa')({
     dest: 'public',
-    // 離線頁由 UpdateNotice 註冊的 push-sw.js 負責；開著的話，保底的 500 頁會另外裝一份
+    // 離線頁由 RootJobs 註冊的 push-sw.js 負責；開著的話，保底的 500 頁會另外裝一份
     register: false,
     skipWaiting: true,
     importScripts: ['/push-sw.js'],

@@ -2753,3 +2753,35 @@ body:has(:is(.ui-sheet, .ui-savebar)) .ui-toast {
     flex: none;
   }
 }
+/* 說明面板裡的條列 */
+.ui-yb-ul {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+.ui-yb-ul li {
+  position: relative;
+  padding-left: 18px;
+  color: var(--ink2);
+}
+.ui-yb-ul li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--edge);
+}
+h3 + .ui-yb-ul,
+p + .ui-yb-ul {
+  margin-top: 8px;
+}
+.ui-yb-gap {
+  margin-top: 16px;
+}
+/* 下面已經有「知道了」的面板，上面不再放一顆「關閉」 */
+.ui-yb-one .ui-sh-h > .ui-btn {
+  display: none;
+}

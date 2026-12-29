@@ -24,7 +24,7 @@
 | `src/components/SearchPageClient.tsx`、`src/app/api/search/route.ts`、`src/app/api/search/ws/route.ts` | alias／人物模式；`privateOnly` 不送 alias。上游 v226.1 把搜尋頁本體從 `src/app/search/page.tsx` 搬到 `SearchPageClient.tsx`（`/search` 與 `/under` 共用，page 只剩 `<Suspense>` 包裝）；搜尋網址一律走 `buildSearchUrl`，前綴用 `searchBase`，別頁要連回來搜片名用 `searchHref`（`src/lib/special-source.client.ts`），不可寫死 `/search` |
 | `src/app/api/search/ws/route.ts`（TVBox 桥接） | 上游 v227.1 的 `runTVBoxBridgeSearch` 段落用 `allResults` 並自己發 complete；本 fork 改成累加 `totalResultsCount` + `maybeEmitComplete()`（git 不會標成衝突，要自己看） |
 | `src/components/settings/`（`settings.ts`、`SearchSettings.tsx`、`LookRows.tsx`） | 上游的設定面板 UserMenu 已刪，設定都在 `/settings`。上游多了本地設定時：一開始的值寫進 `buildDefaults`、開關放進對應的設定頁、要跟著帳號走的鍵加進 `src/lib/local-settings-sync.ts` 的 `LOCAL_SETTINGS_KEYS` |
-| `src/app/layout.tsx` | 整個外框的掛載點，順序見第 25 節：`<TraditionalChineseProvider />`、`<ActivityLogger />`、`<SiteProvider>`、`<RootJobs />`、`<MusicHost />`、`<UiHost />`、`<UpdateNotice />`；`<head>` 的 `paletteCss()` 與 `appearanceBootScript`；`RUNTIME_CONFIG` 的 `DEFAULT_LANGUAGE`、`UI_PALETTE`、`ADULT_VIEW`、`DUB_LISTENER`（第 27 節） |
+| `src/app/layout.tsx` | 整個外框的掛載點，順序見第 25 節：`<TraditionalChineseProvider />`、`<ActivityLogger />`、`<SiteProvider>`、`<RootJobs />`、`<MusicHost />`、`<UiHost />`；`<head>` 的 `paletteCss()` 與 `appearanceBootScript`；`RUNTIME_CONFIG` 的 `DEFAULT_LANGUAGE`、`UI_PALETTE`、`ADULT_VIEW`、`DUB_LISTENER`（第 27 節） |
 | `src/components/TopProgressBar.tsx` | 整檔本地。`router.push`／`router.replace` 都轉給 `src/lib/layers.ts` 的 `navigate`，做完或被取消時呼叫 `finishNavigation`。拿掉的話面板開著時換頁，返回鍵會多退或少退一頁 |
 | `src/components/PageLayout.tsx`、`src/components/shell/` | 全站唯一的外框與導覽。上游在側欄、頂欄、底部導覽加的入口，一律改成在 `src/components/shell/nav.ts` 的 `ITEMS` 加一筆 |
 | `src/components/VideoCard.tsx` | 點擊先開詳情（第 4 節）；`LazyPanelBoundary` 包住 `DetailPanel`；播放網址一律走 `src/lib/play-link.ts` 的 `playHref`／`goPlay`，上游加在卡片網址上的參數（例：TVBox 線路 `line`）放那裡；`isInvalid`、`isUpcoming` 只影響點了做什麼；榜單名次 `rank` 寫在圖上，評分改寫在字那行，沒有名次才用站長選的評分徽章（`RATE_BADGE_STYLE`：flag／medal／default） |
@@ -476,14 +476,14 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 | `src/styles/ui/` | 樣式。`kit.css` 全站載入，其他一區一檔、由那一區引入。class 一律 `ui-` 開頭；顏色只用變數，換配色才會跟著變；手機和電腦的分界只有 `@media (min-width: 900px)` |
 | `src/styles/palettes.ts`、`src/lib/appearance.ts`、`src/lib/appearance-boot.ts` | 配色與字的大小，畫面出現前就套好，不會先閃一次預設的 |
 | `src/components/PageLayout.tsx` | 每一頁的外框：頂欄、左側選單、底部五格、返回 |
-| `src/components/shell/` | `nav.ts` 是全站去處的唯一清單；`RootJobs.tsx` 是換頁也要一直在的小事（狀態列顏色、未讀通知、設定同步）；`UpdateNotice.tsx` 是網站更新的提示 |
+| `src/components/shell/` | `nav.ts` 是全站去處的唯一清單；`RootJobs.tsx` 是換頁也要一直在的小事（狀態列顏色、未讀通知、設定同步、離線頁） |
 | `src/components/SiteProvider.tsx` | 站台開了哪些功能、這個人能不能用，伺服器算好才送出（`useSite`）。金鑰不能放進來：TMDB 只給有沒有填，不給金鑰本身 |
 | `src/lib/layers.ts` | 返回鍵與面板（見下面必守） |
 | `src/lib/play-link.ts`、`src/lib/play-panel.ts`、`src/lib/film.ts`、`src/lib/downloads.ts` | 播放網址、播放頁面板的資料、影片資料、下載，各頁共用 |
 | `src/components/{film,home,detail,search,play,watch-room,music,manga,books,settings,account,admin,tv}/` | 各區自己的畫面 |
 | `src/app/login/frame.tsx` | 登入、註冊、離線、出錯等頁的外框（`EntryFrame`） |
 
-`src/app/layout.tsx` 的掛載順序：`TopProgressBar` → `ActivityLogger` → `RouteScrollReset` → `TokenRefreshManager` → `TraditionalChineseProvider` → `SiteProvider`（裡面是 `WatchRoomProvider`、`DownloadProvider`、各頁內容、`RootJobs`、`MusicHost`、`UiHost`、`UpdateNotice`）。
+`src/app/layout.tsx` 的掛載順序：`TopProgressBar` → `ActivityLogger` → `RouteScrollReset` → `TokenRefreshManager` → `TraditionalChineseProvider` → `SiteProvider`（裡面是 `WatchRoomProvider`、`DownloadProvider`、各頁內容、`RootJobs`、`MusicHost`、`UiHost`）。
 `MusicHost` 要用到站台功能與觀影室的狀態，不能搬到這兩層外面。
 
 ### 上游的畫面檔在這裡變成什麼
@@ -497,7 +497,8 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 | Toast、ConfirmDialog、Drawer、MobileActionSheet | `src/components/ui/overlay.tsx` |
 | DoubanSelector、MultiLevelSelector、WeekdaySelector、CapsuleSwitch、BangumiScheduleTimeline | `src/app/douban/page.tsx`、`src/components/film/` |
 | FavoritesPanel、PlayRecordsPanel | `src/app/mine/`（收藏與紀錄） |
-| NotificationPanel、VersionPanel、UpdateNotification | `src/app/notifications/`、`src/app/account/about/`、`src/components/shell/UpdateNotice.tsx` |
+| NotificationPanel、VersionPanel | `src/app/notifications/`、`src/app/account/about/` |
+| UpdateNotification | 不要了：有新版不跳提示。舊頁面換頁向伺服器拿資料時，建置代號不同 Next 就整頁載入新版；上游有新版只在後台首頁、帳號頁和「關於」給站長、管理員看 |
 | DownloadPanel、DownloadManagementPanel、OfflineDownloadPanel | `src/app/downloads/`、`src/components/DownloadBubble.tsx` |
 | MusicClient 與 music 的其他舊元件 | `src/components/music/player/`、`src/app/music/` |
 | BooksLayout、media 資料夾 | `src/components/books/BooksPage.tsx`、`src/app/books/` |
@@ -548,7 +549,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - **觀影室連線要驗登入**：`server.js` 的 `requireLogin` 拿 cookie 問 `/api/watch-room-auth`；Cloudflare 版在 `cloudflare-worker.ts` 先問過才放行。
   送給別人的房間資料一律經過 `publicRoom`、`sharedState`，密碼、房主憑證、影片與頻道的網址（可能帶訂閱帳密）都不能出去。這兩個函式在 `server.js` 和 `src/worker/watch-room-hub.ts` 各有一份，要改一起改（後者有測試）。
   改了 `server.js` 要重啟網站才生效；外接的觀影室伺服器不會跟著更新，要自己換
-- **`next-pwa` 維持 `register: false`**。瀏覽器註冊的是 `public/push-sw.js`（推播、離線頁、已下載影片），由 `UpdateNotice.tsx` 註冊；改回自動註冊會多裝一份 `/sw.js`，兩份搶同一個網站。它只存 `/offline` 這一頁，不存登入後的內容
+- **`next-pwa` 維持 `register: false`**。瀏覽器註冊的是 `public/push-sw.js`（推播、離線頁、已下載影片），由 `RootJobs.tsx` 註冊；改回自動註冊會多裝一份 `/sw.js`，兩份搶同一個網站。它只存 `/offline` 這一頁，不存登入後的內容
 - **看到哪一集只照一份規則**：`src/lib/play-link.ts` 的 `recordProgress`、`resumeSpot`（看完接下一集；像廣告的短片不算看完，`isTooShort`）、`landOn`（換到集數不夠的線路時先播別集，不蓋掉原本看到哪裡）。
   卡片、選單、播放頁、電視版、短劇都從這裡來，不要各寫一份。跳片尾之前也要先問 `isTooShort`，不然來源只給廣告時會一路跳到最後一集
 - **紀錄、收藏的代號用 `splitKey` 拆**（`src/lib/film.ts`）：影片編號裡可以有加號，`split('+')` 會寫到別部片
@@ -722,7 +723,6 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 | `sourceSpeeds` | 「按來源逛片」測過的來源速度 | 無值＝沒測過 |
 | `downloadsRemoved` | 按了刪除、還可以復原的下載 | 無值 |
 | `tv_live_recent` | 電視版直播最近看的頻道 | 無值 |
-| `upstreamVersionSeen` | 站長看過提示的上游版本，同一版不再提醒 | 無值 |
 | `moontv_local_settings_synced` | 上次和帳號對齊時的設定，用來認出這台改了還沒送出的 | 無值 |
 
 sessionStorage（關掉分頁就沒了）：`watch_room_place`（在觀影室的哪裡，重新整理還接得回來）、`manga_safe_mode_result`（切換安全模式重新載入後要顯示的提示）。

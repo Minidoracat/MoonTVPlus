@@ -22,7 +22,6 @@ import { DownloadBubble } from '../components/DownloadBubble';
 import { MusicHost } from '../components/music/MusicHost';
 import RouteScrollReset from '../components/RouteScrollReset';
 import { RootJobs } from '../components/shell/RootJobs';
-import { UpdateNotice } from '../components/shell/UpdateNotice';
 import { SiteProvider } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
 import { TokenRefreshManager } from '../components/TokenRefreshManager';
@@ -544,10 +543,9 @@ export default async function RootLayout({
                 <ChatFloatingWindow />
                 <DownloadBubble />
               </DownloadProvider>
-              <RootJobs />
+              <RootJobs build={DEPLOY_ID} />
               <MusicHost />
               <UiHost />
-              <UpdateNotice build={DEPLOY_ID} />
             </WatchRoomProvider>
           </SiteProvider>
         </ThemeProvider>

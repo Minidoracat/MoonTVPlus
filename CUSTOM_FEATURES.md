@@ -176,6 +176,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - `/web-live` 同樣套用 PWA fallback
 - 手機 PWA 右下角全螢幕鈕可點；按下後直向自動轉橫、頂欄與底部導覽收起，再按一次能退出
 
+### 網路直播的嗶哩嗶哩
+`src/app/api/web-live/proxy/[filename]/route.ts` 認播放清單時不分大小寫，也看去掉參數的網址（2026-12-31）。
+上游只認 `x-mpegURL`，嗶哩嗶哩的海外主機回小寫的 `x-mpegurl`，片段位址沒補成完整網址就播不出來。
+實測 `live.bilibili.com/1231`：修正後 720p 連續播 22 秒，沒有掉格。測試：同資料夾的 `route.test.ts`
 ### 廣告誤跳集
 
 - `src/lib/playback-auto-next.ts`；短劇例外：網址 `duanju=1`（舊連結）或 `isDuanjuTypeName(detail.type_name || detail.class)`（與播放記錄 `is_duanju` 同一套判斷）。

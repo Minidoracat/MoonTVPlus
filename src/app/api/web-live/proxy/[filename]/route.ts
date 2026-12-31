@@ -71,9 +71,8 @@ export async function GET(request: NextRequest) {
     const contentType = streamRes.headers.get('Content-Type') || '';
 
     // 检测是否为m3u8文件
-    const isM3u8 = url.endsWith('.m3u8') ||
-                   contentType.includes('application/vnd.apple.mpegurl') ||
-                   contentType.includes('application/x-mpegURL');
+    const isM3u8 = new URL(url).pathname.endsWith('.m3u8') ||
+                   contentType.toLowerCase().includes('mpegurl');
 
     if (isM3u8) {
       // 读取m3u8内容

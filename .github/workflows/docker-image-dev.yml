@@ -1,4 +1,5 @@
-name: Build & Push Docker image
+# 名稱不能和 docker-image.yml 一樣：concurrency 照名稱分組，同名會互相取消
+name: Build & Push Docker dev image
 
 on:
   workflow_dispatch:
@@ -45,18 +46,9 @@ jobs:
         id: version
         run: echo "version=v$(tr -d '[:space:]' < VERSION.txt)" >> "$GITHUB_OUTPUT"
 
-      # 新增步骤：根据分支动态设置镜像名称
-      - name: Set image name based on branch
-        id: set_image_name
-        run: |
-          if [[ "${{ github.ref_name }}" == "main" ]]; then
-            echo "IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/moontvplus" >> $GITHUB_ENV
-          elif [[ "${{ github.ref_name }}" == "dev" ]]; then
-            echo "IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/moontvplus-dev2" >> $GITHUB_ENV
-          else
-            # 为其他分支或手动触发设置一个默认值（可以根据需要调整）
-            echo "IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/moontvplus-dev2" >> $GITHUB_ENV
-          fi
+      # 一律放 moontvplus-dev2：這裡只打包 amd64，不能蓋掉正式的 latest。映像檔名稱不能有大寫
+      - name: Set image name
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/moontvplus-dev2" >> "$GITHUB_ENV"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -67,10 +59,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      
-      # 这个步骤不再需要，因为我们直接用 github.repository_owner
-      # - name: Set lowercase repository owner ...
-      
+
       # 更改：使用动态镜像名和更强大的标签逻辑
       - name: Extract metadata
         id: meta
@@ -133,17 +122,9 @@ jobs:
           pattern: digests-*
           merge-multiple: true
 
-      # 新增步骤：在 merge 任务中也需要设置同样的镜像名称
-      - name: Set image name based on branch
-        id: set_image_name
-        run: |
-          if [[ "${{ github.ref_name }}" == "main" ]]; then
-            echo "IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/moontvplus" >> $GITHUB_ENV
-          elif [[ "${{ github.ref_name }}" == "dev" ]]; then
-            echo "IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/moontvplus-dev2" >> $GITHUB_ENV
-          else
-            echo "IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/moontvplus-dev2" >> $GITHUB_ENV
-          fi
+      # 一律放 moontvplus-dev2：這裡只打包 amd64，不能蓋掉正式的 latest。映像檔名稱不能有大寫
+      - name: Set image name
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/moontvplus-dev2" >> "$GITHUB_ENV"
 
       # 新增步骤：在 merge 任务中也需要生成同样的标签列表
       - name: Extract metadata for manifest
@@ -180,20 +161,17 @@ jobs:
     needs:
       - merge
     steps:
-      - name: Set package name based on branch
-        run: |
-          if [[ "${{ github.ref_name }}" == "main" ]]; then
-            echo "PACKAGE_NAME=moontvplus" >> $GITHUB_ENV
-          else
-            echo "PACKAGE_NAME=moontvplus-dev2" >> $GITHUB_ENV
-          fi
+      # 清理工具不會自己轉小寫
+      - name: Set lowercase repository owner
+        id: lowercase
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
       - name: Delete untagged image versions
         uses: dataaxiom/ghcr-cleanup-action@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          owner: ${{ github.repository_owner }}
-          package: ${{ env.PACKAGE_NAME }}
+          owner: ${{ steps.lowercase.outputs.owner }}
+          package: moontvplus-dev2
           delete-untagged: true
           validate: true
 

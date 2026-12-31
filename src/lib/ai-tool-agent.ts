@@ -27,6 +27,7 @@ import {
 import { db } from '@/lib/db';
 import { callParallelSearch, createSearchContext, SearchContext } from '@/lib/parallel-search';
 import { hideAdultVideos } from '@/lib/permissions';
+import { fetchPublic } from '@/lib/server/public-fetch';
 import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 import {
   getTMDBTrendingContent,
@@ -398,20 +399,19 @@ function htmlToText(html: string): string {
 async function fetchPageText(urlStr: string): Promise<string> {
   const parsed = new URL(urlStr);
   if (!/^https?:$/i.test(parsed.protocol)) return '仅支持 http/https 链接。';
-  const safe = await validateProxyUrlServerSide(urlStr);
-  if (!safe) return '目标地址未通过安全校验（可能指向内网或本地地址），已拦截。';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
-    const res = await fetch(urlStr, {
+    const upstream = await fetchPublic(urlStr, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; MoonTVPlusBot/1.0)',
         Accept: 'text/html,application/xhtml+xml',
       },
-      redirect: 'follow',
       signal: controller.signal,
     });
+    if (!upstream) return '目标地址未通过安全校验（可能指向内网或本地地址），已拦截。';
+    const res = upstream.response;
     if (!res.ok) return `抓取失败: HTTP ${res.status} ${res.statusText}`;
 
     const maxBytes = 200_000;

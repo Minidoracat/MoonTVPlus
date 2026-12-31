@@ -1,25 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireFeaturePermission } from '@/lib/permissions';
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
-
-const MAX_REDIRECTS = 5;
-
-/** 每次轉址都重新檢查，不讓人借這裡連進內網。不能連就回 null，url 是最後真正抓的網址 */
-async function fetchPublic(url: string, headers: Record<string, string>) {
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!(await validateProxyUrlServerSide(url))) return null;
-    const response = await fetch(url, { headers, redirect: 'manual' });
-    const location =
-      response.status >= 300 &&
-      response.status < 400 &&
-      response.headers.get('location');
-    if (!location) return { response, url };
-    await response.body?.cancel().catch(() => undefined);
-    url = new URL(location, url).href;
-  }
-  return null;
-}
+import { fetchPublic } from '@/lib/server/public-fetch';
 
 function getBaseUrl(url: string): string {
   const urlObj = new URL(url);
@@ -77,8 +59,10 @@ export async function GET(request: NextRequest) {
     }
 
     const upstream = await fetchPublic(url, {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      'Referer': referer
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': referer
+      }
     });
     if (!upstream) {
       return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });

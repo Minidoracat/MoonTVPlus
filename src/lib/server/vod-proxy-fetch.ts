@@ -1,4 +1,4 @@
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
+import { fetchPublic } from '@/lib/server/public-fetch';
 
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -11,7 +11,6 @@ export type VodUpstreamResult =
 
 export interface VodUpstreamOptions {
   cache?: RequestCache;
-  redirect?: RequestRedirect;
   timeoutMs?: number;
 }
 
@@ -20,18 +19,18 @@ async function fetchWithConnectTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number
-): Promise<Response> {
+) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetchPublic(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * 代理模式抓上游 m3u8 / 分片 / 密鑰：先做 SSRF 檢查再發請求；
+ * 代理模式抓上游 m3u8 / 分片 / 密鑰：每一次轉址都先做 SSRF 檢查再發請求；
  * 若原網址是 https:// 且在連線或 TLS 握手階段直接失敗（例如部分 CDN 節點 443 埠重設連線），
  * 改試同主機的 http://（同樣必須再過 SSRF 檢查），原本正常的 HTTPS 來源不受影響。
  */
@@ -39,42 +38,31 @@ export async function fetchVodUpstream(
   decodedUrl: string,
   options: VodUpstreamOptions = {}
 ): Promise<VodUpstreamResult> {
-  if (!(await validateProxyUrlServerSide(decodedUrl))) {
-    return { ok: false, reason: 'forbidden' };
-  }
-
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
-  const buildInit = (targetUrl: string): RequestInit => ({
-    ...(options.cache ? { cache: options.cache } : {}),
-    ...(options.redirect ? { redirect: options.redirect } : {}),
-    headers: {
-      'User-Agent': DEFAULT_USER_AGENT,
-      Referer: targetUrl,
-    },
-  });
+  const attempt = async (targetUrl: string): Promise<VodUpstreamResult> => {
+    const upstream = await fetchWithConnectTimeout(
+      targetUrl,
+      {
+        ...(options.cache ? { cache: options.cache } : {}),
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          Referer: targetUrl,
+        },
+      },
+      options.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+    );
+    return upstream
+      ? { ok: true, ...upstream }
+      : { ok: false, reason: 'forbidden' };
+  };
 
   try {
-    const response = await fetchWithConnectTimeout(
-      decodedUrl,
-      buildInit(decodedUrl),
-      timeoutMs
-    );
-    return { ok: true, response, url: response.url || decodedUrl };
+    return await attempt(decodedUrl);
   } catch (httpsError) {
     if (!decodedUrl.startsWith('https://')) {
       return { ok: false, reason: 'network', error: httpsError };
     }
-    const httpUrl = `http://${decodedUrl.slice('https://'.length)}`;
-    if (!(await validateProxyUrlServerSide(httpUrl))) {
-      return { ok: false, reason: 'forbidden' };
-    }
     try {
-      const response = await fetchWithConnectTimeout(
-        httpUrl,
-        buildInit(httpUrl),
-        timeoutMs
-      );
-      return { ok: true, response, url: response.url || httpUrl };
+      return await attempt(`http://${decodedUrl.slice('https://'.length)}`);
     } catch (httpError) {
       return { ok: false, reason: 'network', error: httpError };
     }

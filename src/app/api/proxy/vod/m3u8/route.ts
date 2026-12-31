@@ -38,10 +38,7 @@ export async function GET(request: Request) {
 
   try {
     const decodedUrl = decodeURIComponent(url);
-    const upstream = await fetchVodUpstream(decodedUrl, {
-      cache: 'no-cache',
-      redirect: 'follow',
-    });
+    const upstream = await fetchVodUpstream(decodedUrl, { cache: 'no-cache' });
     if (!upstream.ok) {
       if (upstream.reason === 'forbidden') {
         return NextResponse.json(

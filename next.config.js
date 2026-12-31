@@ -88,6 +88,12 @@ const createNextConfig = (phase) => {
           { key: 'Content-Security-Policy', value: 'sandbox' },
         ],
       },
+      {
+        // 影音這幾支不加 nosniff：不少來源把影片標成別的類型，加了有些瀏覽器就不播
+        source:
+          '/api/:proxy(web-live/proxy/.*|proxy-m3u8|proxy-m3u8/.*|proxy/.*|music/v2/stream|openlist/proxy/.*|emby/(?:image|play|subtitle)/.*|netdisk/.*/proxy|tvbox-bridge/live)',
+        headers: [{ key: 'Content-Security-Policy', value: 'sandbox' }],
+      },
     ];
   },
 

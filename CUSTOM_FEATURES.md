@@ -184,7 +184,7 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 **貼網址播放認得嗶哩嗶哩直播間**（`src/lib/direct-play.ts`）：帶去 `/web-live?platform=bilibili&roomId=…`，後台要先打開網路直播。
 直播頁因此用 `rooms.tsx` 的 `findRoom` 找房間，後台清單裡沒有的也能看；觀影室成員改照「平台＋房間號」跟房主，不看清單的 key。
 
-直播轉播那一支（`web-live/proxy`）用 `validateProxyUrlServerSide` 擋內網網址，每次轉址都重查；上游沒有擋，合併時別拿掉。
+直播轉播那一支（`web-live/proxy`）也擋內網網址，上游沒有擋，合併時別拿掉（見第 25 節「替人抓外面的網址要走 `fetchPublic`」）。
 共用的 `src/lib/server/ssrf.ts` 補了上游漏掉的三種：Tailscale 的 `100.64.0.0/10`、`[::ffff:127.0.0.1]` 這種 IPv6 寫法、網域同時登記公開和內網位址（原本只看第一筆）。測試：`src/lib/server/ssrf.test.ts`
 
 ### 廣告誤跳集
@@ -554,7 +554,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 - **電視版的字不跟著使用者的字級**：`/tv` 不套 `uiTextSize`，`src/styles/ui/tv.css` 讓根字級只跟畫面大小走（1920 寬時 1rem＝16px）。電視的版面全用 rem，套了放大字會整頁跑版
 - **會改資料的接口不能用 GET**，後台的測試也算。登入的 cookie 是 `sameSite: 'lax'`，站長點到別人給的連結就會執行；`src/app/api/admin/reset/route.ts` 與 `src/app/api/admin/reload/route.ts` 上游是 GET，合併時不可退回
 - **原樣轉交別站內容的網址要有 `sandbox`**：`next.config.js` 的 `headers()` 給圖片、影片、台標、音樂等轉交網址加 `Content-Security-Policy: sandbox` 與 `X-Content-Type-Options: nosniff`。
+  影音那幾支（`proxy-m3u8`、`proxy/`、`web-live/proxy`、網盤、Emby、OpenList、音樂串流）只加 `sandbox`：來源常把影片標錯類型，加 `nosniff` 有些瀏覽器會不播。
   少了它，別站回一個網頁就會用本站的登入跑程式。新增這類路由要一起加進清單；電子書的檔案與圖由 `src/lib/server/book-fetch.ts` 的 `proxyHeaders` 加，連載章節的 HTML 先過 `src/app/books/read/chapter-html.ts`
+- **替人抓外面的網址要走 `fetchPublic`**（`src/lib/server/public-fetch.ts`）：每次轉址都重新檢查是不是內網。上游只查第一個網址就讓 `fetch` 自己跟轉址，外站轉一次就能連進內網。
+  用在 `proxy-m3u8`、`vod-proxy-fetch.ts`、`video-proxy`、`web-live/proxy`、AI 讀網頁、Legado 書源訂閱；合併時不可退回直接 `fetch`。書庫有帳密要處理，另走 `fetchBookSource`
 - **書庫的帳密不送到瀏覽器**：`src/app/api/books/sources/route.ts` 挑出要給的欄位再回傳，不是整包拿掉幾個，來源多了欄位才不會跟著漏出去。
   伺服器替書庫連線一律走 `fetchBookSource`，帳密只給和書庫同一個網站的網址
 - **觀影室連線要驗登入**：`server.js` 的 `requireLogin` 拿 cookie 問 `/api/watch-room-auth`；Cloudflare 版在 `cloudflare-worker.ts` 先問過才放行。

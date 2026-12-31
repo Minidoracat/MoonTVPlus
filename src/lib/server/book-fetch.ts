@@ -100,6 +100,8 @@ export async function fetchBookSource(
     const cookie = cookieFor?.(origin);
     if (cookie) sent.Cookie = cookie;
     const response = await fetch(target, {
+      // 沒帶 signal 時 Next 會把回應複製一份，下面的 cancel 就永遠等不完
+      signal: new AbortController().signal,
       ...options,
       headers: sent,
       cache: 'no-store',

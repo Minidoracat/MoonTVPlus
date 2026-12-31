@@ -5,6 +5,7 @@ import 'server-only';
 
 import { getConfig } from '@/lib/config';
 import { verifyPlaybackToken } from '@/lib/server/playback-token';
+import { fetchPublic } from '@/lib/server/public-fetch';
 import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 
 export interface ProxyM3u8Options {
@@ -104,7 +105,7 @@ export async function handleProxyM3u8(
 
     // 获取原始 m3u8 内容
     const m3u8UrlObj = new URL(m3u8Url);
-    const response = await fetch(m3u8Url, {
+    const upstream = await fetchPublic(m3u8Url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept': '*/*',
@@ -113,6 +114,13 @@ export async function handleProxyM3u8(
         'Referer': `${m3u8UrlObj.protocol}//${m3u8UrlObj.host}/`,
       },
     });
+    if (!upstream) {
+      return NextResponse.json(
+        { error: 'Proxy request to local or invalid network is forbidden' },
+        { status: 403 }
+      );
+    }
+    const { response, url: finalUrl } = upstream;
 
     if (!response.ok) {
       return NextResponse.json(
@@ -136,13 +144,14 @@ export async function handleProxyM3u8(
     if (!isTextType) {
       if (source === DIRECT_PLAY_SOURCE) {
         console.log(`[Proxy-M3U8] 检测到非文本媒体流 (Content-Type: ${contentType}), 针对 directplay 直链代理模式，直接透传二进制流, URL: ${m3u8Url}`);
-        // 构造一个新的 Response 对象用于二进制直接透传，确保包含了支持跨域的 header
-        const newHeaders = new Headers(response.headers);
-        newHeaders.set('Access-Control-Allow-Origin', '*');
-
-        // 如果源站返回了跨站相关的禁止头，尽量移除它们
-        newHeaders.delete('X-Frame-Options');
-        newHeaders.delete('Content-Security-Policy');
+        // 只帶播放要用的標頭；全部照搬的話，對方可以用 Set-Cookie 改掉本站的登入
+        const newHeaders = new Headers({ 'Access-Control-Allow-Origin': '*' });
+        for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+          const value = response.headers.get(name);
+          if (value) newHeaders.set(name, value);
+        }
+        // fetch 會先解壓縮，這時對方給的長度是壓縮後的，對不上
+        if (response.headers.has('content-encoding')) newHeaders.delete('content-length');
 
         return new NextResponse(response.body, {
           status: response.status,
@@ -206,7 +215,7 @@ export async function handleProxyM3u8(
     m3u8Content = resolveM3u8Links(
       m3u8Content,
       // 被轉到別的網址時，相對連結要從最後那個網址算
-      response.url || m3u8Url,
+      finalUrl,
       source,
       origin,
       token || '',

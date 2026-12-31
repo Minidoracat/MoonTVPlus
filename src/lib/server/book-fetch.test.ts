@@ -31,7 +31,7 @@ const mockAddress: Record<string, string> = {
 };
 jest.mock('dns', () => ({
   promises: {
-    lookup: async (host: string) => ({ address: mockAddress[host] ?? host }),
+    lookup: async (host: string) => [{ address: mockAddress[host] ?? host }],
   },
 }));
 

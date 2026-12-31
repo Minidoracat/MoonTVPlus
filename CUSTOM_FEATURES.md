@@ -180,6 +180,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 `src/app/api/web-live/proxy/[filename]/route.ts` 認播放清單時不分大小寫，也看去掉參數的網址（2026-12-31）。
 上游只認 `x-mpegURL`，嗶哩嗶哩的海外主機回小寫的 `x-mpegurl`，片段位址沒補成完整網址就播不出來。
 實測 `live.bilibili.com/1231`：修正後 720p 連續播 22 秒，沒有掉格。測試：同資料夾的 `route.test.ts`
+
+同一支也用 `validateProxyUrlServerSide` 擋內網網址，每次轉址都重查；上游沒有擋，合併時別拿掉。
+共用的 `src/lib/server/ssrf.ts` 補了上游漏掉的三種：Tailscale 的 `100.64.0.0/10`、`[::ffff:127.0.0.1]` 這種 IPv6 寫法、網域同時登記公開和內網位址（原本只看第一筆）。測試：`src/lib/server/ssrf.test.ts`
+
 ### 廣告誤跳集
 
 - `src/lib/playback-auto-next.ts`；短劇例外：網址 `duanju=1`（舊連結）或 `isDuanjuTypeName(detail.type_name || detail.class)`（與播放記錄 `is_duanju` 同一套判斷）。

@@ -10,7 +10,7 @@ const mockSource = {
   url: 'https://books.test',
 };
 jest.mock('dns', () => ({
-  promises: { lookup: async () => ({ address: '203.0.113.9' }) },
+  promises: { lookup: async () => [{ address: '203.0.113.9' }] },
 }));
 jest.mock('next/server', () => {
   class NextResponse {

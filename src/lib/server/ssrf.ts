@@ -5,6 +5,12 @@ import dns from 'dns';
  * 覆盖 IPv4 和 IPv6，彻底杜绝所有变体绕过。
  */
 export function isPrivateIP(ip: string): boolean {
+  // IPv4 包在 IPv6 裡的寫法先換回 IPv4；new URL 會把 ::ffff:127.0.0.1 寫成 ::ffff:7f00:1
+  const mapped = /^::ffff:(?:([\d.]+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/i.exec(ip);
+  if (mapped) {
+    const [high, low] = [parseInt(mapped[2], 16), parseInt(mapped[3], 16)];
+    ip = mapped[1] ?? [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  }
   // IPv4 私有地址和环回地址
   if (ip.includes('.')) {
     const parts = ip.split('.').map(Number);
@@ -16,6 +22,7 @@ export function isPrivateIP(ip: string): boolean {
       (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || // 172.16.x.x - 172.31.x.x
       (parts[0] === 192 && parts[1] === 168) || // 192.168.x.x
       (parts[0] === 169 && parts[1] === 254) || // 169.254.x.x (Link-local)
+      (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) || // 100.64.x.x - 100.127.x.x (CGNAT / Tailscale)
       parts[0] === 0 // 0.x.x.x ("This network")
     );
   }
@@ -29,11 +36,6 @@ export function isPrivateIP(ip: string): boolean {
     if (ip === '::' || ip === '0:0:0:0:0:0:0:0') return true;
 
     const lowerIp = ip.toLowerCase();
-
-    // IPv4 映射到 IPv6 的地址 (例如 ::ffff:127.0.0.1)
-    if (lowerIp.startsWith('::ffff:')) {
-      return isPrivateIP(lowerIp.substring(7));
-    }
 
     // 唯一本地地址 (Unique Local Addresses, fc00::/7)
     if (lowerIp.startsWith('fc') || lowerIp.startsWith('fd')) return true;
@@ -73,15 +75,17 @@ export async function validateProxyUrlServerSide(urlStr: string): Promise<boolea
 
     // 3. DNS 真实解析 (获取底层物理 IP)
     // 这一步能彻底打碎各种形式的短格式 IP (127.1)、八/十六进制 IP (0x7f.0.0.1)、或者指向 127.0.0.1 的恶意外部域名 DNS 重绑定。
-    const lookupResult = await dns.promises.lookup(hostname);
+    // 一個網域可以同時登記公開和內網位址，連線時哪一筆都可能用到，所以每一筆都要查
+    const records = await dns.promises.lookup(hostname, { all: true });
 
-    if (!lookupResult || !lookupResult.address) {
+    if (!records.length) {
       return false; // 解析不出 IP 则拒绝
     }
 
     // 4. 对物理 IP 进行内网校验
-    if (isPrivateIP(lookupResult.address)) {
-      console.warn(`[SSRF 防护] 拦截到尝试访问内部网络的请求 URL: ${urlStr} (解析出的底层 IP: ${lookupResult.address})`);
+    const inner = records.find(({ address }) => isPrivateIP(address));
+    if (inner) {
+      console.warn(`[SSRF 防护] 拦截到尝试访问内部网络的请求 URL: ${urlStr} (解析出的底层 IP: ${inner.address})`);
       return false;
     }
 

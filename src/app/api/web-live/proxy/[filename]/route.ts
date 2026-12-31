@@ -1,6 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireFeaturePermission } from '@/lib/permissions';
+import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
+
+const MAX_REDIRECTS = 5;
+
+/** 每次轉址都重新檢查，不讓人借這裡連進內網。不能連就回 null，url 是最後真正抓的網址 */
+async function fetchPublic(url: string, headers: Record<string, string>) {
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (!(await validateProxyUrlServerSide(url))) return null;
+    const response = await fetch(url, { headers, redirect: 'manual' });
+    const location =
+      response.status >= 300 &&
+      response.status < 400 &&
+      response.headers.get('location');
+    if (!location) return { response, url };
+    await response.body?.cancel().catch(() => undefined);
+    url = new URL(location, url).href;
+  }
+  return null;
+}
 
 function getBaseUrl(url: string): string {
   const urlObj = new URL(url);
@@ -57,12 +76,14 @@ export async function GET(request: NextRequest) {
       referer = 'https://live.douyin.com/';
     }
 
-    const streamRes = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Referer': referer
-      }
+    const upstream = await fetchPublic(url, {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      'Referer': referer
     });
+    if (!upstream) {
+      return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
+    }
+    const { response: streamRes, url: finalUrl } = upstream;
 
     if (!streamRes.ok) {
       return NextResponse.json({ error: '无法获取直播流' }, { status: 404 });
@@ -71,13 +92,13 @@ export async function GET(request: NextRequest) {
     const contentType = streamRes.headers.get('Content-Type') || '';
 
     // 检测是否为m3u8文件
-    const isM3u8 = new URL(url).pathname.endsWith('.m3u8') ||
+    const isM3u8 = [url, finalUrl].some(one => new URL(one).pathname.endsWith('.m3u8')) ||
                    contentType.toLowerCase().includes('mpegurl');
 
     if (isM3u8) {
       // 读取m3u8内容
       const content = await streamRes.text();
-      const baseUrl = getBaseUrl(url);
+      const baseUrl = getBaseUrl(finalUrl);
       const processedContent = processM3u8Content(content, baseUrl);
 
       return new NextResponse(processedContent, {

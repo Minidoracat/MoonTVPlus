@@ -148,7 +148,7 @@ export async function refreshLiveChannels(
   const tvgIds = result.channels
     .map((channel) => channel.tvgId)
     .filter((tvgId) => tvgId);
-  const epgs = await parseEpg(epgUrl, liveInfo.ua || defaultUA, tvgIds);
+  const epgs = await parseEpg(epgUrl, liveInfo, tvgIds);
   cachedLiveChannels[liveInfo.key] = {
     channelNumber: result.channels.length,
     channels: result.channels,
@@ -166,7 +166,7 @@ export async function refreshLiveChannels(
 
 async function parseEpg(
   epgUrl: string,
-  ua: string,
+  source: LiveSource,
   tvgIds: string[]
 ): Promise<{
   [key: string]: {
@@ -185,7 +185,7 @@ async function parseEpg(
   } = {};
 
   try {
-    const response = await fetchLive(epgUrl, ua);
+    const response = await fetchLive(epgUrl, source);
     if (!response.ok) {
       return {};
     }

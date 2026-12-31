@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { fetchPublic } from '@/lib/server/public-fetch';
+
 export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
@@ -14,11 +16,15 @@ export async function GET(request: NextRequest) {
     console.log('[EPG Download] Fetching:', epgUrl);
 
     // 获取EPG文件
-    const response = await fetch(epgUrl, {
+    const upstream = await fetchPublic(epgUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0',
       },
     });
+    if (!upstream) {
+      return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
+    }
+    const { response } = upstream;
 
     if (!response.ok) {
       return NextResponse.json({ error: 'EPG文件下载失败' }, { status: 500 });

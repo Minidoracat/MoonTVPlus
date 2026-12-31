@@ -203,14 +203,13 @@ export async function fetchLiveSource(
     }
     target = resource;
   }
-  const ua = source.ua || 'AptvPlayer/1.4.10';
   if (!source.tvbox || !isTVBoxLiveProxyUrl(target)) {
-    return fetchLive(target, ua, init);
+    return fetchLive(target, source, init);
   }
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!endpoint) throw new Error('TVBox 桥接未启用');
   const headers = new Headers(init?.headers);
-  headers.set('User-Agent', ua);
+  headers.set('User-Agent', source.ua || 'AptvPlayer/1.4.10');
   // Node 请求可能收到 node-fetch Response，统一使用普通对象传递 Headers。
   const requestHeaders: Record<string, string> = {};
   headers.forEach((value, key) => {
@@ -237,7 +236,7 @@ export async function fetchLiveSource(
     await response.text();
     if (!location) return response;
     target = new URL(location, `${endpoint.baseUrl}/api/live/proxy`).href;
-    if (!isTVBoxLiveProxyUrl(target)) return fetchLive(target, ua, init);
+    if (!isTVBoxLiveProxyUrl(target)) return fetchLive(target, source, init);
     parsed = new URL(target);
   }
   throw new Error('TVBox 直播代理重定向过多');

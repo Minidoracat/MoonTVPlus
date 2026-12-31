@@ -10,6 +10,7 @@ import {
   MetaInfo,
   setCachedMetaInfo,
 } from '@/lib/openlist-cache';
+import { fetchPublic } from '@/lib/server/public-fetch';
 import { getTMDBImageUrl } from '@/lib/tmdb-image-base';
 import { yellowWords } from '@/lib/yellow';
 
@@ -55,15 +56,26 @@ export async function GET(request: NextRequest) {
     const timeoutId = setTimeout(() => controller.abort(), 15000); // 15秒超时
 
     try {
-      const response = await fetch(targetUrl.toString(), {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          'Accept': 'application/json',
+      // 這支不用登入就能用，只有站長自己加的片源可以在內網
+      const config = await getConfig();
+      const upstream = await fetchPublic(
+        targetUrl.toString(),
+        {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Accept': 'application/json',
+          },
+          signal: controller.signal,
         },
-        signal: controller.signal,
-      });
+        { own: config.SourceConfig?.map((source) => source.api) }
+      );
 
       clearTimeout(timeoutId);
+
+      if (!upstream) {
+        return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
+      }
+      const { response } = upstream;
 
       if (!response.ok) {
         console.error('CMS API 请求失败:', response.status, response.statusText);
@@ -366,8 +378,9 @@ async function handleOpenListProxy(request: NextRequest) {
 
     // 获取视频详情
     try {
+      // 呼叫的是自己；用請求的 Host 組網址的話，對方填什麼就連到哪
       const detailResponse = await fetch(
-        `${request.headers.get('x-forwarded-proto') || 'http'}://${request.headers.get('host')}/api/openlist/detail?folder=${encodeURIComponent(folderName)}`
+        `http://127.0.0.1:${process.env.PORT || 3000}/api/openlist/detail?folder=${encodeURIComponent(folderName)}`
       );
 
       if (!detailResponse.ok) {

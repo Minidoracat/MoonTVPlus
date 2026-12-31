@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
+import { requireAdmin } from '@/lib/permissions';
 
 export const runtime = 'nodejs';
 
@@ -17,10 +17,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const authInfo = getAuthInfoFromCookie(request);
-    if (!authInfo || !authInfo.username) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    // 會替人連任意網址；自架的登入伺服器常在內網，所以不擋網址，只准站長和管理員用
+    const admin = await requireAdmin(request);
+    if (admin instanceof NextResponse) return admin;
 
     const { issuerUrl } = await request.json();
 

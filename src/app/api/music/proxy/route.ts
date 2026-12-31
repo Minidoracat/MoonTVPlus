@@ -1,7 +1,9 @@
 /* eslint-disable no-console */
 
 import { NextRequest, NextResponse } from 'next/server';
+
 import { requireFeaturePermission } from '@/lib/permissions';
+import { fetchPublic } from '@/lib/server/public-fetch';
 
 export const runtime = 'nodejs';
 
@@ -71,10 +73,17 @@ export async function GET(request: NextRequest) {
       upstreamHeaders['Range'] = range;
     }
 
-    // 发起请求获取音频流
-    const response = await fetch(url, {
+    // 发起请求获取音频流；网域有白名单，但转址之后就不受它限制
+    const upstream = await fetchPublic(url, {
       headers: upstreamHeaders,
     });
+    if (!upstream) {
+      return NextResponse.json(
+        { error: '不允许的目标域名' },
+        { status: 403 }
+      );
+    }
+    const { response } = upstream;
 
     if (!response.ok && response.status !== 206) {
       return NextResponse.json(

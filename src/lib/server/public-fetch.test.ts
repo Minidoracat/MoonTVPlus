@@ -50,6 +50,21 @@ it('正常轉址照跟，每一站都帶原本的標頭；沒編碼的中文網�
   ]);
 });
 
+it('站長自己填的內網網址可以連；同一台的其他埠、從那裡轉去別台都不行', async () => {
+  const get = serve({
+    'http://192.168.1.9:8080/away': 'http://192.168.1.1/',
+  });
+  const own = [undefined, '', '沒有網址', 'http://192.168.1.9:8080/tv.m3u'];
+  const open = (url: string) => fetchPublic(url, {}, { own });
+  expect((await open('http://192.168.1.9:8080/1.ts'))?.response.ok).toBe(true);
+  expect(await open('http://192.168.1.9:8080/away')).toBeNull();
+  expect(await open('http://192.168.1.9/admin')).toBeNull();
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    'http://192.168.1.9:8080/1.ts',
+    'http://192.168.1.9:8080/away',
+  ]);
+});
+
 it('一直轉個不停的網址會放棄', async () => {
   const get = serve({ 'https://a.test/1': 'https://a.test/1' });
   expect(await fetchPublic('https://a.test/1')).toBeNull();

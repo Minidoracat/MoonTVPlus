@@ -211,6 +211,7 @@ const createNextConfig = (phase) => {
 
     config.resolve.fallback = {
       ...config.resolve.fallback,
+      dns: false,
       net: false,
       tls: false,
       crypto: false,

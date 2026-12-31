@@ -3,6 +3,8 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { ownLiveUrls } from '@/lib/live-http';
+import { fetchPublic } from '@/lib/server/public-fetch';
 
 export const runtime = 'nodejs';
 
@@ -21,14 +23,15 @@ export async function GET(request: Request) {
 
   try {
     const decodedUrl = decodeURIComponent(imageUrl);
-    const imageResponse = await fetch(decodedUrl, {
-      cache: 'no-cache',
-      redirect: 'follow',
-      credentials: 'same-origin',
-      headers: {
-        'User-Agent': ua,
-      },
-    });
+    const upstream = await fetchPublic(
+      decodedUrl,
+      { cache: 'no-cache', headers: { 'User-Agent': ua } },
+      { own: ownLiveUrls(liveSource) }
+    );
+    if (!upstream) {
+      return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
+    }
+    const imageResponse = upstream.response;
 
     if (!imageResponse.ok) {
       return NextResponse.json(

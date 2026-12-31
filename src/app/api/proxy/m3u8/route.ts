@@ -22,7 +22,6 @@ export async function GET(request: Request) {
   if (!liveSource) {
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
 
   let response: Response | null = null;
   let responseUsed = false;
@@ -30,9 +29,7 @@ export async function GET(request: Request) {
   try {
     const decodedUrl = decodeURIComponent(url);
 
-    response = await fetchLive(decodedUrl, ua, {
-      redirect: 'follow',
-    });
+    response = await fetchLive(decodedUrl, liveSource);
 
     if (!response.ok) {
       return NextResponse.json({ error: 'Failed to fetch m3u8' }, { status: 500 });

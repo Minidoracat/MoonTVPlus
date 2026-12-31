@@ -146,7 +146,12 @@ export function safeFetch(
   proxy?: string | null,
   options?: { forceNonKeepAlive?: boolean }
 ): Promise<Response> {
-  return doFetch(url, init, proxy, options?.forceNonKeepAlive === true).then(
-    (res) => wrapResponse(res, url, init, proxy)
+  if (options?.forceNonKeepAlive) {
+    // 每次都是新連線，沒有檔頭說的競態，不用包重試；
+    // 走 fetchPublic 的都要帶這個選項，重試會跳過它的內網檢查
+    return doFetch(url, init, proxy, true);
+  }
+  return doFetch(url, init, proxy).then((res) =>
+    wrapResponse(res, url, init, proxy)
   );
 }

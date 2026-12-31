@@ -10,6 +10,8 @@
 import { createHash, randomBytes } from 'crypto';
 import dgram from 'dgram';
 import { safeFetch } from './safe-http';
+import { fetchPublic } from './server/public-fetch';
+import { validateProxyUrlServerSide } from './server/ssrf';
 
 export type MagnetHealthLevel = 'good' | 'ok' | 'risk' | 'unknown';
 
@@ -280,29 +282,26 @@ async function fetchBinary(
   timeoutMs = 15000
 ): Promise<Buffer> {
   const isCf = process.env.CF_PAGES === '1' || process.env.BUILD_TARGET === 'cloudflare';
-  if (isCf) {
-    const resp = await fetch(url, {
+  const upstream = await fetchPublic(
+    url,
+    {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
       },
       signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!resp.ok) throw new Error(`下载失败 HTTP ${resp.status}`);
-    return Buffer.from(await resp.arrayBuffer());
-  }
-
-  const init: any = {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
     },
-    signal: AbortSignal.timeout(timeoutMs),
-  };
-  const resp = (await safeFetch(url, init, proxy)) as any;
-  if (!resp.ok) throw new Error(`下载失败 HTTP ${resp.status}`);
-  const ab = await resp.arrayBuffer();
-  return Buffer.from(ab);
+    {
+      via: isCf
+        ? undefined
+        : (target, init) =>
+            safeFetch(target, init, proxy, { forceNonKeepAlive: true }),
+    }
+  );
+  if (!upstream) throw new Error('不能连接内网地址');
+  const { response } = upstream;
+  if (!response.ok) throw new Error(`下载失败 HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
 }
 
 export async function resolveTorrentIdentity(
@@ -553,32 +552,37 @@ async function scrapeOneUdp(
       }
     });
 
-    try {
-      // connect request: protocol_id(8) + action(4)=0 + transaction_id(4)
-      const pkt = Buffer.alloc(16);
-      pkt.writeBigUInt64BE(UDP_PROTOCOL_ID, 0);
-      pkt.writeUInt32BE(0, 8);
-      pkt.writeUInt32BE(txnConnect, 12);
-      socket.send(pkt, port, host, (err) => {
-        if (err) {
-          finish({
-            tracker: announceUrl,
-            ok: false,
-            ms: Date.now() - t0,
-            proto: 'udp',
-            error: err.message || 'UDP 发送失败',
-          });
-        }
-      });
-    } catch (e: any) {
-      finish({
-        tracker: announceUrl,
-        ok: false,
-        ms: Date.now() - t0,
-        proto: 'udp',
-        error: e?.message || 'UDP 初始化失败',
-      });
-    }
+    // 查 DNS 的時間也算在逾時裡，等到時可能已經結束了
+    void validateProxyUrlServerSide(`http://${host}:${port}`).then((safe) => {
+      if (settled) return;
+      try {
+        if (!safe) throw new Error('不能连接内网地址');
+        // connect request: protocol_id(8) + action(4)=0 + transaction_id(4)
+        const pkt = Buffer.alloc(16);
+        pkt.writeBigUInt64BE(UDP_PROTOCOL_ID, 0);
+        pkt.writeUInt32BE(0, 8);
+        pkt.writeUInt32BE(txnConnect, 12);
+        socket.send(pkt, port, host, (err) => {
+          if (err) {
+            finish({
+              tracker: announceUrl,
+              ok: false,
+              ms: Date.now() - t0,
+              proto: 'udp',
+              error: err.message || 'UDP 发送失败',
+            });
+          }
+        });
+      } catch (e: any) {
+        finish({
+          tracker: announceUrl,
+          ok: false,
+          ms: Date.now() - t0,
+          proto: 'udp',
+          error: e?.message || 'UDP 初始化失败',
+        });
+      }
+    });
   });
 }
 

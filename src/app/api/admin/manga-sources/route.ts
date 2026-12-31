@@ -3,7 +3,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
-import { getAuthInfoFromCookie } from '@/lib/auth';
 import {
   getConfig,
   isDegradedConfigObject,
@@ -20,6 +19,7 @@ import {
   type MangaSourceEgress,
   type MangaSourceProbeEntry,
 } from '@/lib/manga.types';
+import { requireAdmin } from '@/lib/permissions';
 import { suwayomiClient } from '@/lib/suwayomi.client';
 
 export const runtime = 'nodejs';
@@ -33,27 +33,6 @@ const PROBE_CONCURRENCY = 4;
  * 原本是 per-process Map，容器一重啟就歸零；而重測 53 個來源要對所有漫畫站
  * 各發兩次請求，不該因為一次部署就被迫重跑。選源面板也要讀同一份。
  */
-
-async function requireAdmin(
-  request: NextRequest
-): Promise<string | NextResponse> {
-  const authInfo = getAuthInfoFromCookie(request);
-  if (!authInfo || !authInfo.username) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  const username = authInfo.username;
-  if (username !== process.env.USERNAME) {
-    const userInfo = await db.getUserInfoV2(username);
-    // 必須同時接受 owner：/api/admin/config 與 src/app/layout.tsx 的 features.admin
-    // 都是 owner || admin，若這裡只收 admin，非 process.env.USERNAME 的站長
-    // 會看得到「管理來源」但每個動作都回 401。
-    const role = userInfo?.role;
-    if (!userInfo || (role !== 'admin' && role !== 'owner') || userInfo.banned) {
-      return NextResponse.json({ error: '权限不足' }, { status: 401 });
-    }
-  }
-  return username;
-}
 
 export async function GET(request: NextRequest) {
   const admin = await requireAdmin(request);

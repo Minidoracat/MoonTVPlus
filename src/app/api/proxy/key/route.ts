@@ -3,6 +3,8 @@
 import { NextResponse } from "next/server";
 
 import { getConfig } from "@/lib/config";
+import { ownLiveUrls } from "@/lib/live-http";
+import { fetchPublic } from "@/lib/server/public-fetch";
 
 export const runtime = 'nodejs';
 
@@ -24,11 +26,15 @@ export async function GET(request: Request) {
   try {
     const decodedUrl = decodeURIComponent(url);
     console.log(decodedUrl);
-    const response = await fetch(decodedUrl, {
-      headers: {
-        'User-Agent': ua,
-      },
-    });
+    const upstream = await fetchPublic(
+      decodedUrl,
+      { headers: { 'User-Agent': ua } },
+      { own: ownLiveUrls(liveSource) }
+    );
+    if (!upstream) {
+      return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
+    }
+    const { response } = upstream;
     if (!response.ok) {
       return NextResponse.json({ error: 'Failed to fetch key' }, { status: 500 });
     }

@@ -26,6 +26,20 @@ it.each([
   expect(isPrivateIP(ip)).toBe(expected);
 });
 
+it.each([';', "'", '"', '`', '{', '}'])(
+  '主機名夾帶 %s 就擋：連線時會被截成前面那台',
+  async (char) => {
+    jest
+      .spyOn(dns.promises, 'lookup')
+      .mockResolvedValue([{ address: '8.8.8.8', family: 4 }] as never);
+    const safe = (host: string) => validateProxyUrlServerSide(`http://${host}/`);
+    expect(await safe(`127.0.0.1${char}.a.test`)).toBe(false);
+    expect(await safe('my_cdn-1.a.test')).toBe(true);
+    expect(await safe('影片.test')).toBe(true);
+    expect(await safe('[2606:4700::1111]')).toBe(true);
+  }
+);
+
 it('網域登記的位址只要有一筆在內網就擋', async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   const resolveTo = (...ips: string[]) =>

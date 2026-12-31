@@ -146,6 +146,27 @@ export async function hasFeaturePermission(
   return accessMap[permission] === true;
 }
 
+/** 後台才會用的接口：不是站長或管理員就回錯誤，是就回帳號 */
+export async function requireAdmin(
+  request: NextRequest
+): Promise<string | NextResponse> {
+  const authInfo = getAuthInfoFromCookie(request);
+  if (!authInfo || !authInfo.username) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const username = authInfo.username;
+  if (username !== process.env.USERNAME) {
+    const userInfo = await db.getUserInfoV2(username);
+    // 必須同時接受 owner：/api/admin/config 與 src/app/layout.tsx 的 features.admin
+    // 都是 owner || admin，若這裡只收 admin，非 process.env.USERNAME 的站長
+    // 會看得到後台但每個動作都回 401。
+    if (!userInfo || !isPrivilegedRole(userInfo.role) || userInfo.banned) {
+      return NextResponse.json({ error: '权限不足' }, { status: 401 });
+    }
+  }
+  return username;
+}
+
 export async function requireFeaturePermission(
   request: NextRequest,
   permission: FeaturePermissionKey,

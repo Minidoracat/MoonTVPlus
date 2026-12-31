@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
 
     if (episodeId) {
       // 通过剧集 ID 获取弹幕 - 使用 XML 格式
-      apiUrl = `${baseUrl}/api/v2/comment/${episodeId}?format=xml`;
+      apiUrl = `${baseUrl}/api/v2/comment/${encodeURIComponent(episodeId)}?format=xml`;
     } else {
       // 通过视频 URL 获取弹幕 - 使用 XML 格式
       apiUrl = `${baseUrl}/api/v2/comment?url=${encodeURIComponent(url!)}&format=xml`;

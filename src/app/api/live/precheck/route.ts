@@ -30,9 +30,7 @@ export async function GET(request: NextRequest) {
   try {
     const decodedUrl = url;
 
-    const response = await fetchLiveSource(liveSource, decodedUrl, {
-      redirect: 'follow',
-    });
+    const response = await fetchLiveSource(liveSource, decodedUrl);
 
     if (!response.ok) {
       return NextResponse.json(

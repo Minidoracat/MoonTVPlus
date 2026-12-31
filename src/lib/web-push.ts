@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { safeFetch } from './safe-http';
 
 import { lockManager } from './lock';
+import { validateProxyUrlServerSide } from './server/ssrf';
 import { IStorage, Notification, PushSubscriptionRecord } from './types';
 
 const DEFAULT_TTL_SECONDS = 60 * 60 * 24;
@@ -121,6 +122,11 @@ async function fetchWebPushEndpoint(
     body: Buffer;
   }
 ): Promise<Response> {
+  // 這是使用者的瀏覽器登記的，可以亂填：不送進內網，也不帶著簽章跟轉址走
+  endpoint = new URL(endpoint).href;
+  if (!(await validateProxyUrlServerSide(endpoint))) {
+    throw new Error('推送地址不能指向内网');
+  }
   const requestUrl = getWebPushRequestUrl(endpoint);
   const proxy = getWebPushProxy();
 
@@ -128,13 +134,14 @@ async function fetchWebPushEndpoint(
     if (proxy) {
       console.warn('WEB_PUSH_PROXY is ignored in Cloudflare runtime; use WEB_PUSH_BASEURL instead.');
     }
-    return fetch(requestUrl, init) as Promise<Response>;
+    return fetch(requestUrl, { ...init, redirect: 'manual' }) as Promise<Response>;
   }
 
   const fetchOptions: any = {
     method: init.method,
     headers: init.headers,
     body: init.body,
+    redirect: 'manual',
   };
 
   return safeFetch(requestUrl, fetchOptions, proxy) as unknown as Response;

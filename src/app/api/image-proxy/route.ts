@@ -1,10 +1,9 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { HttpsProxyAgent } from 'https-proxy-agent';
-import nodeFetch from 'node-fetch';
+import nodeFetch, { type RequestInit as NodeFetchInit } from 'node-fetch';
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { fetchPublic } from '@/lib/server/public-fetch';
 
 export const runtime = 'nodejs';
 
@@ -53,7 +52,7 @@ function isBangumiImageUrl(url: string): boolean {
 async function fetchImage(
   imageUrl: string,
   options?: { source?: string }
-): Promise<Response> {
+) {
   const isBangumiImage =
     options?.source === 'bangumi' || isBangumiImageUrl(imageUrl);
   const headers = {
@@ -67,25 +66,34 @@ async function fetchImage(
   const targetUrl = isBangumiImage
     ? applyBangumiImageBaseUrl(imageUrl, config?.SiteConfig.BangumiImageBaseUrl)
     : imageUrl;
+  const own = [config?.SiteConfig.BangumiImageBaseUrl];
 
   if (!isBangumiImage || isCloudflareEnvironment()) {
-    return fetch(targetUrl, { headers, signal: AbortSignal.timeout(15000) });
+    return fetchPublic(
+      targetUrl,
+      { headers, signal: AbortSignal.timeout(15000) },
+      { own }
+    );
   }
 
   const proxy = config?.SiteConfig.BangumiProxy?.trim();
-  const fetchOptions: any = {
-    headers,
-    signal: AbortSignal.timeout(proxy ? 30000 : 15000),
-  };
+  const agent = proxy
+    ? new HttpsProxyAgent(proxy, { timeout: 30000, keepAlive: false })
+    : undefined;
 
-  if (proxy) {
-    fetchOptions.agent = new HttpsProxyAgent(proxy, {
-      timeout: 30000,
-      keepAlive: false,
-    });
-  }
-
-  return nodeFetch(targetUrl, fetchOptions) as unknown as Promise<Response>;
+  return fetchPublic(
+    targetUrl,
+    { headers, signal: AbortSignal.timeout(proxy ? 30000 : 15000) },
+    {
+      own,
+      via: (url, init) =>
+        // node-fetch 的型別和內建 fetch 不同，實際用到的欄位一樣
+        nodeFetch(url, {
+          ...init,
+          agent,
+        } as unknown as NodeFetchInit) as unknown as Promise<Response>,
+    }
+  );
 }
 
 // OrionTV 兼容接口
@@ -99,7 +107,11 @@ export async function GET(request: Request) {
   }
 
   try {
-    const imageResponse = await fetchImage(imageUrl, { source });
+    const upstream = await fetchImage(imageUrl, { source });
+    if (!upstream) {
+      return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
+    }
+    const imageResponse = upstream.response;
 
     if (!imageResponse.ok) {
       return NextResponse.json(

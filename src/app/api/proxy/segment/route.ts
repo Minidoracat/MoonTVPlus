@@ -20,7 +20,6 @@ export async function GET(request: Request) {
   if (!liveSource) {
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
 
   let response: Response | null = null;
   let bodyStream: ReadableStream<Uint8Array> | null = null;
@@ -28,7 +27,7 @@ export async function GET(request: Request) {
 
   try {
     const decodedUrl = decodeURIComponent(url);
-    response = await fetchLive(decodedUrl, ua);
+    response = await fetchLive(decodedUrl, liveSource);
     if (!response.ok) {
       return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
     }

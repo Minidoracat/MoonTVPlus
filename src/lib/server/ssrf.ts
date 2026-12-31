@@ -68,6 +68,12 @@ export async function validateProxyUrlServerSide(urlStr: string): Promise<boolea
 
     let { hostname } = parsed;
 
+    // 主機名只收正常字元：node-fetch 用的舊解析遇到 ; ' " ` { } 會截斷，
+    // 127.0.0.1;.a.test 這裡查的是 a.test，它連的卻是 127.0.0.1
+    if (!/^(?:[\w.-]+|\[[\da-f:.]+\])$/i.test(hostname)) {
+      return false;
+    }
+
     // 清洗 IPv6 括号边界
     if (hostname.startsWith('[') && hostname.endsWith(']')) {
       hostname = hostname.substring(1, hostname.length - 1);

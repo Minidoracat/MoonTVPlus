@@ -2,9 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
-import { requireFeaturePermission } from '@/lib/permissions';
 import { OpenListClient } from '@/lib/openlist.client';
+import { requireAdmin } from '@/lib/permissions';
 
 export const runtime = 'nodejs';
 
@@ -14,13 +13,9 @@ export const runtime = 'nodejs';
  */
 export async function POST(request: NextRequest) {
   try {
-    const authResult = await requireFeaturePermission(request, 'private_library', '无权限访问私人影库');
-    if (authResult instanceof NextResponse) return authResult;
-    // 权限检查
-    const authInfo = getAuthInfoFromCookie(request);
-    if (!authInfo || !authInfo.username) {
-      return NextResponse.json({ error: '未授权' }, { status: 401 });
-    }
+    // 會替人連任意網址；OpenList 常在內網，所以不擋網址，只准站長和管理員用
+    const admin = await requireAdmin(request);
+    if (admin instanceof NextResponse) return admin;
 
     // 获取请求参数
     const body = await request.json();

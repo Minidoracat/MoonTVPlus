@@ -2,11 +2,13 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
 import {
   decodeTVBoxBridgeBase64Url,
   fetchTVBoxBridgeImage,
   getTVBoxBridgeEndpoint,
 } from '@/lib/tvbox-bridge.server';
+import { isTVBoxLocalLiveProxy } from '@/lib/tvbox-live.shared';
 
 export const runtime = 'nodejs';
 
@@ -28,6 +30,16 @@ export async function GET(request: NextRequest) {
   const imageUrl = decodeTVBoxBridgeBase64Url(encodedUrl);
   if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) {
     return NextResponse.json({ error: 'Invalid image URL' }, { status: 400 });
+  }
+
+  // 橋接通常在內網，別讓人借它去抓內網；它自己的本機代理網址除外。
+  // 夾帶換行、Tab 的也擋：檢查時會被去掉，橋接收到的卻是原字串
+  if (
+    /[\t\r\n]/.test(imageUrl) ||
+    (!isTVBoxLocalLiveProxy(imageUrl) &&
+      !(await validateProxyUrlServerSide(imageUrl)))
+  ) {
+    return NextResponse.json({ error: '不能连接这个地址' }, { status: 403 });
   }
 
   try {

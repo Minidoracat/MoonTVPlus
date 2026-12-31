@@ -557,7 +557,12 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
   影音那幾支（`proxy-m3u8`、`proxy/`、`web-live/proxy`、網盤、Emby、OpenList、音樂串流）只加 `sandbox`：來源常把影片標錯類型，加 `nosniff` 有些瀏覽器會不播。
   少了它，別站回一個網頁就會用本站的登入跑程式。新增這類路由要一起加進清單；電子書的檔案與圖由 `src/lib/server/book-fetch.ts` 的 `proxyHeaders` 加，連載章節的 HTML 先過 `src/app/books/read/chapter-html.ts`
 - **替人抓外面的網址要走 `fetchPublic`**（`src/lib/server/public-fetch.ts`）：每次轉址都重新檢查是不是內網。上游只查第一個網址就讓 `fetch` 自己跟轉址，外站轉一次就能連進內網。
-  用在 `proxy-m3u8`、`vod-proxy-fetch.ts`、`video-proxy`、`web-live/proxy`、AI 讀網頁、Legado 書源訂閱；合併時不可退回直接 `fetch`。書庫有帳密要處理，另走 `fetchBookSource`
+  用在 `proxy-m3u8`、`vod-proxy-fetch.ts`、`video-proxy`、`web-live/proxy`、AI 讀網頁、Legado 書源訂閱、`image-proxy`、`music/proxy`、`cms-proxy`、種子測活（`magnet-health.ts`，UDP 也查）與整條電視直播（`live-http.ts` 的 `fetchLive`、`proxy/key`、`proxy/logo`、`live/epg/download`）；
+  合併時不可退回直接 `fetch`，漏掉哪一支 `src/lib/server/lan-guard.test.ts` 會紅。書庫有帳密要處理，另走 `fetchBookSource`；瀏覽器推播（`web-push.ts`）帶簽章，只查一次、不跟轉址。
+  站長自己在後台填的片源、直播源、番組圖床用 `own` 帶進去，同一個網站（含埠號）可以在內網；TVBox 訂閱帶來的直播源是別人寫的，不算。`cms-proxy` 不用登入就能用，最不能少。
+  `via` 帶 `safeFetch` 時一定要加 `forceNonKeepAlive: true`，不然它的重試會跳過檢查。設了番組、磁力、推播的代理時，這台也要查得到那個網域。
+  `next.config.js` 的 `fallback` 要留 `dns: false`：推播會被包進瀏覽器端，少了它打包會失敗
+- **後台的連線測試要驗管理員**：`admin/oidc-discover`、`openlist/check` 會連填進來的任意網址（自架的常在內網，不擋網址），上游只驗登入；用 `src/lib/permissions.ts` 的 `requireAdmin`
 - **書庫的帳密不送到瀏覽器**：`src/app/api/books/sources/route.ts` 挑出要給的欄位再回傳，不是整包拿掉幾個，來源多了欄位才不會跟著漏出去。
   伺服器替書庫連線一律走 `fetchBookSource`，帳密只給和書庫同一個網站的網址
 - **觀影室連線要驗登入**：`server.js` 的 `requireLogin` 拿 cookie 問 `/api/watch-room-auth`；Cloudflare 版在 `cloudflare-worker.ts` 先問過才放行。

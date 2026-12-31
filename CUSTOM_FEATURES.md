@@ -33,6 +33,7 @@
 | `src/components/DetailPanel.tsx`、`src/components/detail/load.ts` | `type` 不設預設值；`tmdbId && type` 時直接 `applyTmdbResult` 查詳情，其餘才走搜尋＋`pickBestTmdbResult`；`applyTmdbResult` 的 `mediaType` 退回 `'movie'`；TMDB 失敗改用豆瓣片名查（`fetchDoubanDataByTitle`）；播放鈕不等資料，查不到詳情時也在（`DetailPanel.test.tsx` 守著）；沒給 `onPlay` 就不放播放鈕 |
 | `getTMDBImageUrl` | 本 fork 從 `src/lib/tmdb-image-base.ts` 匯出；上游新檔若從 `@/lib/tmdb.search` 引入要改路徑 |
 | `src/app/douban/page.tsx`、`src/components/film/filters.tsx` | Netflix／TMDB 榜與時刻表是分頁（第 5 節）；篩選條件的值是豆瓣認得的簡體字，只能改畫面上的字 |
+| `.github/workflows/docker-image.yml`、`docker-image-lite.yml` | 上游把映像檔寫死推到 `ghcr.io/mtvpls`，本 fork 沒權限會失敗；改用 `steps.lowercase.outputs.owner`（映像檔名稱不能有大寫），build、merge、cleanup-untagged 三處都要。`contents` 只給 `read`；拿掉 `pull_request` 觸發，否則還沒合併的 PR 會蓋掉 `latest` |
 | `next.config.js` | **不要**把 server `opencc-js` alias 成 identity；`next-pwa` 的 `runtimeCaching`（`/api/` 一律 NetworkOnly）與上游 `publicExcludes` 並存；`next-pwa` 的 `register: false`；`headers()` 給外站內容轉交網址加的 `sandbox`（後兩項見第 25 節） |
 | `server.js`、`src/worker/watch-room-hub.ts`、`cloudflare-worker.ts`、`src/lib/watch-room-socket.ts` | 觀影室連線先驗登入、密碼與房主憑證不送出去；前兩個檔各有一份同樣的規則，要改一起改（第 25 節） |
 | `src/lib/server/playback-token.ts`、`src/lib/server/proxy-m3u8.ts`、`src/app/api/proxy-m3u8/` | 投到電視用的通行碼綁一台裝置（`sub`），登出就失效；兩支路由帶這種通行碼時先過 `limitDevice`；電視的清單去廣告時 `keepBreaks`；清單裡的相對網址用轉址後的 `response.url` 算（第 26 節） |

@@ -181,7 +181,10 @@ OpenCC twp 不是冪等的（`算法`→`演算法`，再轉一次又多一個�
 上游只認 `x-mpegURL`，嗶哩嗶哩的海外主機回小寫的 `x-mpegurl`，片段位址沒補成完整網址就播不出來。
 實測 `live.bilibili.com/1231`：修正後 720p 連續播 22 秒，沒有掉格。測試：同資料夾的 `route.test.ts`
 
-同一支也用 `validateProxyUrlServerSide` 擋內網網址，每次轉址都重查；上游沒有擋，合併時別拿掉。
+**貼網址播放認得嗶哩嗶哩直播間**（`src/lib/direct-play.ts`）：帶去 `/web-live?platform=bilibili&roomId=…`，後台要先打開網路直播。
+直播頁因此用 `rooms.tsx` 的 `findRoom` 找房間，後台清單裡沒有的也能看；觀影室成員改照「平台＋房間號」跟房主，不看清單的 key。
+
+直播轉播那一支（`web-live/proxy`）用 `validateProxyUrlServerSide` 擋內網網址，每次轉址都重查；上游沒有擋，合併時別拿掉。
 共用的 `src/lib/server/ssrf.ts` 補了上游漏掉的三種：Tailscale 的 `100.64.0.0/10`、`[::ffff:127.0.0.1]` 這種 IPv6 寫法、網域同時登記公開和內網位址（原本只看第一筆）。測試：`src/lib/server/ssrf.test.ts`
 
 ### 廣告誤跳集

@@ -19,6 +19,9 @@ const NETDISKS: [source: string, link: RegExp][] = [
   ['netdisk-115', /https:\/\/(?:115|anxia|115cdn)\.com\/s\//i],
 ];
 
+const BILIBILI_LIVE =
+  /^https?:\/\/live\.bilibili\.com\/(?:h5\/|blanc\/)?(\d+)(?:[/?#]|$)/i;
+
 const CODE_WORD =
   /(?:提取[码碼]|访问码|訪問碼|密[码碼])\s*[:：=]?\s*([a-zA-Z0-9]{4,8})/;
 
@@ -38,8 +41,8 @@ const isWhole = (url: string) => {
 
 export interface DirectPlay {
   href: string;
-  /** 網盤連結要站長開放才能播 */
-  netdisk: boolean;
+  /** 網盤連結和直播間要站長開放才能播 */
+  kind: 'file' | 'netdisk' | 'live';
 }
 
 /** 貼上的內容要去哪裡播；裡面沒有完整的網址就回 null */
@@ -68,7 +71,7 @@ export function directPlay(text: string): DirectPlay | null {
       id: base58Encode(JSON.stringify({ shareUrl, passcode })),
       title: '網盤影片',
     });
-    return { href: `/play?${params}`, netdisk: true };
+    return { href: `/play?${params}`, kind: 'netdisk' };
   }
   const url = text
     .match(
@@ -76,10 +79,12 @@ export function directPlay(text: string): DirectPlay | null {
     )
     ?.map(trimEnd)
     .find(isWhole);
-  return url
-    ? {
+  if (!url) return null;
+  const roomId = BILIBILI_LIVE.exec(url)?.[1];
+  return roomId
+    ? { href: `/web-live?platform=bilibili&roomId=${roomId}`, kind: 'live' }
+    : {
         href: `/play?source=directplay&id=${base58Encode(url)}`,
-        netdisk: false,
-      }
-    : null;
+        kind: 'file',
+      };
 }

@@ -35,6 +35,22 @@ const PLATFORMS: Record<string, [name: string, url: string]> = {
 export const platformName = (platform: string) =>
   PLATFORMS[platform]?.[0] ?? platform;
 
+/** 清單裡的那一間；貼網址來的不在清單裡，平台和房間號看得懂就直接看 */
+export const findRoom = (
+  rooms: Room[],
+  platform: string,
+  roomId: string
+): Room | undefined =>
+  rooms.find((r) => r.platform === platform && r.roomId === roomId) ??
+  (Object.hasOwn(PLATFORMS, platform) && /^[\w-]+$/.test(roomId)
+    ? {
+        key: `${platform}:${roomId}`,
+        name: `${platformName(platform)} ${roomId}`,
+        platform,
+        roomId,
+      }
+    : undefined);
+
 /** 平台上原本那一頁 */
 export const roomUrl = ({ platform, roomId }: Room) =>
   PLATFORMS[platform] && PLATFORMS[platform][1] + roomId;

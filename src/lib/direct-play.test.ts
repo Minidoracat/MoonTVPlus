@@ -9,7 +9,7 @@ const parse = (text: string) => {
   const id = base58Decode(params.get('id') || '');
   return {
     source: params.get('source'),
-    data: result.netdisk ? JSON.parse(id) : id,
+    data: result.kind === 'netdisk' ? JSON.parse(id) : id,
   };
 };
 
@@ -123,6 +123,25 @@ describe('貼網址播放', () => {
     ['http://192.168.1.5:8080', 'http://192.168.1.5:8080'],
   ])('影片檔：%s', (text, url) => {
     expect(parse(text)).toEqual({ source: 'directplay', data: url });
+  });
+
+  it.each([
+    'https://live.bilibili.com/1231?live_from=81001',
+    '【跨年晚会】 https://live.bilibili.com/1231 快來看',
+    'https://live.bilibili.com/h5/1231',
+  ])('嗶哩嗶哩直播間去直播頁看：%s', (text) => {
+    expect(directPlay(text)).toEqual({
+      href: '/web-live?platform=bilibili&roomId=1231',
+      kind: 'live',
+    });
+  });
+
+  it.each([
+    'https://live.bilibili.com/',
+    'https://live.bilibili.com/1231abc',
+    'https://a.tw/live.bilibili.com/1231',
+  ])('不是直播間的網址不當成直播間：%s', (text) => {
+    expect(directPlay(text)?.kind).toBe('file');
   });
 
   it.each([

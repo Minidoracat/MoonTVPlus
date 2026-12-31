@@ -56,6 +56,7 @@ import {
   type Room,
   type RoomInfo,
   fetchRoom,
+  findRoom,
   isOff,
   knownRoom,
   people,
@@ -94,7 +95,10 @@ export default function WebLivePage() {
   const [isWebLiveEnabled, setIsWebLiveEnabled] = useState<boolean | null>(null);
   const [librariesLoaded, setLibrariesLoaded] = useState(false);
   const askRef = useRef(0); // 连点几个房间时，只认最后一次的回应
-  const ownerKeyRef = useRef(''); // 房主換到哪一間；房間清單、播放器還沒載好就先記著
+  // 房主換到哪一間；房間清單、播放器還沒載好就先記著
+  const ownerRoomRef = useRef<Pick<Room, 'platform' | 'roomId'> | null>(null);
+  // 清單讀好了才算；一間都沒加也算讀好，貼網址來的還是能看
+  const ready = loadingStage === 'ready' && librariesLoaded;
 
   // 观影室同步功能
   const webLiveSync = useWebLiveSync({
@@ -102,17 +106,18 @@ export default function WebLivePage() {
     currentSourceName: currentSource?.name || '',
     currentSourcePlatform: currentSource?.platform || '',
     currentSourceRoomId: currentSource?.roomId || '',
-    onSourceChange: (sourceKey) => {
+    onSourceChange: (_sourceKey, platform, roomId) => {
       // 房员接收到直播源切换指令
-      ownerKeyRef.current = sourceKey;
-      if (sources.length && librariesLoaded) followOwner();
+      ownerRoomRef.current = { platform, roomId };
+      if (ready) followOwner();
     },
   });
 
   /** 跟到房主那一間，有換才回 true */
   const followOwner = () => {
-    const source = sources.find(s => s.key === ownerKeyRef.current);
-    ownerKeyRef.current = '';
+    const owner = ownerRoomRef.current;
+    const source = owner && findRoom(sources, owner.platform, owner.roomId);
+    ownerRoomRef.current = null;
     // 房主会重复广播同一间，已经在看就不重新加载
     if (!source || source.key === currentSource?.key) return false;
     handleSourceClick(source);
@@ -180,8 +185,7 @@ export default function WebLivePage() {
 
   // 当 sources 加载完成后，检查 URL 参数并自动加载对应的频道
   useEffect(() => {
-    if (!sources || sources.length === 0) return;
-    if (!librariesLoaded) return; // 等待库加载完成
+    if (!ready) return; // 等待清单和库加载完成
     if (followOwner()) return; // 載入時房主已經換房，網址上那間不用看了
 
     // 直接从 searchParams 读取，而不是从 useState
@@ -199,13 +203,13 @@ export default function WebLivePage() {
     }
 
     // 查找匹配的 source
-    const foundSource = sources.find(s => s.platform === needLoadPlatform && s.roomId === needLoadRoomId);
+    const foundSource = findRoom(sources, needLoadPlatform, needLoadRoomId);
     if (foundSource) {
       handleSourceClick(foundSource);
     } else if (currentSource) {
       leaveRoom();
     }
-  }, [sources, librariesLoaded, searchParams]);
+  }, [sources, ready, searchParams]);
 
   // 画面断了：收掉播放器，换成说明和「再試一次」
   const failPlay = () => {
@@ -479,7 +483,7 @@ export default function WebLivePage() {
   // 網址寫了哪一間就先擺好那一間，不要先閃一下清單
   const room =
     currentSource ??
-    sources.find((s) => s.platform === platform && s.roomId === roomId);
+    (platform && roomId ? findRoom(sources, platform, roomId) : undefined);
   const locked = webLiveSync.shouldDisableControls;
 
   if (!room) {

@@ -1,6 +1,13 @@
 'use client';
 
-import { CircleX, FileVideo, HardDrive, Link2, Play } from 'lucide-react';
+import {
+  Cast,
+  CircleX,
+  FileVideo,
+  HardDrive,
+  Link2,
+  Play,
+} from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useState } from 'react';
 
@@ -10,6 +17,7 @@ import { directPlay } from '@/lib/direct-play';
 import { goPlay } from '@/lib/play-link';
 
 import PageLayout from '@/components/PageLayout';
+import { useSite } from '@/components/SiteProvider';
 import { Btn, Field, Note } from '@/components/ui';
 
 export default function DirectPlayPage() {
@@ -25,7 +33,10 @@ export default function DirectPlayPage() {
 function DirectPlay() {
   const router = useRouter();
   const [text, setText] = useState(useSearchParams().get('url') ?? '');
-  const [problem, setProblem] = useState<'none' | 'closed' | null>(null);
+  const { features } = useSite();
+  const [problem, setProblem] = useState<'none' | 'netdisk' | 'live' | null>(
+    null
+  );
   const [opening, setOpening] = useState(false);
 
   const submit = (event: FormEvent) => {
@@ -34,10 +45,12 @@ function DirectPlay() {
     if (!found) {
       setProblem('none');
     } else if (
-      found.netdisk &&
+      found.kind === 'netdisk' &&
       !window.RUNTIME_CONFIG?.NETDISK_TEMP_PLAY_ENABLED
     ) {
-      setProblem('closed');
+      setProblem('netdisk');
+    } else if (found.kind === 'live' && !features.webLive) {
+      setProblem('live');
     } else {
       setOpening(true);
       goPlay(router, found.href);
@@ -79,6 +92,20 @@ function DirectPlay() {
               >
                 網址是 http 開頭的一串字。想看某部片，直接搜尋片名就好。
               </Note>
+            ) : problem === 'live' ? (
+              <Note
+                kind='bad'
+                title='直播間還不能看'
+                acts={
+                  features.admin && (
+                    <Btn href='/admin?s=weblive'>到後台打開</Btn>
+                  )
+                }
+              >
+                {features.admin
+                  ? '在後台打開網路直播，回來重新整理這一頁，再貼一次就能看。'
+                  : '這個網站沒有對你開放網路直播，請找站長打開。'}
+              </Note>
             ) : (
               <Note kind='bad' title='網盤的連結還不能播'>
                 這個網站沒有開放播放網盤的連結，請找站長打開。影片檔的網址可以直接播。
@@ -110,6 +137,15 @@ function DirectPlay() {
               夸克、UC、百度、天翼、移動、<span className='ui-num'>123</span>、
               <span className='ui-num'>115</span>{' '}
               可以播。有提取碼的話，整段一起貼上
+            </p>
+          </div>
+          <div>
+            <span>
+              <Cast className='ui-ic' aria-hidden />
+            </span>
+            <p>
+              <b>嗶哩嗶哩直播間的網址</b>
+              可以播，要主播正在直播才有畫面
             </p>
           </div>
           <div>

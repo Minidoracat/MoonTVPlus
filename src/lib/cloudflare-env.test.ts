@@ -18,15 +18,13 @@ it('部署 Cloudflare 時，密碼原樣寫入，而且不出現在公開的紀�
       cwd,
       encoding: 'utf8',
       env: {
-        ...process.env,
+        NODE_ENV: 'test',
         GITHUB_ENV: join(cwd, 'env'),
-        SECRETS: JSON.stringify({
-          PASSWORD,
-          INIT_CONFIG: '{\n"a": 1}',
-          SITE_BASE: 'https://old.test',
-          UPSTASH_TOKEN: 'x'.repeat(60),
-          CLOUDFLARE_API_TOKEN: 'deploy-token',
-        }),
+        PASSWORD,
+        INIT_CONFIG: '{\n"a": 1}',
+        SITE_BASE: 'https://old.test',
+        UPSTASH_TOKEN: 'x'.repeat(60),
+        CLOUDFLARE_API_TOKEN: 'deploy-token',
         VARS: 'SITE_BASE = "https://new.test/?a=b"\r\n# 註解\n\nhidden-value\nA=1"\nc2VjcmV0==',
       },
     }

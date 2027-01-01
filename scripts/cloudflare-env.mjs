@@ -43,9 +43,8 @@ const keys = [
   'WATCH_ROOM_SERVER_TYPE',
 ];
 
-const secrets = JSON.parse(process.env.SECRETS);
 const vars = {};
-for (const key of keys) if (secrets[key]) vars[key] = secrets[key];
+for (const key of keys) if (process.env[key]) vars[key] = process.env[key];
 console.log(`Secrets：${Object.keys(vars).join(', ') || '（沒有設定）'}`);
 
 // VARS 每行一個 KEY=VALUE，和上面同名時以這裡為準。名稱也不印：可能是誤貼的密碼片段

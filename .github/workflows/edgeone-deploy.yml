@@ -171,13 +171,15 @@ jobs:
             exit 1
           fi
 
+          # 沒有 pipefail 的話，部署失敗會被 tee 蓋成成功
+          set -o pipefail
           pnpm exec edgeone makers deploy .edgeone \
             -n "$EDGEONE_PROJECT_NAME" \
             -t "$EDGEONE_API_TOKEN" \
             -a "$EDGEONE_AREA" | tee edgeone-deploy.log
 
-          deploy_url=$(grep '^EDGEONE_DEPLOY_URL=' edgeone-deploy.log | tail -n 1 | cut -d= -f2-)
-          project_id=$(grep '^EDGEONE_PROJECT_ID=' edgeone-deploy.log | tail -n 1 | cut -d= -f2-)
+          deploy_url=$(sed -n 's/^EDGEONE_DEPLOY_URL=//p' edgeone-deploy.log | tail -n 1)
+          project_id=$(sed -n 's/^EDGEONE_PROJECT_ID=//p' edgeone-deploy.log | tail -n 1)
           echo "deploy_url=$deploy_url" >> "$GITHUB_OUTPUT"
           echo "project_id=$project_id" >> "$GITHUB_OUTPUT"
 
@@ -208,11 +210,14 @@ jobs:
             TURNSTILE_SECRET_KEY
           )
 
+          set -o pipefail
           for key in "${keys[@]}"; do
             value="${!key-}"
             if [ -n "$value" ]; then
               echo "Syncing $key"
-              pnpm exec edgeone makers env set "$key" "$value" -t "$EDGEONE_API_TOKEN"
+              # -- 讓 - 開頭的值不被當成選項；設定失敗時 CLI 的結束碼仍是 0，只能看有沒有成功訊息
+              pnpm exec edgeone makers env set -t "$EDGEONE_API_TOKEN" -- "$key" "$value" | tee edgeone-env.log
+              grep -q 'succeed!' edgeone-env.log
             fi
           done
 
@@ -224,13 +229,15 @@ jobs:
           EDGEONE_PROJECT_NAME: ${{ inputs.project_name }}
           EDGEONE_AREA: ${{ inputs.area }}
         run: |
+          # 沒有 pipefail 的話，部署失敗會被 tee 蓋成成功
+          set -o pipefail
           pnpm exec edgeone makers deploy .edgeone \
             -n "$EDGEONE_PROJECT_NAME" \
             -t "$EDGEONE_API_TOKEN" \
             -a "$EDGEONE_AREA" | tee edgeone-redeploy.log
 
-          deploy_url=$(grep '^EDGEONE_DEPLOY_URL=' edgeone-redeploy.log | tail -n 1 | cut -d= -f2-)
-          project_id=$(grep '^EDGEONE_PROJECT_ID=' edgeone-redeploy.log | tail -n 1 | cut -d= -f2-)
+          deploy_url=$(sed -n 's/^EDGEONE_DEPLOY_URL=//p' edgeone-redeploy.log | tail -n 1)
+          project_id=$(sed -n 's/^EDGEONE_PROJECT_ID=//p' edgeone-redeploy.log | tail -n 1)
           echo "deploy_url=$deploy_url" >> "$GITHUB_OUTPUT"
           echo "project_id=$project_id" >> "$GITHUB_OUTPUT"
 

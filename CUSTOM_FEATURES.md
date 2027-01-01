@@ -35,6 +35,7 @@
 | `src/app/douban/page.tsx`、`src/components/film/filters.tsx` | Netflix／TMDB 榜與時刻表是分頁（第 5 節）；篩選條件的值是豆瓣認得的簡體字，只能改畫面上的字 |
 | `.github/workflows/docker-image.yml`、`docker-image-lite.yml` | 上游把映像檔寫死推到 `ghcr.io/mtvpls`，本 fork 沒權限會失敗；改用 `steps.lowercase.outputs.owner`（映像檔名稱不能有大寫），build、merge、cleanup-untagged 三處都要。`contents` 只給 `read`；拿掉 `pull_request` 觸發，否則還沒合併的 PR 會蓋掉 `latest` |
 | `.github/workflows/docker-image-dev.yml` | 只能手動執行。一律推到 `moontvplus-dev2`（上游在 `main` 執行會用只有 amd64 的版本蓋掉正式的 `latest`）；`name` 和 `docker-image.yml` 不同名，否則兩支互相取消；擁有者名稱轉小寫 |
+| `.github/workflows/cloudflare-deploy.yml`、`edgeone-deploy.yml` | Cloudflare 的設定改由 `scripts/cloudflare-env.mjs` 寫入：上游把密鑰直接寫進 shell，值裡有 `$`、引號會壞掉，又把整份 `wrangler.toml` 印進公開紀錄；`wrangler deploy` 自己也會印值，要先用 `add-mask` 遮；上游新增的變數要加進該檔的 `keys`。D1 更新與 EdgeOne 部署失敗要讓流程失敗，不可退回 `\|\| echo` 或沒有 `pipefail` 的 `tee` |
 | `next.config.js` | **不要**把 server `opencc-js` alias 成 identity；`next-pwa` 的 `runtimeCaching`（`/api/` 一律 NetworkOnly）與上游 `publicExcludes` 並存；`next-pwa` 的 `register: false`；`headers()` 給外站內容轉交網址加的 `sandbox`（後兩項見第 25 節） |
 | `server.js`、`src/worker/watch-room-hub.ts`、`cloudflare-worker.ts`、`src/lib/watch-room-socket.ts` | 觀影室連線先驗登入、密碼與房主憑證不送出去；前兩個檔各有一份同樣的規則，要改一起改（第 25 節） |
 | `src/lib/server/playback-token.ts`、`src/lib/server/proxy-m3u8.ts`、`src/app/api/proxy-m3u8/` | 投到電視用的通行碼綁一台裝置（`sub`），登出就失效；兩支路由帶這種通行碼時先過 `limitDevice`；電視的清單去廣告時 `keepBreaks`；清單裡的相對網址用轉址後的 `response.url` 算（第 26 節） |

@@ -196,7 +196,7 @@ on:
 
 **7. 自定义 Wrangler 变量（可选）**
 
-可通过 `VARS`（Repository secret 或 variable）把自定义变量写入 `wrangler.toml` 的 `[vars]`，每行一个 `KEY=VALUE`：
+可通过 `VARS`（Repository secret 或 variable）把自定义变量写入 `wrangler.toml` 的 `[vars]`，每行一个 `KEY=VALUE`。含密码等敏感值时请用 secret：variable 的内容会原样出现在公开仓库的 Actions 日志里。
 
 ```
 ENABLE_TVBOX_SUBSCRIBE=true
